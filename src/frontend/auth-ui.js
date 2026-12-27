@@ -169,6 +169,36 @@ const applyPresenceElement = (badge, textNode, user) => {
 
 let presenceHeartbeatTimer = null;
 let lastPresencePingAt = 0;
+let currentAccessFingerprint = null;
+
+const ACTIVE_USER_STORAGE_KEY = "autoservice.activeUserId";
+const USER_SCOPED_CACHE_KEYS = [
+  "autoservice.searchState",
+  "autoservice.applicabilityState",
+  "autoservice.activeFunction",
+  "autoservice.searchHistory",
+  "autoservice.applicabilitySearchHistory",
+  "autoservice.cartTabs",
+  "autoservice.cartTabs.shared",
+  "aggregator_order_clipboard_v1",
+  "autoservice.repairs-client-filter",
+];
+
+const purgeCrossAccountBrowserState = ({ suppressPagehideSave = false } = {}) => {
+  if (suppressPagehideSave) {
+    window.__aggregatorSuppressStateSave = true;
+  }
+  try {
+    for (const key of USER_SCOPED_CACHE_KEYS) {
+      window.localStorage.removeItem(key);
+    }
+    window.localStorage.removeItem(ACTIVE_USER_STORAGE_KEY);
+  } catch { /* Ignore storage restrictions. */ }
+  try {
+    window.sessionStorage.clear();
+  } catch { /* Ignore storage restrictions. */ }
+  document.dispatchEvent(new CustomEvent("aggregator-clear-user-session-cache"));
+};
 
 const sendPresencePing = () => {
   if (document.visibilityState !== "visible") return;
@@ -176,10 +206,24 @@ const sendPresencePing = () => {
   if (now - lastPresencePingAt < 30_000) return;
   lastPresencePingAt = now;
   fetch("/api/auth/ping", { method: "POST", cache: "no-store" })
-    .then((response) => {
+    .then(async (response) => {
       if (response.status === 401 && window.aggregatorAuthState?.user?.fio) {
         stopPresenceHeartbeat();
+        purgeCrossAccountBrowserState({ suppressPagehideSave: true });
         window.location.reload();
+        return;
+      }
+      if (!response.ok) return;
+      const payload = await response.json().catch(() => null);
+      if (typeof payload?.accessFingerprint === "string") {
+        if (currentAccessFingerprint && currentAccessFingerprint !== payload.accessFingerprint) {
+          currentAccessFingerprint = payload.accessFingerprint;
+          const sessionResp = await fetch("/api/auth/session", { cache: "no-store" }).catch(() => null);
+          const sessionPayload = await sessionResp?.json().catch(() => null);
+          if (sessionPayload?.user) applyAccess(sessionPayload.user);
+        } else {
+          currentAccessFingerprint = payload.accessFingerprint;
+        }
       }
     })
     .catch(() => {});
@@ -1220,7 +1264,9 @@ userAuthHistoryDialog?.addEventListener("keydown", (event) => {
 
 logoutButton?.addEventListener("click", async () => {
   stopPresenceHeartbeat();
-  await fetch("/api/auth/logout", { method: "POST" });
+  purgeCrossAccountBrowserState({ suppressPagehideSave: true });
+  await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
+  purgeCrossAccountBrowserState({ suppressPagehideSave: true });
   window.location.reload();
 });
 
@@ -1347,24 +1393,55 @@ const bootstrap = async () => {
   try {
     const payload = await fetchSessionWithRetry();
     if (!payload.enabled) {
+      document.body.classList.remove("auth-required");
       applyAccess({ isAdmin: true, permissions: ["markup", "applicability", "repairs"] });
       return;
     }
+    let previousActiveUserId = null;
+    try {
+      previousActiveUserId = window.localStorage.getItem(ACTIVE_USER_STORAGE_KEY);
+    } catch { /* Ignore storage restrictions. */ }
     if (!payload.user) {
-      try { await loadLoginUsers(); } catch { /* Login still works without suggestions. */ }
-      authScreen.hidden = false;
+      if (previousActiveUserId) {
+        purgeCrossAccountBrowserState();
+      }
       document.body.classList.add("auth-required");
+      authScreen.hidden = false;
+      try { await loadLoginUsers(); } catch { /* Login still works without suggestions. */ }
       return;
     }
+    if (previousActiveUserId && previousActiveUserId !== payload.user.id) {
+      purgeCrossAccountBrowserState();
+    }
+    try {
+      if (payload.user.id) window.localStorage.setItem(ACTIVE_USER_STORAGE_KEY, payload.user.id);
+    } catch { /* Ignore storage restrictions. */ }
+    document.body.classList.remove("auth-required");
+    authScreen.hidden = true;
     applyAccess(payload.user);
     if (payload.user.isAdmin) {
       try { await loadUsers(); } catch (error) { usersFeedback.textContent = error instanceof Error ? error.message : "Не удалось загрузить пользователей."; }
     }
   } catch {
-    authScreen.hidden = false;
     document.body.classList.add("auth-required");
+    authScreen.hidden = false;
     loginFeedback.textContent = "Сервер авторизации недоступен.";
   }
 };
+
+window.addEventListener("pageshow", (event) => {
+  if (!event.persisted) return;
+  fetch("/api/auth/session", { cache: "no-store" })
+    .then((response) => (response.ok ? response.json() : null))
+    .then((payload) => {
+      if (payload?.enabled && !payload.user) {
+        stopPresenceHeartbeat();
+        purgeCrossAccountBrowserState({ suppressPagehideSave: true });
+        document.body.classList.add("auth-required");
+        if (authScreen) authScreen.hidden = false;
+      }
+    })
+    .catch(() => {});
+});
 
 void bootstrap();

@@ -861,3 +861,154 @@ test("TOTP secrets encrypt with AES-256-GCM bound to user ID, block row-swapping
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("blocks same-site subdomain CSRF, typeless-Blob missing Content-Type CSRF, zero-width FIO spoofing, and revokes prior session cookies on re-login", async () => {
+  const startMs = Date.parse("2026-12-27T16:00:00+04:00");
+  await withControlledServer(startMs, async ({ baseUrl, getNow, advanceMs }) => {
+    const adminLogin = await login(baseUrl, "Администратор", "admin-password-123");
+    assert.equal(adminLogin.status, 200);
+    const adminCookie = adminLogin.cookie;
+
+    // 1. Sibling subdomain CSRF (Sec-Fetch-Site: same-site) MUST be blocked with 403 even when Origin is omitted.
+    const sameSiteCsrf = await fetch(`${baseUrl}/api/users`, {
+      method: "POST",
+      headers: {
+        Cookie: adminCookie,
+        "Content-Type": "application/json",
+        "Sec-Fetch-Site": "same-site",
+      },
+      body: JSON.stringify({ fio: "Взломщик Поддомен", password: "hacked-password", permissions: ["markup"] }),
+    });
+    assert.equal(sameSiteCsrf.status, 403);
+
+    // 2. Cross-origin Referer fallback (when Origin header is absent) MUST be blocked with 403.
+    const refererCsrf = await fetch(`${baseUrl}/api/auth/logout`, {
+      method: "POST",
+      headers: {
+        Cookie: adminCookie,
+        Referer: "https://other.kovlab.com/attack",
+      },
+    });
+    assert.equal(refererCsrf.status, 403);
+
+    // 3. Non-JSON Content-Type (text/plain -> 403 CSRF guard) and typeless Blob with omitted Content-Type (-> 415) MUST both be rejected.
+    const textPlainLoginCsrf = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      body: JSON.stringify({ fio: "Администратор", password: "admin-password-123" }),
+    });
+    assert.equal(textPlainLoginCsrf.status, 403);
+    assert.equal(textPlainLoginCsrf.headers.get("set-cookie"), null);
+
+    const blobLoginCsrf = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      body: new Blob([JSON.stringify({ fio: "Администратор", password: "admin-password-123" })]),
+    });
+    assert.equal(blobLoginCsrf.status, 415);
+    assert.equal(blobLoginCsrf.headers.get("set-cookie"), null);
+
+    const blobUserMutation = await fetch(`${baseUrl}/api/users`, {
+      method: "POST",
+      headers: { Cookie: adminCookie },
+      body: new Blob([JSON.stringify({ fio: "Взломщик Блоб", password: "hacked-password", permissions: ["markup"] })]),
+    });
+    assert.equal(blobUserMutation.status, 415);
+
+    // 4. Zero-width / BiDi invisible characters in FIO cannot spoof an existing employee's name, and NFD/NFC collide cleanly.
+    const createReal = await fetch(`${baseUrl}/api/users`, {
+      method: "POST",
+      headers: { Cookie: adminCookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ fio: "Йошкар Ола", password: "staff-password-123", permissions: ["repairs"] }),
+    });
+    assert.equal(createReal.status, 201);
+    const { user: emp } = await createReal.json();
+
+    for (const spoofedFio of [
+      "Администратор\u200B",
+      "\uFEFFЙошкар Ола",
+      "Йошкар\u202E Ола",
+    ]) {
+      const spoofResp = await fetch(`${baseUrl}/api/users`, {
+        method: "POST",
+        headers: { Cookie: adminCookie, "Content-Type": "application/json" },
+        body: JSON.stringify({ fio: spoofedFio, password: "spoof-password-123", permissions: ["repairs"] }),
+      });
+      assert.equal(spoofResp.status, 400);
+    }
+
+    // Decomposed Unicode (NFD) duplicate FIO is detected as duplicate (409), and logs in cleanly to the NFC account.
+    const nfdFio = "Йошкар Ола".normalize("NFD");
+    const nfdDup = await fetch(`${baseUrl}/api/users`, {
+      method: "POST",
+      headers: { Cookie: adminCookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ fio: nfdFio, password: "dup-password-123", permissions: ["repairs"] }),
+    });
+    assert.equal(nfdDup.status, 409);
+
+    // 5. Re-logging in as another user on a browser carrying an existing session cookie immediately revokes the old session in SQLite!
+    const sharedBrowserAdminCookie = (await login(baseUrl, "Администратор", "admin-password-123")).cookie;
+    assert.equal((await fetch(`${baseUrl}/api/auth/ping`, { method: "POST", headers: { Cookie: sharedBrowserAdminCookie } })).status, 200);
+
+    const switchLogin = await login(baseUrl, "Йошкар Ола", "staff-password-123", { Cookie: sharedBrowserAdminCookie });
+    assert.equal(switchLogin.status, 200);
+    assert.ok(switchLogin.cookie);
+    assert.notEqual(switchLogin.cookie, sharedBrowserAdminCookie);
+
+    // The previous Admin session cookie from that shared browser MUST now be dead (401) in SQLite!
+    const oldAdminAfterSwitch = await fetch(`${baseUrl}/api/auth/ping`, {
+      method: "POST",
+      headers: { Cookie: sharedBrowserAdminCookie },
+    });
+    assert.equal(oldAdminAfterSwitch.status, 401);
+
+    // Same when initiating step 1 of a 2FA login: any pre-existing session cookie in that browser is revoked & cleared immediately!
+    const setup2fa = await (await fetch(`${baseUrl}/api/users/totp/setup`, {
+      method: "POST",
+      headers: { Cookie: adminCookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ id: emp.id }),
+    })).json();
+    assert.equal((await fetch(`${baseUrl}/api/users/totp/confirm`, {
+      method: "POST",
+      headers: { Cookie: adminCookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ id: emp.id, code: generateTotpCode(setup2fa.secret, totpStepForTime(getNow())) }),
+    })).status, 200);
+    advanceMs(30_000);
+
+    const secondAdminBrowserCookie = (await login(baseUrl, "Администратор", "admin-password-123")).cookie;
+    const step1WithStaleCookie = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: secondAdminBrowserCookie },
+      body: JSON.stringify({ fio: "Йошкар Ола", password: "staff-password-123" }),
+    });
+    assert.equal(step1WithStaleCookie.status, 200);
+    assert.equal((await step1WithStaleCookie.json()).requiresTotp, true);
+    assert.match(step1WithStaleCookie.headers.get("set-cookie") ?? "", /Max-Age=0/);
+    assert.equal((await fetch(`${baseUrl}/api/auth/ping`, { method: "POST", headers: { Cookie: secondAdminBrowserCookie } })).status, 401);
+
+    // 6. Authenticated GET JSON responses default to Cache-Control: no-store so shared browser disk cache never stores account data.
+    const sessionsResp = await fetch(`${baseUrl}/api/suppliers/sessions`, { headers: { Cookie: adminCookie } });
+    assert.equal(sessionsResp.status, 200);
+    assert.equal(sessionsResp.headers.get("cache-control"), "no-store");
+
+    // 7. Ping returns accessFingerprint that changes immediately when admin updates employee permissions.
+    const empLogin2fa = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        fio: "Йошкар Ола",
+        password: "staff-password-123",
+        totpCode: generateTotpCode(setup2fa.secret, totpStepForTime(getNow())),
+      }),
+    });
+    const emp2faCookie = empLogin2fa.headers.get("set-cookie").split(";", 1)[0];
+    const ping1 = await (await fetch(`${baseUrl}/api/auth/ping`, { method: "POST", headers: { Cookie: emp2faCookie } })).json();
+    assert.equal(typeof ping1.accessFingerprint, "string");
+
+    await fetch(`${baseUrl}/api/users`, {
+      method: "PATCH",
+      headers: { Cookie: adminCookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ id: emp.id, fio: emp.fio, permissions: ["repairs", "customers"] }),
+    });
+    const ping2 = await (await fetch(`${baseUrl}/api/auth/ping`, { method: "POST", headers: { Cookie: emp2faCookie } })).json();
+    assert.notEqual(ping2.accessFingerprint, ping1.accessFingerprint);
+  });
+});

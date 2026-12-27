@@ -12,7 +12,7 @@ const streamPath = "/api/order-history/counterparties/events";
 
 export async function serveSupplierCounterparties(request: IncomingMessage, response: ServerResponse, url: URL,
   store: SupplierCounterparties, nomenclature: NomenclatureService, recheckAdmin: () => boolean, reportError: () => void,
-  importedOrders?: ImportedSupplierOrders) {
+  importedOrders?: ImportedSupplierOrders, isStreamSessionValid: () => boolean = () => true) {
   const search = url.pathname === `${settingsPath}/search`;
   const stream = url.pathname === streamPath;
   if (!search && !stream && url.pathname !== settingsPath) return false;
@@ -23,11 +23,14 @@ export async function serveSupplierCounterparties(request: IncomingMessage, resp
   }
   if (stream) {
     const write = (ids: Record<string, string>) => {
-      if (!response.destroyed && !response.writableEnded && !response.write(`data: ${JSON.stringify(ids)}\n\n`)) response.end();
+      if (response.destroyed || response.writableEnded) return;
+      if (!isStreamSessionValid()) { response.end(); return; }
+      if (!response.write(`data: ${JSON.stringify(ids)}\n\n`)) response.end();
     };
     const writeImported = (orderIds: string[]) => {
-      if (!response.destroyed && !response.writableEnded
-        && !response.write(`event: imported\ndata: ${JSON.stringify({ ids: orderIds })}\n\n`)) response.end();
+      if (response.destroyed || response.writableEnded) return;
+      if (!isStreamSessionValid()) { response.end(); return; }
+      if (!response.write(`event: imported\ndata: ${JSON.stringify({ ids: orderIds })}\n\n`)) response.end();
     };
     const unsubscribe = store.subscribe(write);
     if (!unsubscribe) {

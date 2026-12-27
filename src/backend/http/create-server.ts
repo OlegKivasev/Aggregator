@@ -132,21 +132,35 @@ export interface OperationalErrorEvent {
 function isBlockedCsrfMutation(request: IncomingMessage, url: URL): boolean {
   const method = (request.method ?? "GET").toUpperCase();
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") return false;
-  if (request.headers["sec-fetch-site"] === "cross-site") return true;
+  const rawSecFetchSite = request.headers["sec-fetch-site"];
+  const secFetchSite = (Array.isArray(rawSecFetchSite) ? rawSecFetchSite[0] : rawSecFetchSite)?.trim().toLowerCase();
+  if (secFetchSite && secFetchSite !== "same-origin" && secFetchSite !== "none") {
+    return true;
+  }
+  const host = request.headers.host?.trim().toLowerCase();
   const origin = request.headers.origin;
   if (typeof origin === "string" && origin.trim() !== "") {
-    const host = request.headers.host?.trim().toLowerCase();
     try {
       const parsedOrigin = new URL(origin);
       if (!host || parsedOrigin.host.toLowerCase() !== host) return true;
     } catch {
       return true;
     }
+  } else {
+    const referer = request.headers.referer;
+    if (typeof referer === "string" && referer.trim() !== "") {
+      try {
+        const parsedReferer = new URL(referer);
+        if (!host || parsedReferer.host.toLowerCase() !== host) return true;
+      } catch {
+        return true;
+      }
+    }
   }
   const contentType = request.headers["content-type"]?.split(";", 1)[0].trim().toLowerCase();
   if (contentType) {
-    if (contentType === "application/x-www-form-urlencoded" || contentType === "multipart/form-data") return true;
-    if (contentType === "text/plain" && url.pathname !== "/api/document-locks/release" && Boolean(request.headers.cookie)) return true;
+    const allowTextPlainBeacon = contentType === "text/plain" && url.pathname === "/api/document-locks/release";
+    if (contentType !== "application/json" && !allowTextPlainBeacon) return true;
   }
   return false;
 }
@@ -174,7 +188,7 @@ function requiredPermission(url: URL, method = "GET"): UserPermission | "admin" 
   if (pathname === "/api/repairs/statuses") return "admin";
   if (pathname === "/api/repairs/performers") return null;
   if (pathname === "/api/users" || pathname.startsWith("/api/users/") || pathname.startsWith("/api/vk-notifications") || pathname.startsWith("/api/notifications/vk")
-    || pathname.startsWith("/api/suppliers/") && !pathname.endsWith("/sessions/validate")) return "admin";
+    || (pathname.startsWith("/api/suppliers/") && pathname !== "/api/suppliers/sessions/validate")) return "admin";
   if (pathname === "/api/repairs" || pathname.startsWith("/api/repairs/")) return "repairs";
   if (pathname.startsWith("/api/applicability/")) return "applicability";
   if (pathname === "/api/nomenclature/settings" || pathname === "/api/nomenclature/1c-users") return "admin";
@@ -446,7 +460,12 @@ export function createAggregatorServer({
       () => reportError({ operation: "imported-supplier-orders", category: "internal" }), nomenclature)) return;
     if (await serveSupplierCounterparties(request, response, url, supplierCounterparties, nomenclature,
       () => !auth?.enabled || Boolean(auth.authorize(request, response, "admin")),
-      () => reportError({ operation: "supplier-counterparties", category: "internal" }), importedSupplierOrders)) return;
+      () => reportError({ operation: "supplier-counterparties", category: "internal" }), importedSupplierOrders,
+      () => {
+        if (!auth?.enabled) return true;
+        const current = readCurrentUser?.();
+        return Boolean(current && current.id === authenticatedUser?.id && (current.isAdmin || current.permissions.includes("markup")));
+      })) return;
     if (url.pathname.startsWith("/api/purchasing/")) {
       await serveSupplierOrders(request, response, url, nomenclature, supplierOrderNotes, authenticatedUser?.id ?? "development",
         () => {
@@ -1246,6 +1265,13 @@ export function createAggregatorServer({
             ? { mode, article, suppliers }
             : { article, suppliers };
         await application.streamSearch(query, (event) => {
+          if (auth?.enabled && readCurrentUser) {
+            const current = readCurrentUser();
+            if (!current || current.id !== authenticatedUser?.id || (!current.isAdmin && !current.permissions.includes("markup"))) {
+              controller.abort(new Error("Session revoked"));
+              return;
+            }
+          }
           if (event.type === "result") {
             const offerId = garage.registerSearchOffer(event.result);
             const cartAvailable = cart.registerOffer(offerId, event.result);

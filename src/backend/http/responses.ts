@@ -34,12 +34,14 @@ export function writeSseEvent(response: ServerResponse, event: unknown): void {
 
 export function serveJson(response: ServerResponse, statusCode: number, payload: unknown): void {
   const body = Buffer.from(JSON.stringify(payload), "utf8");
+  const defaultCacheHeaders: Record<string, string> = response.hasHeader("cache-control") ? {} : { "Cache-Control": "no-store" };
   const acceptEncoding = response.req?.headers?.["accept-encoding"];
   const acceptsGzip = typeof acceptEncoding === "string" && /\bgzip\b/i.test(acceptEncoding);
   if (acceptsGzip && body.length >= 1024) {
     const compressed = gzipSync(body, { level: 4 });
     response.writeHead(statusCode, {
       ...responseSecurityHeaders(),
+      ...defaultCacheHeaders,
       "Content-Type": "application/json; charset=utf-8",
       "Content-Encoding": "gzip",
       "Content-Length": String(compressed.length),
@@ -50,6 +52,7 @@ export function serveJson(response: ServerResponse, statusCode: number, payload:
   }
   response.writeHead(statusCode, {
     ...responseSecurityHeaders(),
+    ...defaultCacheHeaders,
     "Content-Type": "application/json; charset=utf-8",
     "Content-Length": String(body.length),
   });

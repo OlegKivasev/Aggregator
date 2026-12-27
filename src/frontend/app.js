@@ -1227,6 +1227,9 @@ const filterVisibleAutopiterReturnable = (items) => items.filter(
 );
 
 const saveSearchState = () => {
+  if (window.__aggregatorSuppressStateSave) return;
+  if (window.aggregatorAuthState?.ready && !window.aggregatorAuthState?.user) return;
+  if (document.body.classList.contains("auth-required")) return;
   try {
     syncActiveTab();
     localStorage.setItem(
@@ -3396,6 +3399,22 @@ const searchHistory = setupSearchHistory({
 });
 document.addEventListener("aggregator-auth-ready", () => {
   if (!getPricingAccess().canUseSearchHistory) searchHistory.close?.();
+});
+document.addEventListener("aggregator-clear-user-session-cache", () => {
+  for (const tab of searchTabs) {
+    if (tab.source) {
+      tab.source.close();
+      tab.source = null;
+    }
+  }
+  const freshTab = createSearchTab();
+  searchTabs = [freshTab];
+  activeTabId = freshTab.id;
+  results = [];
+  resetMainStock();
+  if (articleInput) articleInput.value = "";
+  if (resultsBody) resultsBody.replaceChildren();
+  renderTabs();
 });
 
 form.addEventListener("submit", async (event) => {

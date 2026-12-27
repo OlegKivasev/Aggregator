@@ -51,7 +51,7 @@ export interface RepairAccess {
 
 export const isOpenRepair = (status: string) => !/^(?:заверш[её]н(?:\s+успешно)?|отмен[её]н)$/iu.test(status.trim());
 
-export const normalizeRepairOwner = (fio: string) => fio.replace(/\s+/g, " ").trim().toLocaleLowerCase("ru-RU");
+export const normalizeRepairOwner = (fio: string) => fio.normalize("NFC").replace(/\s+/g, " ").trim().toLocaleLowerCase("ru-RU");
 
 export function isRepairParticipant(
   responsibleFio: string | undefined,

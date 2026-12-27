@@ -282,6 +282,14 @@ test("user settings edit accounts, preserve passwords, and hide navigation for a
     }
 
     await login("Администратор", "test-admin-password");
+    // Simulate the employee remaining logged in on their own separate device (separate cookie jar),
+    // since logging in as Admin on the shared browser context now revokes the prior browser session cookie.
+    const separateDeviceLogin = await fetch(`${origin}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fio: "Петров Пётр Петрович", password: "replacement-test-password" }),
+    });
+    assert.equal(separateDeviceLogin.status, 200);
     await page.goto(origin);
     await ready();
     assert.equal(await page.locator(".function-tabs").isVisible(), true);

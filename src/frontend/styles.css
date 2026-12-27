@@ -979,6 +979,7 @@ input {
 .function-layout--single { grid-template-columns: minmax(0, 1fr); }
 .function-layout--single > .function-content { grid-column: 1; }
 
+body.auth-required > main.page { display: none !important; }
 .auth-screen { position: fixed; inset: 0; z-index: 2000; display: grid; place-items: center; padding: 24px; background: rgba(244, 247, 251, .96); }
 .auth-screen[hidden] { display: none; }
 .auth-screen__card { width: min(420px, 100%); padding: 28px; }

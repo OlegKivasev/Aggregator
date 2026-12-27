@@ -399,7 +399,9 @@ export async function serveReceiptFileDownload(
       "Content-Disposition": `${dispositionType}; filename="${ascii}"; filename*=UTF-8''${encoded}`,
       "Cache-Control": "private, no-store",
       "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
       "Referrer-Policy": "no-referrer",
+      "Content-Security-Policy": "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; object-src 'self'; frame-ancestors 'none'",
     });
     response.end(buf);
     return true;

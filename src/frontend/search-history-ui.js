@@ -9,6 +9,9 @@ export function setupSearchHistory({ input, form, kind, onSelect, isEnabled = ()
   } catch {
     // History is optional when browser storage is unavailable or corrupt.
   }
+  document.addEventListener("aggregator-clear-user-session-cache", () => {
+    entries = [];
+  });
   const wrapper = document.createElement("div");
   wrapper.className = "search-history";
   input.before(wrapper);

@@ -299,8 +299,10 @@ function totpLockoutDurationMs(failedAttempts: number): number {
   return minutes * 60 * 1000;
 }
 
+const disallowedFioCharPattern = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff]/;
+
 function normalizeFio(value: string): string {
-  return value.replace(/\s+/g, " ").trim();
+  return value.normalize("NFC").replace(/\s+/g, " ").trim();
 }
 
 function fioKey(value: string): string {
@@ -316,11 +318,46 @@ function parsePermissions(value: unknown): UserPermission[] {
 
 function validateFio(value: unknown): string {
   if (typeof value !== "string") throw new RequestBodyError(400, "fio is required");
+  if (disallowedFioCharPattern.test(value)) {
+    throw new RequestBodyError(400, "fio contains unsupported control or invisible characters");
+  }
   const fio = normalizeFio(value);
-  if (!fio || fio.length > maxFioLength || /[\u0000-\u001f\u007f-\u009f]/.test(fio)) {
+  if (!fio || fio.length > maxFioLength || disallowedFioCharPattern.test(fio)) {
     throw new RequestBodyError(400, "fio must be a non-empty string within the allowed length");
   }
   return fio;
+}
+
+function requireJsonContentType(request: IncomingMessage): void {
+  const mediaType = request.headers["content-type"]?.split(";", 1)[0]?.trim().toLowerCase();
+  if (mediaType !== "application/json") {
+    throw new RequestBodyError(415, "Требуется Content-Type: application/json.");
+  }
+}
+
+async function readRequiredJsonBody(request: IncomingMessage, limitBytes?: number): Promise<unknown> {
+  requireJsonContentType(request);
+  return readJsonBody(request, limitBytes);
+}
+
+function userAccessFingerprint(user: AuthenticatedUser): string {
+  return createHash("sha256")
+    .update(JSON.stringify([
+      user.id,
+      user.fio,
+      user.isAdmin,
+      user.permissions,
+      user.positionId ?? null,
+      user.oneCUser?.id ?? null,
+      user.repairVisibility ?? null,
+      user.showAllOpenRepairs ?? false,
+      user.canChangeRepairStatus ?? false,
+      user.canAddOrderDrafts ?? false,
+      user.repairSettings ?? null,
+      user.pricingSettings ?? null,
+    ]))
+    .digest("hex")
+    .slice(0, 16);
 }
 
 function validatePassword(value: unknown, required: boolean): string | undefined {
@@ -393,8 +430,11 @@ function parseOneCUser(value: unknown): { id: string; name: string } | null | un
     || entry.id === "00000000-0000-0000-0000-000000000000") {
     throw new RequestBodyError(400, "oneCUser.id must be a valid UUID");
   }
+  if (typeof entry.name === "string" && disallowedFioCharPattern.test(entry.name)) {
+    throw new RequestBodyError(400, "oneCUser.name contains unsupported characters");
+  }
   const name = typeof entry.name === "string" ? normalizeFio(entry.name) : "";
-  if (!name || name.length > 250 || /[\u0000-\u001f\u007f-\u009f]/.test(name)) {
+  if (!name || name.length > 250 || disallowedFioCharPattern.test(name)) {
     throw new RequestBodyError(400, "oneCUser.name must be a non-empty string");
   }
   return { id: entry.id.toLowerCase(), name };
@@ -1085,6 +1125,26 @@ export class UserAuthService {
     return token;
   }
 
+  private revokeIncomingSessionCookies(request: IncomingMessage, now: number): boolean {
+    const incomingTokens = cookieValues(request);
+    if (incomingTokens.length === 0) return false;
+    const affectedUsers = new Set<string>();
+    for (const oldToken of incomingTokens) {
+      const oldHash = sessionTokenHash(oldToken);
+      const existing = this.findSessionStatement.get(oldHash) as Record<string, unknown> | undefined;
+      this.deleteSessionStatement.run(oldHash);
+      if (existing && typeof existing.user_id === "string") {
+        affectedUsers.add(existing.user_id);
+      }
+    }
+    for (const oldUserId of affectedUsers) {
+      if (!this.countActiveUserSessionsStatement.get(oldUserId, now)) {
+        this.loggedOutUsers.add(oldUserId);
+      }
+    }
+    return true;
+  }
+
   private issueSession(
     user: StoredUser,
     request: IncomingMessage,
@@ -1095,8 +1155,10 @@ export class UserAuthService {
     if (user.totpEnabled && (!totpSecretHash || totpSecretHash !== user.totpSecretHash)) {
       throw new Error("Cannot issue session for 2FA-enabled user without verified TOTP secret hash");
     }
-    const token = randomBytes(32).toString("base64url");
     const issuedAt = this.now();
+    // Complete session rotation: revoke any prior session cookie carried by the browser before issuing a new session.
+    this.revokeIncomingSessionCookies(request, issuedAt);
+    const token = randomBytes(32).toString("base64url");
     const expiresAt = issuedAt + sessionLifetimeMs;
     this.deleteExpiredSessionsStatement.run(issuedAt);
     this.createSessionStatement.run(
@@ -1141,12 +1203,12 @@ export class UserAuthService {
         serveJson(response, 401, { message: "Требуется авторизация." });
         return true;
       }
-      serveJson(response, 200, { ok: true });
+      serveJson(response, 200, { ok: true, accessFingerprint: userAccessFingerprint(user) });
       return true;
     }
     if (url.pathname === "/api/auth/login" && request.method === "POST") {
       try {
-        const payload = await readJsonBody(request);
+        const payload = await readRequiredJsonBody(request);
         if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new RequestBodyError(400, "fio and password are required");
         const body = payload as Record<string, unknown>;
         const fio = validateFio(body.fio);
@@ -1260,6 +1322,9 @@ export class UserAuthService {
             return true;
           }
           if (!inlineCode) {
+            if (this.revokeIncomingSessionCookies(request, verifyNow)) {
+              clearSessionCookie(response);
+            }
             const challengeToken = this.createTotpChallenge(user, user.totpSecretHash, ip, verifyNow);
             this.recordAuthEvent({
               userId: user.id,
@@ -1326,7 +1391,7 @@ export class UserAuthService {
     }
     if (url.pathname === "/api/auth/login/totp" && request.method === "POST") {
       try {
-        const payload = await readJsonBody(request);
+        const payload = await readRequiredJsonBody(request);
         if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
           throw new RequestBodyError(400, "challengeToken and code are required");
         }
@@ -1478,7 +1543,7 @@ export class UserAuthService {
       const admin = this.requireAdmin(request, response);
       if (!admin) return true;
       try {
-        const payload = await readJsonBody(request, 16 * 1024);
+        const payload = await readRequiredJsonBody(request, 16 * 1024);
         if (!payload || typeof payload !== "object" || Array.isArray(payload) || typeof (payload as Record<string, unknown>).id !== "string") {
           throw new RequestBodyError(400, "id is required");
         }
@@ -1494,7 +1559,7 @@ export class UserAuthService {
       const adminSession = this.requireAdminSession(request, response);
       if (!adminSession) return true;
       try {
-        const payload = await readJsonBody(request, 16 * 1024);
+        const payload = await readRequiredJsonBody(request, 16 * 1024);
         if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
           throw new RequestBodyError(400, "id and code are required");
         }
@@ -1514,7 +1579,7 @@ export class UserAuthService {
       const admin = this.requireAdmin(request, response);
       if (!admin) return true;
       try {
-        const payload = await readJsonBody(request, 16 * 1024);
+        const payload = await readRequiredJsonBody(request, 16 * 1024);
         if (!payload || typeof payload !== "object" || Array.isArray(payload) || typeof (payload as Record<string, unknown>).id !== "string") {
           throw new RequestBodyError(400, "id is required");
         }
@@ -1530,7 +1595,7 @@ export class UserAuthService {
       const adminSession = this.requireAdminSession(request, response);
       if (!adminSession) return true;
       try {
-        const payload = await readJsonBody(request, 16 * 1024);
+        const payload = await readRequiredJsonBody(request, 16 * 1024);
         if (!payload || typeof payload !== "object" || Array.isArray(payload) || typeof (payload as Record<string, unknown>).id !== "string") {
           throw new RequestBodyError(400, "id is required");
         }
@@ -1563,9 +1628,9 @@ export class UserAuthService {
       try {
         if (request.method === "POST" || request.method === "PATCH") {
           const create = request.method === "POST";
-          serveJson(response, create ? 201 : 200, { position: this.positions.save(await readJsonBody(request, 16 * 1024), create) });
+          serveJson(response, create ? 201 : 200, { position: this.positions.save(await readRequiredJsonBody(request, 16 * 1024), create) });
         } else if (request.method === "DELETE") {
-          this.positions.delete(await readJsonBody(request, 16 * 1024));
+          this.positions.delete(await readRequiredJsonBody(request, 16 * 1024));
           serveJson(response, 204, null);
         } else if (request.method === "GET") {
           serveJson(response, 200, { positions: this.positions.list() });
@@ -1588,24 +1653,24 @@ export class UserAuthService {
             response.setHeader("Allow", "PUT");
             serveJson(response, 405, { message: "Method not allowed" });
           } else {
-            this.reorderUsers(await readJsonBody(request));
+            this.reorderUsers(await readRequiredJsonBody(request));
             serveJson(response, 200, { ok: true });
           }
         } else if (request.method === "GET") {
           serveJson(response, 200, { users: this.listUsers(true), positions: this.positions.list() });
         } else if (request.method === "POST") {
-          const payload = await readJsonBody(request);
+          const payload = await readRequiredJsonBody(request);
           const input = this.parseUserInput(payload, true);
           serveJson(response, 201, { user: this.createUser(input) });
         } else if (request.method === "PATCH") {
-          const payload = await readJsonBody(request);
+          const payload = await readRequiredJsonBody(request);
           if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new RequestBodyError(400, "id is required");
           const value = payload as Record<string, unknown>;
           if (typeof value.id !== "string") throw new RequestBodyError(400, "id is required");
           const input = this.parseUserInput(payload, false);
           serveJson(response, 200, { user: this.updateUser(value.id, input, user, request) });
         } else if (request.method === "DELETE") {
-          const payload = await readJsonBody(request);
+          const payload = await readRequiredJsonBody(request);
           if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new RequestBodyError(400, "id is required");
           const value = payload as Record<string, unknown>;
           if (typeof value.id !== "string") throw new RequestBodyError(400, "id is required");
@@ -1624,6 +1689,21 @@ export class UserAuthService {
             : "Не удалось сохранить пользователя.";
         serveJson(response, status, { message });
       }
+      return true;
+    }
+    if (url.pathname === "/api/auth" || url.pathname.startsWith("/api/auth/")) {
+      const knownAuthPaths = new Set(["/api/auth/users", "/api/auth/session", "/api/auth/ping", "/api/auth/login", "/api/auth/login/totp", "/api/auth/logout"]);
+      serveJson(response, knownAuthPaths.has(url.pathname) ? 405 : 404, {
+        message: knownAuthPaths.has(url.pathname) ? "Method not allowed" : "Not found",
+      });
+      return true;
+    }
+    if (url.pathname.startsWith("/api/users/")) {
+      if (!this.requireAdmin(request, response)) return true;
+      const knownUserPaths = new Set(["/api/users/totp/setup", "/api/users/totp/confirm", "/api/users/totp/disable", "/api/users/logout-all", "/api/users/auth-history"]);
+      serveJson(response, knownUserPaths.has(url.pathname) ? 405 : 404, {
+        message: knownUserPaths.has(url.pathname) ? "Method not allowed" : "Not found",
+      });
       return true;
     }
     return false;

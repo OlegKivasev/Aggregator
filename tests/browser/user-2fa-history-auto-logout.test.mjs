@@ -151,6 +151,71 @@ test("admin configures Google Authenticator 2FA, daily 00:00 auto-logout, and in
     await historyDialog.locator("[data-user-auth-history-close]").click();
     await historyDialog.waitFor({ state: "hidden" });
 
+    // Close settings drawer and return to desktop viewport before testing topbar logout & cross-account storage isolation.
+    await adminPage.setViewportSize({ width: 1440, height: 900 });
+    await adminPage.locator("#settings-close").click();
+    await adminPage.locator("#settings-drawer").waitFor({ state: "hidden" });
+
+    // 5. Shared-device isolation: seed sensitive Admin search tabs (with wholesale purchase prices), search history, and shared clipboard,
+    // then log out and verify all cross-account storage is wiped and <main> is hidden behind #auth-screen.
+    await adminPage.evaluate(() => {
+      localStorage.setItem("autoservice.searchState", JSON.stringify({
+        activeTabId: "tab-secret",
+        tabs: [{ id: "tab-secret", article: "SECRET-OEM-777", results: [{ price: 1234.56, title: "Оптовая позиция" }] }],
+      }));
+      localStorage.setItem("autoservice.searchHistory", JSON.stringify([{ query: "SECRET-OEM-777", brands: [] }]));
+      localStorage.setItem("aggregator_order_clipboard_v1", JSON.stringify({ ts: Date.now(), items: [{ price: 999 }] }));
+      sessionStorage.setItem("repairs-verify-temp", "secret");
+    });
+    await adminPage.locator("#auth-logout-button").click();
+    await adminPage.locator("#auth-screen").waitFor({ state: "visible" });
+    const postLogoutCheck = await adminPage.evaluate(() => ({
+      searchState: localStorage.getItem("autoservice.searchState"),
+      searchHistoryEntries: JSON.parse(localStorage.getItem("autoservice.searchHistory") ?? "[]"),
+      clipboard: localStorage.getItem("aggregator_order_clipboard_v1"),
+      sessionTemp: sessionStorage.getItem("repairs-verify-temp"),
+      activeUserId: localStorage.getItem("autoservice.activeUserId"),
+      mainDisplay: window.getComputedStyle(document.querySelector("main.page")).display,
+    }));
+    assert.equal(postLogoutCheck.searchState, null);
+    assert.deepEqual(postLogoutCheck.searchHistoryEntries, []);
+    assert.equal(postLogoutCheck.clipboard, null);
+    assert.equal(postLogoutCheck.sessionTemp, null);
+    assert.equal(postLogoutCheck.activeUserId, null);
+    assert.equal(postLogoutCheck.mainDisplay, "none");
+
+    // Also verify account-switch cleanup when a previous user's activeUserId and cached state remain on disk without explicit logout.
+    await adminPage.evaluate(() => {
+      localStorage.setItem("autoservice.activeUserId", "stale-other-user-id");
+      localStorage.setItem("autoservice.searchState", JSON.stringify({
+        activeTabId: "tab-stale",
+        tabs: [{ id: "tab-stale", article: "STALE-PRICE", results: [{ price: 555 }] }],
+      }));
+      localStorage.setItem("autoservice.searchHistory", JSON.stringify([{ query: "STALE-PRICE", brands: [] }]));
+    });
+    const reloginResp = await adminContext.request.post(`${origin}/api/auth/login`, {
+      data: {
+        fio: "Администратор",
+        password: "test-admin-password",
+      },
+    });
+    assert.equal(reloginResp.status(), 200);
+    await adminPage.reload();
+    await adminPage.waitForFunction(() => window.aggregatorAuthState?.ready && window.aggregatorAuthState?.user?.fio === "Администратор");
+    const postSwitchCheck = await adminPage.evaluate(() => ({
+      searchState: localStorage.getItem("autoservice.searchState"),
+      searchHistoryEntries: JSON.parse(localStorage.getItem("autoservice.searchHistory") ?? "[]"),
+      articleInputValue: document.querySelector("#article-input")?.value ?? "",
+      activeUserId: localStorage.getItem("autoservice.activeUserId"),
+      mainDisplay: window.getComputedStyle(document.querySelector("main.page")).display,
+    }));
+    assert.equal(postSwitchCheck.searchState, null);
+    assert.deepEqual(postSwitchCheck.searchHistoryEntries, []);
+    assert.equal(postSwitchCheck.articleInputValue, "");
+    assert.equal(typeof postSwitchCheck.activeUserId, "string");
+    assert.notEqual(postSwitchCheck.activeUserId, "stale-other-user-id");
+    assert.notEqual(postSwitchCheck.mainDisplay, "none");
+
     assert.deepEqual(errors, []);
     await adminContext.close();
   } finally {
