@@ -62,12 +62,24 @@ export type AuthEventType =
   | "login_rate_limited"
   | "logout"
   | "auto_logout"
+  | "auto_shift_closed"
   | "force_logout"
   | "totp_enabled"
   | "totp_reset"
   | "totp_disabled"
   | "auto_logout_schedule_updated"
   | "ip_restrictions_updated";
+
+export interface AutoLogoutEvent {
+  userId: string;
+  fio: string;
+  time: string;
+  cutoffMs: number;
+  revokedSessions: number;
+  isAdmin: boolean;
+  permissions: UserPermission[];
+  oneCUser: { id: string; name: string } | null;
+}
 
 export interface AuthHistoryEntry {
   id: number;
@@ -557,6 +569,8 @@ export class UserAuthService {
   private readonly totpChallenges = new Map<string, TotpChallenge>();
   private readonly inFlightLoginsByAccount = new Map<string, number>();
   private readonly autoLogoutSchedules = new Map<string, AutoLogoutScheduleEntry>();
+  private autoLogoutListener: ((event: AutoLogoutEvent) => void | Promise<void>) | null = null;
+  private readonly pendingAutoLogoutEvents: AutoLogoutEvent[] = [];
   private readonly lastSeenInMemory = new Map<string, number>();
   private readonly lastSeenPersistedAt = new Map<string, number>();
   private readonly loggedOutUsers = new Set<string>();
@@ -764,9 +778,37 @@ export class UserAuthService {
     return Boolean(this.hasAdminStatement.get());
   }
 
+  setAutoLogoutListener(listener: ((event: AutoLogoutEvent) => void | Promise<void>) | null): void {
+    this.autoLogoutListener = listener;
+    if (listener && this.pendingAutoLogoutEvents.length > 0) {
+      const queued = this.pendingAutoLogoutEvents.splice(0);
+      for (const event of queued) {
+        void Promise.resolve().then(() => listener(event)).catch(() => {});
+      }
+    }
+  }
+
+  recordAutoShiftCloseEvent(params: {
+    userId: string;
+    fio: string;
+    success: boolean;
+    details: string;
+  }): void {
+    if (this.closed) return;
+    this.recordAuthEvent({
+      userId: params.userId,
+      fio: params.fio,
+      eventType: "auto_shift_closed",
+      success: params.success,
+      details: params.details,
+    });
+  }
+
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.autoLogoutListener = null;
+    this.pendingAutoLogoutEvents.length = 0;
     if (this.autoLogoutTimer !== null) {
       clearInterval(this.autoLogoutTimer);
       this.autoLogoutTimer = null;
@@ -818,6 +860,26 @@ export class UserAuthService {
         details: `Автовыход по расписанию (${entry.time}, завершено сессий: ${deleted})`,
         now,
       });
+      const row = this.findByIdStatement.get(userId) as Record<string, unknown> | undefined;
+      if (row) {
+        const user = storedUser(row);
+        const event: AutoLogoutEvent = {
+          userId: user.id,
+          fio: user.fio,
+          time: entry.time,
+          cutoffMs,
+          revokedSessions: deleted,
+          isAdmin: user.isAdmin,
+          permissions: user.permissions,
+          oneCUser: user.oneCUser ?? null,
+        };
+        if (this.autoLogoutListener) {
+          const listener = this.autoLogoutListener;
+          void Promise.resolve().then(() => listener(event)).catch(() => {});
+        } else if (this.pendingAutoLogoutEvents.length < 100) {
+          this.pendingAutoLogoutEvents.push(event);
+        }
+      }
     }
     return deleted;
   }
@@ -1863,7 +1925,7 @@ export class UserAuthService {
     } else if (category === "failures") {
       clauses.push("event_type IN ('login_failed', 'login_2fa_failed', 'login_rate_limited')");
     } else if (category === "logouts") {
-      clauses.push("event_type IN ('logout', 'auto_logout', 'force_logout')");
+      clauses.push("event_type IN ('logout', 'auto_logout', 'auto_shift_closed', 'force_logout')");
     } else if (category === "security") {
       clauses.push("event_type IN ('totp_enabled', 'totp_reset', 'totp_disabled', 'auto_logout_schedule_updated', 'ip_restrictions_updated', 'force_logout')");
     }

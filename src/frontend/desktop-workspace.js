@@ -130,6 +130,12 @@ const ICONS = {
     "M8.1 15.6a1.1 1.1 0 1 0 0-2.2 1.1 1.1 0 0 0 0 2.2Z",
     "M13.9 15.6a1.1 1.1 0 1 0 0-2.2 1.1 1.1 0 0 0 0 2.2Z",
   ],
+  rmk: [
+    "M4.2 3.6h11.6a1.2 1.2 0 0 1 1.2 1.2v5.4H3V4.8a1.2 1.2 0 0 1 1.2-1.2Z",
+    "M2.6 10.2h14.8l.8 4.4a1.2 1.2 0 0 1-1.2 1.4H3a1.2 1.2 0 0 1-1.2-1.4l.8-4.4Z",
+    "M6.4 6.2h7.2",
+    "M6.5 13h2M11.5 13h2",
+  ],
   history: [
     "M4.2 10a5.8 5.8 0 1 0 1.7-4.1L3.6 8.1",
     "M3.6 4.5v3.6h3.6",
@@ -220,7 +226,7 @@ const FUNCTION_META = {
   purchasing: { key: "purchasing", title: "Заказы поставщикам", tabButtonId: "purchasing-function-tab", sectionId: "purchasing-function", icon: "purchasing" },
   repairs: { key: "repairs", title: "Заказ-наряды", tabButtonId: "repairs-function-tab", sectionId: "repairs-function", icon: "works" },
   customers: { key: "customers", title: "Покупатели", tabButtonId: "customers-function-tab", sectionId: "customers-function", icon: "customers" },
-  rmk: { key: "rmk", title: "РМК (Касса)", tabButtonId: "rmk-function-tab", sectionId: "rmk-function", icon: "cart" },
+  rmk: { key: "rmk", title: "РМК (Касса)", tabButtonId: "rmk-function-tab", sectionId: "rmk-function", icon: "rmk" },
   batteries: {
     key: "batteries",
     title: "Аккумуляторы",
@@ -806,6 +812,16 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   openPanel.id = "dw-open-panel";
   openPanel.setAttribute("aria-label", "Открытые вкладки");
 
+  const rmkPinnedBtn = el("button", "dw-open-item dw-open-item--rmk");
+  rmkPinnedBtn.type = "button";
+  rmkPinnedBtn.id = "dw-rmk-tab";
+  rmkPinnedBtn.title = "РМК (Касса)";
+  rmkPinnedBtn.dataset.dwTooltip = "РМК (Касса)";
+  rmkPinnedBtn.append(
+    createIcon("rmk", "dw-open-item__icon"),
+    el("span", "dw-open-item__title", "РМК (Касса)"),
+  );
+
   const homeBtn = el("button", "dw-open-item dw-open-item--home");
   homeBtn.type = "button";
   homeBtn.id = "dw-home-tab";
@@ -821,7 +837,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   openTabsList.setAttribute("aria-orientation", "vertical");
   openTabsList.setAttribute("aria-label", "Открытые вкладки");
 
-  openPanel.append(homeBtn, openTabsList);
+  openPanel.append(rmkPinnedBtn, homeBtn, openTabsList);
 
   const sidebarFooter = el("div", "dw-sidebar-footer");
   const favoritesBtn = el("button", "dw-sidebar-footer__btn");
@@ -2077,6 +2093,12 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   // --- Render Bottom Zone: Grouped Open Tabs ("Открытые вкладки" below static sections) ---
 
   function renderOpenTabs() {
+    const rmkAllowed = isFunctionAllowed("rmk");
+    const rmkActive = activeView === "function" && activeFunctionKey === "rmk";
+    rmkPinnedBtn.hidden = !rmkAllowed;
+    rmkPinnedBtn.classList.toggle("is-active", rmkActive);
+    rmkPinnedBtn.setAttribute("aria-pressed", String(rmkActive));
+
     homeBtn.classList.toggle("is-active", activeView === "home");
     homeBtn.setAttribute("aria-pressed", String(activeView === "home"));
 
@@ -2287,7 +2309,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       return row;
     };
 
-    const allowedRenderedKeys = renderedKeys.filter((key) => isFunctionAllowed(key));
+    const allowedRenderedKeys = renderedKeys.filter((key) => key !== "rmk" && isFunctionAllowed(key));
     const suppressedSplitFnKey = (pane) => {
       if (!pane) return null;
       if (pane.kind === "function") return pane.key;
@@ -4109,6 +4131,11 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   flyoutCloseBtn.addEventListener("click", () => closeFlyout());
   flyoutBackdrop.addEventListener("click", () => closeFlyout());
 
+  rmkPinnedBtn.addEventListener("click", () => {
+    closeFlyout();
+    focusFunctionTab("rmk");
+  });
+
   homeBtn.addEventListener("click", () => {
     closeFlyout();
     showHomeView();
@@ -4576,8 +4603,18 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         stateHydrated = true;
       }
 
+      const openRmkAfterLogin = Boolean(window.aggregatorAuthState?.justLoggedInRmk) && allowedKeys.includes("rmk");
+      if (openRmkAfterLogin) {
+        window.aggregatorAuthState.justLoggedInRmk = false;
+        activeFunctionKey = "rmk";
+        lastFunctionKey = "rmk";
+        if (!openFunctions.includes("rmk")) {
+          openFunctions.unshift("rmk");
+        }
+      }
+
       if (activeMode && authResolved) {
-        if (saved?.activeView === "home") {
+        if (!openRmkAfterLogin && saved?.activeView === "home") {
           showHomeView({ pushHistory: false });
           navHistory = [{ view: "home", key: "home" }];
           navIndex = 0;
@@ -4604,7 +4641,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         if (saved?.subtabs && restoredSubtabsForUser !== userKey) {
           restoredSubtabsForUser = userKey;
           const subtabsSnapshot = saved.subtabs;
-          const savedView = saved.activeView;
+          const savedView = openRmkAfterLogin ? "function" : saved.activeView;
           const savedFn = activeFunctionKey;
           queueMicrotask(() => {
             if (!activeMode) return;

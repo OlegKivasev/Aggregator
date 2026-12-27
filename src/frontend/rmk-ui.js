@@ -2485,6 +2485,33 @@ export function bootstrapRmk(section) {
 
   // ==================== Инициализация из 1С ====================
   let lastBootstrapAt = 0;
+  let shouldPromptOpenShiftAfterBootstrap = false;
+  let openShiftPromptInFlight = false;
+
+  async function maybePromptOpenShiftOnLogin() {
+    if (openShiftPromptInFlight || !state.active) return;
+    if (!state.shift || state.shift.isOpen) return;
+    if (!state.cashier?.oneCUserId) return;
+    openShiftPromptInFlight = true;
+    try {
+      const activeSetting = getActiveSetting();
+      const cashDeskLabel = activeSetting?.cashDeskName || activeSetting?.name || "";
+      const ok = await dgConfirmDialog({
+        title: "Открыть кассовую смену?",
+        text: cashDeskLabel
+          ? `Кассовая смена (${cashDeskLabel}) сейчас закрыта. Открыть смену для начала работы?`
+          : "Кассовая смена сейчас закрыта. Открыть смену для начала работы?",
+        confirmLabel: "Открыть",
+        cancelLabel: "Отмена",
+      });
+      if (ok && state.shift && !state.shift.isOpen) {
+        await handleOpenShift();
+      }
+    } finally {
+      openShiftPromptInFlight = false;
+    }
+  }
+
   async function loadBootstrap(settingId = "") {
     state.loading = true;
     lastBootstrapAt = Date.now();
@@ -2514,6 +2541,10 @@ export function bootstrapRmk(section) {
     } finally {
       state.loading = false;
       render();
+      if (shouldPromptOpenShiftAfterBootstrap) {
+        shouldPromptOpenShiftAfterBootstrap = false;
+        void maybePromptOpenShiftOnLogin();
+      }
     }
   }
 
@@ -2527,9 +2558,16 @@ export function bootstrapRmk(section) {
         closeStockPopover();
       }
       if (nextActive) {
+        if (window.__aggregatorRmkPromptOpenShift) {
+          window.__aggregatorRmkPromptOpenShift = false;
+          shouldPromptOpenShiftAfterBootstrap = true;
+        }
         render();
         if (!options?.skipSectionRefresh && !state.loading && Date.now() - lastBootstrapAt >= 250) {
           loadBootstrap(state.activeSettingId);
+        } else if (shouldPromptOpenShiftAfterBootstrap && !state.loading && state.shift) {
+          shouldPromptOpenShiftAfterBootstrap = false;
+          void maybePromptOpenShiftOnLogin();
         }
       }
     },

@@ -1,11 +1,123 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { AuthenticatedUser } from "../auth/user-auth-service.ts";
+import type { AuthenticatedUser, AutoLogoutEvent } from "../auth/user-auth-service.ts";
 import { NomenclatureError } from "../nomenclature/contract.ts";
 import type { NomenclatureService } from "../nomenclature/nomenclature-service.ts";
 import { rmkInput } from "../sales/rmk-contract.ts";
 import { readJsonBody, RequestBodyError } from "./request-body.ts";
 import { serveJson } from "./responses.ts";
+
+const MAX_REMEMBERED_USER_SETTINGS = 500;
+const AUTO_CLOSE_SHIFT_TIMEOUT_MS = 30_000;
+const lastRmkSettingByUserId = new Map<string, string>();
+const inFlightAutoCloseKeys = new Set<string>();
+
+function rememberUserRmkSetting(userId: string | undefined, settingId: string | undefined): void {
+  if (!userId || !settingId) return;
+  if (lastRmkSettingByUserId.has(userId)) {
+    lastRmkSettingByUserId.delete(userId);
+  } else if (lastRmkSettingByUserId.size >= MAX_REMEMBERED_USER_SETTINGS) {
+    const oldest = lastRmkSettingByUserId.keys().next().value;
+    if (oldest) lastRmkSettingByUserId.delete(oldest);
+  }
+  lastRmkSettingByUserId.set(userId, settingId);
+}
+
+export async function autoCloseRmkShiftOnLogout(params: {
+  event: AutoLogoutEvent;
+  service: NomenclatureService;
+  signal?: AbortSignal;
+  recordEvent?: (entry: { userId: string; fio: string; success: boolean; details: string }) => void;
+  onError?: (error: unknown) => void;
+}): Promise<{ status: "skipped" | "closed" | "already_closed" | "error"; message?: string }> {
+  const { event, service, signal, recordEvent, onError } = params;
+  const canUseRmk = event.isAdmin || event.permissions.includes("sales");
+  if (!canUseRmk || !event.oneCUser?.id) {
+    return { status: "skipped" };
+  }
+  const dedupeKey = `${event.userId}:${event.cutoffMs}`;
+  if (inFlightAutoCloseKeys.has(dedupeKey)) {
+    return { status: "skipped" };
+  }
+  inFlightAutoCloseKeys.add(dedupeKey);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(new Error("Auto-close shift timeout")), AUTO_CLOSE_SHIFT_TIMEOUT_MS);
+  timeout.unref();
+  const onParentAbort = () => controller.abort(signal?.reason);
+  if (signal) {
+    if (signal.aborted) {
+      clearTimeout(timeout);
+      inFlightAutoCloseKeys.delete(dedupeKey);
+      return { status: "skipped" };
+    }
+    signal.addEventListener("abort", onParentAbort, { once: true });
+  }
+  try {
+    const settingId = lastRmkSettingByUserId.get(event.userId) ?? "";
+    const result = await service.loadOrderEdit(
+      {
+        action: "rmk",
+        operation: "closeShift",
+        settingId,
+        actionId: randomUUID(),
+        userId: event.oneCUser.id,
+        userName: event.oneCUser.name || event.fio || "Кассир",
+        isAdmin: event.isAdmin,
+      },
+      controller.signal,
+    );
+    if (result.view !== "rmk") {
+      const msg = "Получен ответ другого модуля 1С при автозакрытии смены.";
+      recordEvent?.({
+        userId: event.userId,
+        fio: event.fio,
+        success: false,
+        details: `Автозакрытие смены (${event.time}): ${msg}`,
+      });
+      return { status: "error", message: msg };
+    }
+    if ("error" in result && result.error) {
+      const errText = String(result.error);
+      if (/уже\s+закрыт/i.test(errText)) {
+        return { status: "already_closed", message: errText };
+      }
+      recordEvent?.({
+        userId: event.userId,
+        fio: event.fio,
+        success: false,
+        details: `Не удалось автоматически закрыть смену (${event.time}): ${errText}`,
+      });
+      return { status: "error", message: errText };
+    }
+    const reportNumber = "report" in result && result.report && typeof result.report === "object" && "number" in result.report
+      ? String((result.report as { number?: unknown }).number ?? "").trim()
+      : "";
+    const details = `Кассовая смена закрыта автоматически при автовыходе (${event.time})${reportNumber ? ` · Отчёт №${reportNumber}` : ""}`;
+    recordEvent?.({
+      userId: event.userId,
+      fio: event.fio,
+      success: true,
+      details,
+    });
+    return { status: "closed", message: details };
+  } catch (error) {
+    if (!signal?.aborted) {
+      const msg = error instanceof Error ? error.message : "Ошибка связи с 1С";
+      recordEvent?.({
+        userId: event.userId,
+        fio: event.fio,
+        success: false,
+        details: `Не удалось автоматически закрыть смену (${event.time}): ${msg}`,
+      });
+      onError?.(error);
+    }
+    return { status: "error", message: error instanceof Error ? error.message : String(error) };
+  } finally {
+    clearTimeout(timeout);
+    signal?.removeEventListener("abort", onParentAbort);
+    inFlightAutoCloseKeys.delete(dedupeKey);
+  }
+}
 
 export async function serveSalesRmk(
   request: IncomingMessage,
@@ -56,6 +168,12 @@ export async function serveSalesRmk(
     if ("error" in result && result.error) {
       serveJson(response, 409, { message: result.error });
     } else {
+      const resolvedSettingId = ("activeSettingId" in result && typeof result.activeSettingId === "string" && result.activeSettingId)
+        ? result.activeSettingId
+        : ("settingId" in job && typeof job.settingId === "string" ? job.settingId : "");
+      if (user?.id && resolvedSettingId) {
+        rememberUserRmkSetting(user.id, resolvedSettingId);
+      }
       serveJson(response, 200, {
         ...result,
         ...(job.operation === "bootstrap" ? {

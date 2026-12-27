@@ -504,6 +504,62 @@ html:not(.desktop-workspace) .repairs-pc-filters-toggle {
     background: var(--dw-open-bg);
   }
 
+  html.desktop-workspace .dw-open-item--rmk {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 33px;
+    margin-bottom: 5px;
+    padding: 6px 9px;
+    border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--dw-border));
+    border-left: 3px solid var(--accent);
+    border-radius: 7px;
+    color: var(--accent-dark);
+    background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+    text-align: left;
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+    flex: 0 0 auto;
+    transition: background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+  }
+
+  html.desktop-workspace .dw-open-item--rmk[hidden] {
+    display: none;
+  }
+
+  html.desktop-workspace .dw-open-item--rmk .dw-open-item__icon {
+    color: var(--accent);
+  }
+
+  html.desktop-workspace .dw-open-item--rmk:hover,
+  html.desktop-workspace .dw-open-item--rmk:focus-visible {
+    color: var(--accent-dark);
+    border-color: color-mix(in srgb, var(--accent) 52%, var(--dw-border));
+    border-left-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+    outline: 0;
+  }
+
+  html.desktop-workspace .dw-open-item--rmk.is-active {
+    color: var(--accent-dark);
+    border-color: var(--accent);
+    border-left-width: 3px;
+    background: color-mix(in srgb, var(--accent) 18%, var(--surface));
+    box-shadow: 0 1px 4px color-mix(in srgb, var(--accent) 20%, transparent);
+  }
+
+  html.desktop-workspace[data-dw-rail="collapsed"] .dw-open-item--rmk {
+    justify-content: center;
+    padding: 5px 0;
+    border-left-width: 1px;
+  }
+
+  html.desktop-workspace[data-dw-rail="collapsed"] .dw-open-item--rmk .dw-open-item__title {
+    display: none;
+  }
+
   html.desktop-workspace .dw-open-item--home {
     display: flex;
     align-items: center;
@@ -3835,11 +3891,17 @@ html:not(.desktop-workspace) .repairs-pc-filters-toggle {
   }
   html.desktop-workspace .dw-section-btn__label,
   html.desktop-workspace .dw-section-btn__chevron,
+  html.desktop-workspace .dw-open-item--rmk .dw-open-item__title,
   html.desktop-workspace .dw-open-item--home .dw-open-item__title,
   html.desktop-workspace .dw-open-tab__text,
   html.desktop-workspace .dw-open-tab__close,
   html.desktop-workspace .dw-sidebar-footer__label {
     display: none;
+  }
+  html.desktop-workspace .dw-open-item--rmk,
+  html.desktop-workspace .dw-open-item--home {
+    justify-content: center;
+    padding: 5px 0;
   }
 }
 

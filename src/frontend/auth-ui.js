@@ -109,6 +109,7 @@ const AUTH_EVENT_META = {
   login_rate_limited: { label: "Блокировка входа", badge: "Лимит", tone: "fail", itemClass: "auth-history-item--failure" },
   logout: { label: "Выход из аккаунта", badge: "Выход", tone: "warn", itemClass: "auth-history-item--logout" },
   auto_logout: { label: "Автовыход по расписанию", badge: "Автовыход", tone: "warn", itemClass: "auth-history-item--logout" },
+  auto_shift_closed: { label: "Автозакрытие смены", badge: "Смена", tone: "info", itemClass: "auth-history-item--security" },
   force_logout: { label: "Принудительный выход", badge: "Сброс сессий", tone: "warn", itemClass: "auth-history-item--logout" },
   totp_enabled: { label: "Подключён Google Authenticator", badge: "2FA вкл", tone: "info", itemClass: "auth-history-item--security" },
   totp_reset: { label: "Перевыпущен Google Authenticator", badge: "2FA обновл", tone: "info", itemClass: "auth-history-item--security" },
@@ -186,6 +187,7 @@ let lastPresencePingAt = 0;
 let currentAccessFingerprint = null;
 
 const ACTIVE_USER_STORAGE_KEY = "autoservice.activeUserId";
+const JUST_LOGGED_IN_STORAGE_KEY = "autoservice.justLoggedIn";
 const USER_SCOPED_CACHE_KEYS = [
   "autoservice.searchState",
   "autoservice.applicabilityState",
@@ -258,8 +260,12 @@ const stopPresenceHeartbeat = () => {
   document.removeEventListener("visibilitychange", sendPresencePing);
 };
 
-const applyAccess = (user) => {
-  window.aggregatorAuthState = { ready: true, user };
+const applyAccess = (user, options = {}) => {
+  const justLoggedInRmk = Boolean(options?.justLoggedInRmk);
+  window.aggregatorAuthState = { ready: true, user, justLoggedInRmk };
+  if (justLoggedInRmk) {
+    window.__aggregatorRmkPromptOpenShift = true;
+  }
   const isAuthenticated = typeof user?.fio === "string" && user.fio.length > 0;
   const canMarkup = user?.isAdmin || user?.permissions?.includes("markup");
   const canApplicability = user?.isAdmin || user?.permissions?.includes("applicability");
@@ -356,6 +362,8 @@ const applyAccess = (user) => {
   document.dispatchEvent(new CustomEvent("aggregator-auth-ready", { detail: user }));
   if (document.documentElement.dataset.dwRestored === "1") {
     delete document.documentElement.dataset.dwRestored;
+  } else if (justLoggedInRmk && rmkTab && !rmkTab.hidden) {
+    rmkTab.click();
   } else {
     const activeTab = document.querySelector(".function-tab.active");
     (activeTab && !activeTab.hidden ? activeTab : document.querySelector(".function-tab:not([hidden])"))?.click();
@@ -1460,6 +1468,9 @@ loginForm?.addEventListener("submit", async (event) => {
       totpCodeInput.focus();
       return;
     }
+    try {
+      window.sessionStorage.setItem(JUST_LOGGED_IN_STORAGE_KEY, "1");
+    } catch { /* Ignore storage restrictions. */ }
     window.location.reload();
   } finally {
     loginButton.disabled = false;
@@ -1496,6 +1507,9 @@ totpForm?.addEventListener("submit", async (event) => {
       }
       return;
     }
+    try {
+      window.sessionStorage.setItem(JUST_LOGGED_IN_STORAGE_KEY, "1");
+    } catch { /* Ignore storage restrictions. */ }
     window.location.reload();
   } finally {
     totpSubmitButton.disabled = false;
@@ -1561,15 +1575,25 @@ const bootstrap = async () => {
       try { await loadLoginUsers(); } catch { /* Login still works without suggestions. */ }
       return;
     }
+    let justLoggedIn = false;
+    try {
+      if (window.sessionStorage.getItem(JUST_LOGGED_IN_STORAGE_KEY) === "1") {
+        justLoggedIn = true;
+        window.sessionStorage.removeItem(JUST_LOGGED_IN_STORAGE_KEY);
+      }
+    } catch { /* Ignore storage restrictions. */ }
     if (previousActiveUserId && previousActiveUserId !== payload.user.id) {
       purgeCrossAccountBrowserState();
     }
     try {
       if (payload.user.id) window.localStorage.setItem(ACTIVE_USER_STORAGE_KEY, payload.user.id);
     } catch { /* Ignore storage restrictions. */ }
+    const canOpenRmkOnLogin = justLoggedIn
+      && Boolean(payload.user.isAdmin || payload.user.permissions?.includes("sales"))
+      && Boolean(payload.user.isAdmin || !payload.user.readOnly);
     document.body.classList.remove("auth-required");
     authScreen.hidden = true;
-    applyAccess(payload.user);
+    applyAccess(payload.user, { justLoggedInRmk: canOpenRmkOnLogin });
     if (payload.user.isAdmin) {
       try { await loadUsers(); } catch (error) { usersFeedback.textContent = error instanceof Error ? error.message : "Не удалось загрузить пользователей."; }
     }

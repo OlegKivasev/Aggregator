@@ -11,7 +11,7 @@ import { bootstrapSupplierOrders } from "./supplier-orders-ui.js?v=partial-impor
 import { bootstrapPersonnel } from "./personnel-ui.js?v=personnel-3";
 import { bootstrapSales } from "./sales-certificates-ui.js?v=certs-2";
 import { bootstrapCustomers } from "./customers-ui.js?v=customers-10";
-import { bootstrapDesktopWorkspace } from "./desktop-workspace.js?v=partial-import-19";
+import { bootstrapDesktopWorkspace } from "./desktop-workspace.js?v=dw-rmk-pin-1";
 import { moveApplicabilityGroupRelative, moveApplicabilityTabIntoGroup, moveApplicabilityTabOutOfGroup, moveApplicabilityTabRelative, nextApplicabilityGroupNumber, normalizeApplicabilityGroupName, restoreApplicabilityGroups } from "./applicability-tab-groups.js";
 
 const markupFunction = document.querySelector("#markup-function");
@@ -54,7 +54,7 @@ const nomenclatureTab = document.querySelector("#nomenclature-function-tab");
 const nomenclatureUi = bootstrapNomenclature({ productPricing });
 import { bootstrapReceipts } from "./documents.js";
 import { bootstrapInventory } from "./inventory-ui.js?v=inv-9";
-import { bootstrapRmk } from "./rmk-ui.js?v=rmk-3";
+import { bootstrapRmk } from "./rmk-ui.js?v=rmk-shift-1";
 import { bootstrapBatteries, openBatteriesForProduct } from "./batteries-ui.js?v=bat-3";
 import { catalogueUrl, openProductCard } from "./product-card.js?v=pcard-redesign-3";
 import { attachPcRowSelectionGuard, hasActiveTextSelectionIn } from "./onec-ui-kit.js?v=dg-kit-29";
