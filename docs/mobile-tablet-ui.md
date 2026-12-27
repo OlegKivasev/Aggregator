@@ -2,9 +2,9 @@
 
 Этот документ — **обязательный стандарт** для всех экранов, списков, открытых карточек, таблиц, модальных окон и форм Агрегатора на **телефонах (`<= 880px`)** и **планшетах (`881px–1200px`)**, аналогичный ПК-стандарту [`docs/onec-documents-ui.md`](onec-documents-ui.md).
 
-> **Область действия (строго мобила и планшеты):**
-> - **ПК (`>= 1201px`, `hover: hover`, `pointer: fine`, `html.desktop-workspace`):** живёт по [`docs/onec-documents-ui.md`](onec-documents-ui.md) (`onec-ui-kit.js`, `documents.css`, `.dg-*`).
-> - **Планшет (`881px–1200px`)** и **Телефон (`<= 880px`)** работают в компактной оболочке (`html:not(.desktop-workspace)`) и обязаны использовать единый Mobile & Tablet UI Kit (`mobile-ui-kit.js`, `mobile-ui-kit.css`, `.mt-*`, `--mt-*`).
+> **Область действия (строго мобила, планшеты и ручной мобильный вид на ПК):**
+> - **ПК (`hover: hover` + `pointer: fine`, не мобильная ОС — `html.dw-pc-device`):** по умолчанию открывается в **UI Kit компьютера** (`html.desktop-workspace`, [`docs/onec-documents-ui.md`](onec-documents-ui.md), `onec-ui-kit.js`, `documents.css`, `.dg-*`) независимо от ширины окна браузера (уменьшение окна на ПК не сбрасывает интерфейс в мобильный режим). Любой сотрудник (включая сотрудников без прав администратора) может вручную переключить режим кнопкой `#dw-mode-toggle` («Мобильный вид» ↔ «Вид ПК») в верхней панели.
+> - **Телефон (`<= 880px`)**, **сенсорный планшет (`881px–1200px`)** и **ручной мобильный вид на ПК (`autoservice.desktopWorkspaceEnabled = "0"`)** работают в компактной оболочке (`html:not(.desktop-workspace)`) и используют единый Mobile & Tablet UI Kit (`mobile-ui-kit.js`, `mobile-ui-kit.css`, `.mt-*`, `--mt-*`).
 > - Правки в Mobile & Tablet UI Kit **никогда не должны ломать ПК-версию** (`html.desktop-workspace`), а цветовые токены `--mt-*` всегда наследуются 1:1 от `--dg-*` и активной темы сайта (`--accent` / `--accent-dark`), чтобы на ПК, планшете и телефоне цвета полностью совпадали.
 
 ## Главный принцип: единый блок — правки в одном месте обновляют всё
@@ -25,7 +25,7 @@
 |---|---|---|---|
 | **Телефон** (`phone`) | `max-width: 880px` | **iPhone 13 (`390×844`)**, Android (`360×800`) | Полноэкранный нижний лист (`.mt-sheet`), таблицы превращаются в карточки (`.mt-table--card-mobile`), тач-цели `>= 40–44px`, `font-size: 16px` в полях ввода (без автозума iOS Safari) |
 | **Планшет** (`tablet`) | `min-width: 881px` и `max-width: 1200px` | **OnePlus Pad Lite (`960×600`, `1024×640`)**, iPad (`1024×768`) | Компактная таблица с горизонтальным скроллом (`.mt-table-host`), липкая правая колонка действий (`.mt-sticky-actions`), сокращённые заголовки флагов (`.mt-head-short`), стековые 2-строчные ячейки (`.mt-cell-stack`) |
-| **ПК** (`desktop`) | `min-width: 1201px` + `(hover: hover) and (pointer: fine)` (`html.desktop-workspace`) | Десктоп (`1440×900`) | ПК UI Kit ([`docs/onec-documents-ui.md`](onec-documents-ui.md)) |
+| **ПК** (`desktop`) | `(hover: hover) and (pointer: fine)` (не мобильная ОС, любая ширина окна, `html.desktop-workspace`) | Десктоп (`1440×900`, узкое окно `960×600` / `780×700`) | ПК UI Kit ([`docs/onec-documents-ui.md`](onec-documents-ui.md)) по умолчанию + переключатель `#dw-mode-toggle` («Мобильный вид» ↔ «Вид ПК») |
 
 ---
 

@@ -482,6 +482,99 @@ test("store employee order restrictions, locked statuses, and workplace vs home 
     }
 
     await homeContext.close();
+
+    // 4. PC UI Kit Default on Any Window Width + Employee UI Kit Toggle + Phone Automatic Mobile Mode
+    const pcNarrowContext = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      extraHTTPHeaders: { "X-Forwarded-For": "10.50.0.10" },
+    });
+    const pcPage = await pcNarrowContext.newPage();
+    pcPage.on("pageerror", (err) => pageErrors.push(err.message));
+    await setupRoutes(pcPage);
+
+    const pcLogin = await pcNarrowContext.request.post(`${origin}/api/auth/login`, {
+      data: { fio: "Менеджер Магазина", password: "store-password-123" },
+      headers: { "X-Forwarded-For": "10.50.0.10" },
+    });
+    assert.equal(pcLogin.status(), 200);
+
+    await pcPage.goto(origin);
+    await pcPage.waitForFunction(() => window.aggregatorAuthState?.ready);
+
+    // Default on PC is Desktop Workspace UI Kit, and non-admin employee sees #dw-mode-toggle even without #settings-toggle
+    assert.equal(await pcPage.evaluate(() => document.documentElement.classList.contains("desktop-workspace")), true);
+    assert.equal(await pcPage.locator("#settings-toggle").isVisible(), false);
+    assert.equal(await pcPage.locator("#dw-mode-toggle").isVisible(), true);
+    assert.match(await pcPage.locator("#dw-mode-toggle").textContent(), /Мобильный вид/);
+
+    await pcPage.evaluate(() => {
+      document.dispatchEvent(new CustomEvent("dw-open-function", { detail: { key: "repairs" } }));
+    });
+    await pcPage.locator(".dg-repairs-journal tbody tr").filter({ hasText: "910" }).first().waitFor({ state: "visible" });
+
+    // Shrinking PC browser window below 1201px (1024px -> 960px -> 780px -> 640px, and even 460px on a 1920px PC monitor) MUST keep PC UI Kit active!
+    await pcPage.evaluate(() => {
+      Object.defineProperty(window.screen, "width", { get: () => 1920, configurable: true });
+    });
+    for (const [w, h] of [[1024, 768], [960, 600], [780, 700], [640, 700], [460, 700]]) {
+      await pcPage.setViewportSize({ width: w, height: h });
+      assert.equal(
+        await pcPage.evaluate(() => document.documentElement.classList.contains("desktop-workspace")),
+        true,
+        `PC UI Kit must stay active when window is resized to ${w}x${h}`,
+      );
+      assert.equal(await pcPage.locator("#dw-sidebar").isVisible(), true, `PC sidebar visible at ${w}x${h}`);
+      assert.equal(await pcPage.locator("#repairs-pc-mount").isVisible(), true, `PC DataGrid table visible at ${w}x${h}`);
+      assert.equal(await pcPage.locator("#dw-mode-toggle").isVisible(), true, `UI Kit switcher visible at ${w}x${h}`);
+      await assertNoHorizontalOverflow(pcPage, `pc-narrow-${w}x${h}`);
+    }
+
+    // At narrowed PC window (960x600), non-admin employee manually toggles to Mobile/Compact UI and back to PC UI Kit
+    await pcPage.setViewportSize({ width: 960, height: 600 });
+    await pcPage.locator("#dw-mode-toggle").click();
+    await pcPage.waitForFunction(() => !document.documentElement.classList.contains("desktop-workspace"));
+    assert.equal(await pcPage.evaluate(() => localStorage.getItem("autoservice.desktopWorkspaceEnabled")), "0");
+    assert.equal(await pcPage.locator("#dw-sidebar").isVisible(), false);
+    assert.equal(await pcPage.locator(".function-tabs").isVisible(), true);
+    assert.equal(await pcPage.locator("#dw-mode-toggle").isVisible(), true, "Non-admin keeps switcher in narrowed mobile view");
+    assert.match(await pcPage.locator("#dw-mode-toggle").textContent(), /Вид ПК/);
+    await assertNoHorizontalOverflow(pcPage, "pc-toggled-mobile-960");
+
+    // Employee switches back to PC UI Kit at 960x600 and reloads — stays in PC UI Kit without FOUC
+    await pcPage.locator("#dw-mode-toggle").click();
+    await pcPage.waitForFunction(() => document.documentElement.classList.contains("desktop-workspace"));
+    assert.equal(await pcPage.evaluate(() => localStorage.getItem("autoservice.desktopWorkspaceEnabled")), "1");
+    await pcPage.reload();
+    await pcPage.waitForFunction(() => window.aggregatorAuthState?.ready);
+    assert.equal(await pcPage.evaluate(() => document.documentElement.classList.contains("desktop-workspace")), true);
+    assert.equal(await pcPage.locator("#dw-sidebar").isVisible(), true);
+    await pcNarrowContext.close();
+
+    // 5. Real Phone Context (iPhone 390x844 touch + mobile UA) -> automatically opens Mobile UI, hides PC toggle
+    const phoneContext = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+      hasTouch: true,
+      userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+      extraHTTPHeaders: { "X-Forwarded-For": "10.50.0.10" },
+    });
+    const phonePage = await phoneContext.newPage();
+    phonePage.on("pageerror", (err) => pageErrors.push(err.message));
+    await setupRoutes(phonePage);
+    const phoneLogin = await phoneContext.request.post(`${origin}/api/auth/login`, {
+      data: { fio: "Менеджер Магазина", password: "store-password-123" },
+      headers: { "X-Forwarded-For": "10.50.0.10" },
+    });
+    assert.equal(phoneLogin.status(), 200);
+    await phonePage.goto(origin);
+    await phonePage.waitForFunction(() => window.aggregatorAuthState?.ready);
+    assert.equal(await phonePage.evaluate(() => document.documentElement.classList.contains("desktop-workspace")), false);
+    assert.equal(await phonePage.locator("#dw-sidebar").isVisible(), false);
+    assert.equal(await phonePage.locator("#dw-mode-toggle").isVisible(), false);
+    assert.equal(await phonePage.locator(".function-tabs").isVisible(), true);
+    await assertNoHorizontalOverflow(phonePage, "real-phone-390x844");
+    await phoneContext.close();
+
     assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join("; ")}`);
   } finally {
     stopWorker = true;

@@ -2119,6 +2119,7 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
 .order-save-bar__feedback--warn { color: var(--order-draft-ink); }
 
 @media (min-width: 881px) and (max-width: 1200px) {
+  html:not(.desktop-workspace) {
   .repair-order { width: min(98vw, 1180px); height: min(880px, calc(100% - 16px)); }
   .repair-order-heading { padding: 8px 14px 10px; }
   .repair-order-heading-actions { margin-bottom: 4px; }
@@ -2175,9 +2176,11 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
   .order-edit-select { max-width: 135px; }
   .order-performer-combo { min-width: 120px; max-width: 150px; }
   .order-inline-search-dropdown { min-width: min(420px, calc(100vw - 36px)); }
+  }
 }
 
 @media (max-width: 880px) {
+  html:not(.desktop-workspace) {
   .repair-order { width: 100%; height: calc(100% - 16px); margin: auto 0 0; border: 0; border-radius: 12px 12px 0 0; }
   .repair-order-heading { padding: max(8px, env(safe-area-inset-top)) 14px 12px; }
   .repair-order-heading-actions { margin-bottom: 6px; }
@@ -2359,6 +2362,7 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
   .order-save-bar__actions { width: 100%; display: grid; grid-template-columns: auto 1fr; }
   .order-save-bar__submit { min-height: 40px; }
   .ro-col-resizer { display: none; }
+  }
 }
 
 /* Scanned item row highlight (Requirement #7: green highlight at top, no "к проведению" badge) */
@@ -2673,6 +2677,7 @@ html.desktop-workspace .repair-order-table.has-custom-col-widths .repair-order-l
 }
 
 @media (max-width: 880px) {
+  html:not(.desktop-workspace) {
   .repair-order-undistributed__controls {
     flex-direction: column;
     align-items: stretch;
@@ -2736,5 +2741,6 @@ html.desktop-workspace .repair-order-table.has-custom-col-widths .repair-order-l
   .repair-order-undistributed__table tbody tr.repair-order-undistributed__row > td.repair-order-undistributed__perf-cell::before {
     display: block;
     margin-bottom: 4px;
+  }
   }
 }

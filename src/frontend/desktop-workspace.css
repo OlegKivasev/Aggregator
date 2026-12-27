@@ -1,6 +1,6 @@
 /* ==========================================================================
-   Desktop PC Workspace Mode (Test) — 1C-inspired Unified Sections + Vertical Open Tabs
-   Strictly scoped to desktop PCs: >= 1201px, hover: hover, pointer: fine.
+   Desktop PC Workspace Mode — 1C-inspired Unified Sections + Vertical Open Tabs
+   Scoped to PC devices (fine pointer + hover, non-mobile OS) regardless of window width.
    Uses the aggregator's own light palette (and harmonizes cleanly with New Year theme).
    ========================================================================== */
 
@@ -61,26 +61,27 @@ html:not(.desktop-workspace) .repairs-pc-filters-toggle {
   display: none;
 }
 
-@media (min-width: 1201px) and (hover: hover) and (pointer: fine) {
-  /* Mode switcher pill — visible on desktop PCs in both modes */
-  .dw-mode-toggle {
+  /* Mode switcher pill — visible on PCs at any window width in both UI Kit modes */
+  html.dw-pc-device .dw-mode-toggle {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    height: 28px;
-    padding: 0 10px;
-    border: 1px solid var(--dw-border-strong);
-    border-radius: 7px;
+    min-height: 38px;
+    height: 38px;
+    padding: 0 12px;
+    border: 1px solid #d5dde6;
+    border-radius: 9px;
     color: var(--ink);
     background: var(--surface);
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 700;
     line-height: 1;
     white-space: nowrap;
     cursor: pointer;
+    transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
   }
 
-  .dw-mode-toggle[hidden] {
+  html.dw-pc-device .dw-mode-toggle[hidden] {
     display: none;
   }
 
@@ -91,15 +92,15 @@ html:not(.desktop-workspace) .repairs-pc-filters-toggle {
     color: var(--muted);
   }
 
-  .dw-mode-toggle:hover,
-  .dw-mode-toggle:focus-visible {
+  html.dw-pc-device .dw-mode-toggle:hover,
+  html.dw-pc-device .dw-mode-toggle:focus-visible {
     border-color: var(--accent);
     color: var(--accent-dark);
     background: var(--dw-accent-tint);
     outline: 0;
   }
 
-  .dw-mode-toggle:hover .dw-mode-toggle__icon {
+  html.dw-pc-device .dw-mode-toggle:hover .dw-mode-toggle__icon {
     color: var(--accent);
   }
 
@@ -345,8 +346,11 @@ html:not(.desktop-workspace) .repairs-pc-filters-toggle {
   }
 
   html.desktop-workspace .dw-mode-toggle {
+    min-height: 26px;
     height: 26px;
     padding: 0 9px;
+    border-color: var(--dw-border-strong);
+    border-radius: 7px;
     font-size: 11.5px;
   }
 
@@ -911,6 +915,8 @@ html:not(.desktop-workspace) .repairs-pc-filters-toggle {
   /* --- 4. Flush Edge-to-Edge Workspace Canvas (NO "form inside a rounded form") --- */
   html.desktop-workspace .function-content {
     margin-left: var(--dw-rail-w);
+    width: calc(100% - var(--dw-rail-w));
+    box-sizing: border-box;
     min-width: 0;
     min-height: 100dvh;
     padding: calc(var(--dw-topbar-h) + var(--dw-garland-offset)) 0 0;
@@ -919,16 +925,21 @@ html:not(.desktop-workspace) .repairs-pc-filters-toggle {
 
   html.desktop-workspace .function-layout--single .function-content {
     margin-left: 0;
+    width: 100%;
   }
 
   html.desktop-workspace:has(.dw-sidebar:not([hidden])) .function-layout--single .function-content {
     margin-left: var(--dw-rail-w);
+    width: calc(100% - var(--dw-rail-w));
   }
 
   html.desktop-workspace #markup-function,
   html.desktop-workspace #applicability-function {
     padding: 8px 12px 12px;
     min-height: calc(100dvh - var(--dw-topbar-h) - var(--dw-garland-offset));
+    max-width: 100%;
+    box-sizing: border-box;
+    overflow-x: auto;
     background: var(--page);
   }
 
@@ -3750,5 +3761,70 @@ html:not(.desktop-workspace) .repairs-pc-filters-toggle {
     background: var(--dg-primary, #1f7a4c);
     border-color: var(--dg-primary-dark, #166534);
     color: #fff;
+  }
+
+/* Narrowed PC Browser Window Responsiveness (keeps PC UI Kit active, prevents overflow) */
+@media (max-width: 1080px) {
+  html.desktop-workspace:not([data-dw-rail="collapsed"]) {
+    --dw-rail-w: 184px;
+  }
+
+  html.desktop-workspace .dw-topbar-search {
+    flex: 0 1 155px;
+    min-width: 32px;
+  }
+
+  html.desktop-workspace .dw-kbd {
+    display: none;
+  }
+
+  html.desktop-workspace .auth-toolbar__user {
+    max-width: 140px;
+  }
+}
+
+@media (max-width: 860px) {
+  html.desktop-workspace .app-topbar__name {
+    display: none;
+  }
+
+  html.desktop-workspace .app-topbar__brand {
+    margin-right: 2px;
+    padding-right: 8px;
+  }
+
+  html.desktop-workspace .dw-topbar-search {
+    flex: 0 0 28px;
+    width: 28px;
+    min-width: 28px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  html.desktop-workspace .dw-topbar-search__text {
+    display: none;
+  }
+
+  html.desktop-workspace .auth-toolbar__user {
+    max-width: 110px;
+  }
+}
+
+@media (max-width: 680px) {
+  html.desktop-workspace .auth-toolbar__user {
+    display: none;
+  }
+
+  html.dw-pc-device:not(.desktop-workspace) .auth-toolbar__user {
+    max-width: 120px;
+  }
+}
+
+@media (max-width: 520px) {
+  html.dw-pc-device:not(.desktop-workspace) .dw-mode-toggle {
+    min-height: 34px;
+    height: 34px;
+    padding: 0 10px;
+    font-size: 12px;
   }
 }

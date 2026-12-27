@@ -4720,8 +4720,9 @@ html.desktop-workspace .dg-mobile-scan-btn {
   background: #f8fafc;
 }
 
-/* --- Responsive (Tablet & Mobile) --- */
+/* --- Responsive (Tablet & Mobile, when PC Desktop Workspace UI Kit is off) --- */
 @media (max-width: 960px) {
+  html:not(.desktop-workspace) {
   #receipts-function.business-document,
   #purchasing-function.business-document,
   .business-document.dg-ledger-section {
@@ -4827,13 +4828,16 @@ html.desktop-workspace .dg-mobile-scan-btn {
   .dg-supplier-orders .dg-table {
     min-width: 920px !important;
   }
+  }
 }
 @media (max-width: 600px) {
+  html:not(.desktop-workspace) {
   .dg-table thead th {
     height: 44px;
   }
   .dg-th-sort-btn {
     min-height: 44px;
+  }
   }
 }
 

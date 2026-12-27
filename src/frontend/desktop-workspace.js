@@ -46,10 +46,24 @@ import {
 } from "./payment-documents-ui.js?v=pay-7";
 import { getPricingAccess } from "./pricing-access.js";
 
-const DESKTOP_MEDIA = "(min-width: 1201px) and (hover: hover) and (pointer: fine)";
+const POINTER_FINE_MEDIA = "(hover: hover) and (pointer: fine)";
 const MODE_STORAGE_KEY = "autoservice.desktopWorkspaceEnabled";
 const RAIL_STORAGE_KEY = "autoservice.desktopRailMode";
 const STATE_STORAGE_PREFIX = "autoservice.dw.state.v2";
+
+function isPcCapableDevice() {
+  try {
+    const ua = window.navigator?.userAgent || "";
+    if (window.navigator?.userAgentData?.mobile === true) return false;
+    if (/Android|iPhone|iPod|Mobile|IEMobile|Opera Mini/i.test(ua)) return false;
+    if (!window.matchMedia(POINTER_FINE_MEDIA).matches) return false;
+    const screenW = Number(window.screen?.width) || 0;
+    if (screenW > 0 && screenW <= 480) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -668,7 +682,9 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     };
   }
 
-  const mql = window.matchMedia(DESKTOP_MEDIA);
+  const pointerMql = window.matchMedia(POINTER_FINE_MEDIA);
+  const phoneScreenCheckMql = window.matchMedia("(max-width: 480px)");
+  let lastPcCapable = isPcCapableDevice();
   let userEnabled = readBooleanPreference(MODE_STORAGE_KEY, true);
   // Default expanded (212px) like 1C so both static sections and vertical open tabs are immediately legible
   let railCollapsed = readBooleanPreference(RAIL_STORAGE_KEY, false);
@@ -758,7 +774,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   modeToggleBtn.id = "dw-mode-toggle";
   modeToggleBtn.append(
     createIcon("workspace", "dw-mode-toggle__icon"),
-    el("span", "dw-mode-toggle__label", "Обычный вид"),
+    el("span", "dw-mode-toggle__label", "Мобильный вид"),
   );
 
   const brandEl = authToolbar.querySelector(".app-topbar__brand");
@@ -970,18 +986,21 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     railToggleBtn.setAttribute("aria-expanded", String(!railCollapsed));
   }
 
-  function syncModeToggleVisual() {
+  function syncModeToggleVisual(pcCapable = isPcCapableDevice()) {
+    html.classList.toggle("dw-pc-device", pcCapable);
     const label = modeToggleBtn.querySelector(".dw-mode-toggle__label");
-    if (userEnabled && mql.matches) {
-      if (label) label.textContent = "Обычный вид";
-      modeToggleBtn.title = "Переключиться на классический интерфейс";
+    if (userEnabled && pcCapable) {
+      if (label) label.textContent = "Мобильный вид";
+      modeToggleBtn.title = "Переключить на мобильный вид интерфейса";
+      modeToggleBtn.setAttribute("aria-label", "Переключить на мобильный вид интерфейса");
       modeToggleBtn.dataset.dwActive = "true";
     } else {
-      if (label) label.textContent = "Вкладки ПК (тест)";
-      modeToggleBtn.title = "Включить рабочий стол с вкладками для ПК";
+      if (label) label.textContent = "Вид ПК";
+      modeToggleBtn.title = "Включить интерфейс компьютера (UI Kit ПК)";
+      modeToggleBtn.setAttribute("aria-label", "Включить интерфейс компьютера (UI Kit ПК)");
       modeToggleBtn.dataset.dwActive = "false";
     }
-    modeToggleBtn.hidden = !mql.matches;
+    modeToggleBtn.hidden = !pcCapable;
   }
 
   let stateHydrated = false;
@@ -4695,14 +4714,16 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   });
 
   function syncEnabledState() {
-    const shouldBeActive = mql.matches && userEnabled;
+    const pcCapable = isPcCapableDevice();
+    lastPcCapable = pcCapable;
+    const shouldBeActive = pcCapable && userEnabled;
     activeMode = shouldBeActive;
     html.classList.toggle("desktop-workspace", shouldBeActive);
     document.dispatchEvent(new CustomEvent("aggregator-desktop-workspace-changed", { detail: { active: shouldBeActive } }));
     if (!shouldBeActive || stateHydrated) {
       html.removeAttribute("data-dw-booting");
     }
-    syncModeToggleVisual();
+    syncModeToggleVisual(pcCapable);
     syncRailToggleVisual();
 
     if (shouldBeActive) {
@@ -4758,7 +4779,15 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     closeFunctionTab(key);
   });
 
-  mql.addEventListener("change", syncEnabledState);
+  const syncIfDeviceChanged = () => {
+    const pcCapable = isPcCapableDevice();
+    if (pcCapable !== lastPcCapable) {
+      syncEnabledState();
+    }
+  };
+  pointerMql.addEventListener("change", syncEnabledState);
+  phoneScreenCheckMql.addEventListener("change", syncIfDeviceChanged);
+  window.addEventListener("resize", syncIfDeviceChanged, { passive: true });
 
   syncEnabledState();
   hydrateUserState({ fromAuthReady: Boolean(window.aggregatorAuthState) });

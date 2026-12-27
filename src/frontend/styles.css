@@ -5248,8 +5248,9 @@ th[aria-sort="descending"] .analogs-sort span::after {
 }
 .mobile-offer-menu { display: none; }
 .mobile-offer-tools, .garage-sidebar__close { display: none; }
-/* Mobile offers use cards and explicit sorting controls instead of table headers. */
+/* Mobile offers use cards and explicit sorting controls instead of table headers (only when PC Desktop Workspace UI Kit is off). */
 @media (max-width: 800px) {
+  html:not(.desktop-workspace) {
   .function-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .function-tabs { position: static; min-width: 0; flex-direction: row; overflow-x: auto; }
   .function-tab { flex: 1 0 auto; width: auto; padding-inline: 12px; white-space: nowrap; }
@@ -5457,10 +5458,12 @@ th[aria-sort="descending"] .analogs-sort span::after {
   #garage-titlebar .garage-titlebar__actions { grid-column: 1 / -1; justify-content: space-between; }
   #garage-titlebar .garage-tools { width: 100%; justify-content: flex-end; border-left: 0; padding-left: 0; }
   #garage-refresh { min-height: 44px; max-width: calc(100% - 50px); white-space: normal; }
+  }
 }
 
-/* On phones, scroll the whole page or dialog instead of nested desktop panes. */
+/* On phones, scroll the whole page or dialog instead of nested desktop panes (only when PC Desktop Workspace UI Kit is off). */
 @media (max-width: 800px) {
+  html:not(.desktop-workspace) {
   .repairs-function,
   .applicability-function { height: auto; min-height: 0; overflow: visible !important; }
   .repairs-function .results-panel__header { flex-direction: column; align-items: stretch; padding: 12px; }
@@ -5541,6 +5544,7 @@ th[aria-sort="descending"] .analogs-sort span::after {
   .auth-screen,
   .settings-drawer { overflow: auto; overscroll-behavior: contain; }
   .auth-screen__card { margin-block: auto; }
+  }
 }
 .vk-notifications-settings { margin: 0 0 14px; background: var(--surface); }
 .vk-notifications-settings__content { display: grid; min-width: 0; gap: 14px; margin-top: 14px; }
@@ -5619,6 +5623,7 @@ th[aria-sort="descending"] .analogs-sort span::after {
 }
 
 @media (max-width: 800px) {
+  html:not(.desktop-workspace) {
   .nomenclature-workspace { grid-template-columns: minmax(0, 1fr); }
   .nomenclature-navigation-shell { position: static; grid-column: 1; grid-row: 1; height: auto; }
   .nomenclature-navigation { height: auto; max-height: 300px; }
@@ -5629,6 +5634,7 @@ th[aria-sort="descending"] .analogs-sort span::after {
   .nomenclature-toolbar__actions { flex-wrap: wrap; justify-content: flex-end; }
   .nomenclature-main .nomenclature-stock-search { flex: 1 1 100%; }
   .nomenclature-search-menu { right: -48px; max-width: calc(100vw - 36px); }
+  }
 }
 
 .cart-offer-button.is-in-cart {
