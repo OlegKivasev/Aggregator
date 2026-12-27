@@ -114,6 +114,7 @@ interface StoredUser extends AuthenticatedUser {
   passwordSalt: string;
   totpSecret: string | null;
   totpPendingSecret: string | null;
+  totpPendingExpiresAt: number | null;
   totpLastStep: number | null;
   lastAutoLogoutAt: number | null;
   lastSeenMs: number | null;
@@ -123,6 +124,7 @@ interface TotpChallenge {
   userId: string;
   fio: string;
   ip: string;
+  passwordHash: string;
   expiresAt: number;
   attempts: number;
 }
@@ -146,10 +148,13 @@ const maxPasswordLength = 4096;
 const loginWindowMs = 15 * 60 * 1000;
 const maxFailedLoginsPerAccount = 5;
 const maxFailedLoginsPerIp = 20;
+const maxFailedTotpPerAccountGlobal = 5;
 const maxRateLimitEntries = 5_000;
 const totpChallengeTtlMs = 5 * 60 * 1000;
+const totpPendingSetupTtlMs = 15 * 60 * 1000;
 const maxTotpChallengeAttempts = 5;
 const maxTotpChallenges = 2_000;
+const maxActiveTotpChallengesPerUser = 3;
 const samaraOffsetMs = 4 * 60 * 60 * 1000;
 const dayMs = 24 * 60 * 60 * 1000;
 const autoLogoutCheckIntervalMs = 30 * 1000;
@@ -342,6 +347,7 @@ function storedUser(row: Record<string, unknown>): StoredUser {
     passwordSalt: row.password_salt,
     totpSecret: typeof row.totp_secret === "string" && row.totp_secret ? row.totp_secret : null,
     totpPendingSecret: typeof row.totp_pending_secret === "string" && row.totp_pending_secret ? row.totp_pending_secret : null,
+    totpPendingExpiresAt: typeof row.totp_pending_expires_at === "number" && Number.isFinite(row.totp_pending_expires_at) ? row.totp_pending_expires_at : null,
     totpLastStep: typeof row.totp_last_step === "number" && Number.isFinite(row.totp_last_step) ? row.totp_last_step : null,
     lastAutoLogoutAt: typeof row.last_auto_logout_at === "number" && Number.isFinite(row.last_auto_logout_at) ? row.last_auto_logout_at : null,
   };
@@ -353,6 +359,7 @@ function publicUser(user: StoredUser): AuthenticatedUser {
     passwordSalt,
     totpSecret,
     totpPendingSecret,
+    totpPendingExpiresAt,
     totpLastStep,
     lastAutoLogoutAt,
     lastSeenMs,
@@ -447,6 +454,7 @@ export class UserAuthService {
     if (!userColumns.has("totp_secret")) this.database.exec("ALTER TABLE aggregator_users ADD COLUMN totp_secret TEXT");
     if (!userColumns.has("totp_enabled")) this.database.exec("ALTER TABLE aggregator_users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0");
     if (!userColumns.has("totp_pending_secret")) this.database.exec("ALTER TABLE aggregator_users ADD COLUMN totp_pending_secret TEXT");
+    if (!userColumns.has("totp_pending_expires_at")) this.database.exec("ALTER TABLE aggregator_users ADD COLUMN totp_pending_expires_at INTEGER");
     if (!userColumns.has("totp_last_step")) this.database.exec("ALTER TABLE aggregator_users ADD COLUMN totp_last_step INTEGER");
     if (!userColumns.has("auto_logout_time")) this.database.exec("ALTER TABLE aggregator_users ADD COLUMN auto_logout_time TEXT");
     if (!userColumns.has("last_auto_logout_at")) this.database.exec("ALTER TABLE aggregator_users ADD COLUMN last_auto_logout_at INTEGER");
@@ -476,7 +484,7 @@ export class UserAuthService {
     }
     const selectUser = `SELECT u.id, u.fio, u.password_hash, u.password_salt, u.is_admin, u.permissions,
       u.position_id, u.onec_user_id, u.onec_user_name, u.last_seen_at,
-      u.totp_secret, u.totp_enabled, u.totp_pending_secret, u.totp_last_step,
+      u.totp_secret, u.totp_enabled, u.totp_pending_secret, u.totp_pending_expires_at, u.totp_last_step,
       u.auto_logout_time, u.last_auto_logout_at,
       p.hide_article, p.hide_brand, p.all_open_repairs, p.can_change_repair_status, p.can_add_order_drafts, p.repair_settings, p.pricing_settings
       FROM aggregator_users u LEFT JOIN aggregator_user_positions p ON p.id = u.position_id`;
@@ -497,10 +505,10 @@ export class UserAuthService {
     this.listActiveSessionUsersStatement = this.database.prepare("SELECT DISTINCT user_id FROM aggregator_sessions WHERE expires_at > ?");
     this.updateLastSeenStatement = this.database.prepare("UPDATE aggregator_users SET last_seen_at = ? WHERE id = ?");
     this.updateLastAutoLogoutStatement = this.database.prepare("UPDATE aggregator_users SET last_auto_logout_at = ? WHERE id = ?");
-    this.updateTotpPendingStatement = this.database.prepare("UPDATE aggregator_users SET totp_pending_secret = ? WHERE id = ?");
-    this.activateTotpStatement = this.database.prepare("UPDATE aggregator_users SET totp_secret = ?, totp_enabled = 1, totp_pending_secret = NULL, totp_last_step = ? WHERE id = ?");
-    this.disableTotpStatement = this.database.prepare("UPDATE aggregator_users SET totp_secret = NULL, totp_enabled = 0, totp_pending_secret = NULL, totp_last_step = NULL WHERE id = ?");
-    this.updateTotpLastStepStatement = this.database.prepare("UPDATE aggregator_users SET totp_last_step = ? WHERE id = ?");
+    this.updateTotpPendingStatement = this.database.prepare("UPDATE aggregator_users SET totp_pending_secret = ?, totp_pending_expires_at = ? WHERE id = ?");
+    this.activateTotpStatement = this.database.prepare("UPDATE aggregator_users SET totp_secret = ?, totp_enabled = 1, totp_pending_secret = NULL, totp_pending_expires_at = NULL, totp_last_step = ? WHERE id = ?");
+    this.disableTotpStatement = this.database.prepare("UPDATE aggregator_users SET totp_secret = NULL, totp_enabled = 0, totp_pending_secret = NULL, totp_pending_expires_at = NULL, totp_last_step = NULL WHERE id = ?");
+    this.updateTotpLastStepStatement = this.database.prepare("UPDATE aggregator_users SET totp_last_step = ? WHERE id = ? AND (totp_last_step IS NULL OR totp_last_step < ?)");
     this.insertAuthEventStatement = this.database.prepare(
       "INSERT INTO aggregator_auth_events (user_id, fio, event_type, success, ip, user_agent, details, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     );
@@ -559,6 +567,7 @@ export class UserAuthService {
     this.updateLastAutoLogoutStatement.run(cutoffMs, userId);
     entry.lastCutoffMs = cutoffMs;
     if (deleted > 0) {
+      this.revokeUserTotpChallenges(userId);
       if (!this.countActiveUserSessionsStatement.get(userId, now)) {
         this.loggedOutUsers.add(userId);
       }
@@ -750,8 +759,34 @@ export class UserAuthService {
     }
   }
 
-  private clearAccountLoginFailures(ip: string, accountKey: string): void {
+  private clearAccountLoginFailures(ip: string, accountKey: string, userId?: string): void {
     this.loginFailures.delete(`acc:${ip}:${accountKey}`);
+    if (userId) this.loginFailures.delete(`totp-acc:${userId}`);
+  }
+
+  private totpAccountRetryAfterSeconds(userId: string, now: number): number | null {
+    const bucket = this.loginFailures.get(`totp-acc:${userId}`);
+    if (bucket && bucket.resetAt > now && bucket.count >= maxFailedTotpPerAccountGlobal) {
+      return Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
+    }
+    return null;
+  }
+
+  private recordTotpFailure(ip: string, accountKey: string, userId: string, now: number): void {
+    this.recordLoginFailure(ip, accountKey, now);
+    const key = `totp-acc:${userId}`;
+    const current = this.loginFailures.get(key);
+    if (!current || current.resetAt <= now) {
+      this.loginFailures.set(key, { count: 1, resetAt: now + loginWindowMs });
+    } else {
+      current.count += 1;
+    }
+  }
+
+  private revokeUserTotpChallenges(userId: string): void {
+    for (const [token, challenge] of this.totpChallenges) {
+      if (challenge.userId === userId) this.totpChallenges.delete(token);
+    }
   }
 
   private pruneTotpChallenges(now: number): void {
@@ -767,11 +802,26 @@ export class UserAuthService {
 
   private createTotpChallenge(user: StoredUser, ip: string, now: number): string {
     this.pruneTotpChallenges(now);
+    // Replace existing challenge for the same user+IP and cap concurrent challenges per user.
+    const userChallengeTokens: string[] = [];
+    for (const [existingToken, existing] of this.totpChallenges) {
+      if (existing.userId !== user.id) continue;
+      if (existing.ip === ip) {
+        this.totpChallenges.delete(existingToken);
+      } else {
+        userChallengeTokens.push(existingToken);
+      }
+    }
+    while (userChallengeTokens.length >= maxActiveTotpChallengesPerUser) {
+      const oldest = userChallengeTokens.shift();
+      if (oldest) this.totpChallenges.delete(oldest);
+    }
     const token = randomBytes(32).toString("base64url");
     this.totpChallenges.set(token, {
       userId: user.id,
       fio: user.fio,
       ip,
+      passwordHash: user.passwordHash,
       expiresAt: now + totpChallengeTtlMs,
       attempts: 0,
     });
@@ -875,6 +925,22 @@ export class UserAuthService {
         if (user.totpEnabled && user.totpSecret) {
           const inlineCode = typeof body.totpCode === "string" ? body.totpCode : "";
           const verifyNow = this.now();
+          const totpRetryAfter = this.totpAccountRetryAfterSeconds(user.id, verifyNow);
+          if (totpRetryAfter !== null) {
+            this.recordAuthEvent({
+              userId: user.id,
+              fio: user.fio,
+              eventType: "login_rate_limited",
+              success: false,
+              ip,
+              userAgent,
+              details: `Блокировка 2FA по аккаунту (${totpRetryAfter} сек.)`,
+              now: verifyNow,
+            });
+            response.setHeader("Retry-After", String(totpRetryAfter));
+            serveJson(response, 429, { message: "Слишком много неудачных попыток ввода кода 2FA. Повторите позже." });
+            return true;
+          }
           if (!inlineCode) {
             const challengeToken = this.createTotpChallenge(user, ip, verifyNow);
             this.recordAuthEvent({
@@ -895,7 +961,7 @@ export class UserAuthService {
             lastAcceptedStep: user.totpLastStep,
           });
           if (!check.valid) {
-            this.recordLoginFailure(ip, accountKey, verifyNow);
+            this.recordTotpFailure(ip, accountKey, user.id, verifyNow);
             this.recordAuthEvent({
               userId: user.id,
               fio: user.fio,
@@ -909,13 +975,28 @@ export class UserAuthService {
             serveJson(response, 401, { message: "Неверный код из Google Authenticator." });
             return true;
           }
-          this.updateTotpLastStepStatement.run(check.step, user.id);
-          this.clearAccountLoginFailures(ip, accountKey);
+          const consumed = Number(this.updateTotpLastStepStatement.run(check.step, user.id, check.step).changes ?? 0);
+          if (consumed !== 1) {
+            this.recordTotpFailure(ip, accountKey, user.id, verifyNow);
+            this.recordAuthEvent({
+              userId: user.id,
+              fio: user.fio,
+              eventType: "login_2fa_failed",
+              success: false,
+              ip,
+              userAgent,
+              details: "Повторное использование кода Google Authenticator",
+              now: verifyNow,
+            });
+            serveJson(response, 401, { message: "Этот код уже был использован. Дождитесь нового кода." });
+            return true;
+          }
+          this.clearAccountLoginFailures(ip, accountKey, user.id);
           this.issueSession(user, request, response, "Вход с Google Authenticator (2FA)");
           serveJson(response, 200, { user: publicUser(user) });
           return true;
         }
-        this.clearAccountLoginFailures(ip, accountKey);
+        this.clearAccountLoginFailures(ip, accountKey, user.id);
         this.issueSession(user, request, response, "Вход по паролю");
         serveJson(response, 200, { user: publicUser(user) });
       } catch (error) {
@@ -940,14 +1021,17 @@ export class UserAuthService {
         const challenge = this.totpChallenges.get(challengeToken);
         const ip = clientIp(request);
         const userAgent = requestUserAgent(request);
-        if (!challenge || challenge.expiresAt <= now) {
-          this.totpChallenges.delete(challengeToken);
-          serveJson(response, 401, { message: "Сессия подтверждения истекла. Введите пароль заново." });
+        if (!challenge || challenge.expiresAt <= now || challenge.ip !== ip) {
+          if (challenge && challenge.expiresAt <= now) this.totpChallenges.delete(challengeToken);
+          serveJson(response, 401, { message: "Сессия подтверждения истекла. Введите пароль заново.", challengeExpired: true });
           return true;
         }
         const accountKey = fioKey(challenge.fio);
-        const retryAfter = this.loginRetryAfterSeconds(ip, accountKey, now);
-        if (retryAfter !== null) {
+        const retryAfter = Math.max(
+          this.loginRetryAfterSeconds(ip, accountKey, now) ?? 0,
+          this.totpAccountRetryAfterSeconds(challenge.userId, now) ?? 0,
+        );
+        if (retryAfter > 0) {
           this.recordAuthEvent({
             userId: challenge.userId,
             fio: challenge.fio,
@@ -964,9 +1048,9 @@ export class UserAuthService {
         }
         const row = this.findByIdStatement.get(challenge.userId) as Record<string, unknown> | undefined;
         const user = row ? storedUser(row) : null;
-        if (!this.enabled || !user || !user.totpEnabled || !user.totpSecret) {
+        if (!this.enabled || !user || !user.totpEnabled || !user.totpSecret || user.passwordHash !== challenge.passwordHash) {
           this.totpChallenges.delete(challengeToken);
-          serveJson(response, 401, { message: "Сессия подтверждения недействительна. Введите пароль заново." });
+          serveJson(response, 401, { message: "Сессия подтверждения недействительна. Введите пароль заново.", challengeExpired: true });
           return true;
         }
         const check = verifyTotpCode(user.totpSecret, code, now, {
@@ -978,7 +1062,7 @@ export class UserAuthService {
           if (challenge.attempts >= maxTotpChallengeAttempts) {
             this.totpChallenges.delete(challengeToken);
           }
-          this.recordLoginFailure(ip, accountKey, now);
+          this.recordTotpFailure(ip, accountKey, user.id, now);
           this.recordAuthEvent({
             userId: user.id,
             fio: user.fio,
@@ -997,9 +1081,24 @@ export class UserAuthService {
           });
           return true;
         }
+        const consumed = Number(this.updateTotpLastStepStatement.run(check.step, user.id, check.step).changes ?? 0);
+        if (consumed !== 1) {
+          this.recordTotpFailure(ip, accountKey, user.id, now);
+          this.recordAuthEvent({
+            userId: user.id,
+            fio: user.fio,
+            eventType: "login_2fa_failed",
+            success: false,
+            ip,
+            userAgent,
+            details: "Повторное использование кода Google Authenticator",
+            now,
+          });
+          serveJson(response, 401, { message: "Этот код уже был использован. Дождитесь нового кода." });
+          return true;
+        }
         this.totpChallenges.delete(challengeToken);
-        this.updateTotpLastStepStatement.run(check.step, user.id);
-        this.clearAccountLoginFailures(ip, accountKey);
+        this.clearAccountLoginFailures(ip, accountKey, user.id);
         this.issueSession(user, request, response, "Вход с Google Authenticator (2FA)");
         serveJson(response, 200, { user: publicUser(user) });
       } catch (error) {
@@ -1214,7 +1313,7 @@ export class UserAuthService {
     if (!row) throw new Error("User not found");
     const user = storedUser(row);
     const secret = generateTotpSecret();
-    this.updateTotpPendingStatement.run(secret, id);
+    this.updateTotpPendingStatement.run(secret, this.now() + totpPendingSetupTtlMs, id);
     const otpauthUri = buildOtpAuthUri(user.fio, secret);
     return {
       secret,
@@ -1234,23 +1333,27 @@ export class UserAuthService {
     const row = this.findByIdStatement.get(id) as Record<string, unknown> | undefined;
     if (!row) throw new Error("User not found");
     const user = storedUser(row);
-    if (!user.totpPendingSecret) {
-      throw new RequestBodyError(400, "Сначала нажмите «Настроить Google Authenticator», чтобы сгенерировать QR-код.");
+    const now = this.now();
+    if (!user.totpPendingSecret || (user.totpPendingExpiresAt !== null && user.totpPendingExpiresAt <= now)) {
+      throw new RequestBodyError(400, "Срок действия QR-кода истёк. Нажмите «Настроить Google Authenticator» заново.");
     }
     const normalized = normalizeTotpCode(code);
     if (!normalized) {
       throw new RequestBodyError(400, "Введите 6-значный код из Google Authenticator.");
     }
-    const now = this.now();
     const check = verifyTotpCode(user.totpPendingSecret, normalized, now, { window: 1 });
     if (!check.valid) {
       throw new RequestBodyError(400, "Код не подошёл. Проверьте время на телефоне и введите текущий 6-значный код.");
     }
     const wasEnabled = Boolean(user.totpEnabled);
     this.activateTotpStatement.run(user.totpPendingSecret, check.step, id);
+    this.revokeUserTotpChallenges(id);
+    const currentAdminToken = cookieValue(request);
     if (id !== admin.id) {
       this.deleteUserSessionsStatement.run(id);
       this.loggedOutUsers.add(id);
+    } else if (currentAdminToken) {
+      this.deleteOtherUserSessionsStatement.run(id, sessionTokenHash(currentAdminToken));
     }
     this.recordAuthEvent({
       userId: id,
@@ -1274,6 +1377,7 @@ export class UserAuthService {
     if (!row) throw new Error("User not found");
     const user = storedUser(row);
     this.disableTotpStatement.run(id);
+    this.revokeUserTotpChallenges(id);
     const now = this.now();
     this.recordAuthEvent({
       userId: id,
@@ -1298,6 +1402,7 @@ export class UserAuthService {
     if (!row) throw new Error("User not found");
     const user = storedUser(row);
     const now = this.now();
+    this.revokeUserTotpChallenges(id);
     const revokedCount = id === admin.id && currentAdminTokenHash
       ? Number(this.deleteOtherUserSessionsStatement.run(id, currentAdminTokenHash).changes ?? 0)
       : Number(this.deleteUserSessionsStatement.run(id).changes ?? 0);
@@ -1468,6 +1573,7 @@ export class UserAuthService {
     }
     if (input.password) {
       this.deleteUserSessionsStatement.run(id);
+      this.revokeUserTotpChallenges(id);
       this.loggedOutUsers.add(id);
       this.recordAuthEvent({
         userId: id,
@@ -1491,6 +1597,7 @@ export class UserAuthService {
     this.database.prepare("DELETE FROM aggregator_users WHERE id = ?").run(id);
     this.database.prepare("DELETE FROM aggregator_user_order WHERE user_id = ?").run(id);
     this.deleteUserSessionsStatement.run(id);
+    this.revokeUserTotpChallenges(id);
     this.autoLogoutSchedules.delete(id);
     this.loggedOutUsers.delete(id);
     this.lastSeenInMemory.delete(id);

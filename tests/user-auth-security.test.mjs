@@ -369,3 +369,107 @@ test("daily auto-logout terminates all devices at configured Samara time and log
     assert.match(autoLogouts[1].details, /00:00/);
   });
 });
+
+test("2FA cannot be bypassed via challenge cookie, IP switching, distributed brute-force, password change, or stale setup", async () => {
+  const startMs = Date.parse("2026-12-27T12:00:00+04:00");
+  await withControlledServer(startMs, async ({ baseUrl, getNow, advanceMs }) => {
+    const adminCookie1 = (await login(baseUrl, "Администратор", "admin-password-123")).cookie;
+    const adminCookie2 = (await login(baseUrl, "Администратор", "admin-password-123")).cookie;
+
+    // 1. Setup QR expires after 15 minutes.
+    const adminList = await (await fetch(`${baseUrl}/api/users`, { headers: { Cookie: adminCookie1 } })).json();
+    const adminUser = adminList.users.find((u) => u.isAdmin);
+    const staleSetup = await (await fetch(`${baseUrl}/api/users/totp/setup`, {
+      method: "POST",
+      headers: { Cookie: adminCookie1, "Content-Type": "application/json" },
+      body: JSON.stringify({ id: adminUser.id }),
+    })).json();
+    advanceMs(16 * 60 * 1000);
+    const expiredConfirm = await fetch(`${baseUrl}/api/users/totp/confirm`, {
+      method: "POST",
+      headers: { Cookie: adminCookie1, "Content-Type": "application/json" },
+      body: JSON.stringify({ id: adminUser.id, code: generateTotpCode(staleSetup.secret, totpStepForTime(getNow())) }),
+    });
+    assert.equal(expiredConfirm.status, 400);
+
+    // 2. Enabling 2FA on admin revokes admin's OTHER pre-2FA session while keeping current session.
+    const freshSetup = await (await fetch(`${baseUrl}/api/users/totp/setup`, {
+      method: "POST",
+      headers: { Cookie: adminCookie1, "Content-Type": "application/json" },
+      body: JSON.stringify({ id: adminUser.id }),
+    })).json();
+    const okAdminConfirm = await fetch(`${baseUrl}/api/users/totp/confirm`, {
+      method: "POST",
+      headers: { Cookie: adminCookie1, "Content-Type": "application/json" },
+      body: JSON.stringify({ id: adminUser.id, code: generateTotpCode(freshSetup.secret, totpStepForTime(getNow())) }),
+    });
+    assert.equal(okAdminConfirm.status, 200);
+    assert.equal((await fetch(`${baseUrl}/api/auth/ping`, { method: "POST", headers: { Cookie: adminCookie1 } })).status, 200);
+    assert.equal((await fetch(`${baseUrl}/api/auth/ping`, { method: "POST", headers: { Cookie: adminCookie2 } })).status, 401);
+
+    // Create employee with 2FA enabled.
+    const { user: emp } = await (await fetch(`${baseUrl}/api/users`, {
+      method: "POST",
+      headers: { Cookie: adminCookie1, "Content-Type": "application/json" },
+      body: JSON.stringify({ fio: "Кузнецов Олег", password: "emp-password-123", permissions: ["repairs"] }),
+    })).json();
+    const empSetup = await (await fetch(`${baseUrl}/api/users/totp/setup`, {
+      method: "POST",
+      headers: { Cookie: adminCookie1, "Content-Type": "application/json" },
+      body: JSON.stringify({ id: emp.id }),
+    })).json();
+    assert.equal((await fetch(`${baseUrl}/api/users/totp/confirm`, {
+      method: "POST",
+      headers: { Cookie: adminCookie1, "Content-Type": "application/json" },
+      body: JSON.stringify({ id: emp.id, code: generateTotpCode(empSetup.secret, totpStepForTime(getNow())) }),
+    })).status, 200);
+    advanceMs(30_000);
+
+    // 3. Challenge token cannot be used as session cookie or from a different IP.
+    const step1 = await login(baseUrl, "Кузнецов Олег", "emp-password-123", { "X-Forwarded-For": "198.51.100.1" });
+    assert.equal(step1.status, 200);
+    assert.equal(step1.payload.requiresTotp, true);
+    const fakeSession = await fetch(`${baseUrl}/api/repairs`, {
+      headers: { Cookie: `aggregator_session=${step1.payload.challengeToken}` },
+    });
+    assert.equal(fakeSession.status, 401);
+
+    const validCode = generateTotpCode(empSetup.secret, totpStepForTime(getNow()));
+    const wrongIpResp = await fetch(`${baseUrl}/api/auth/login/totp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Forwarded-For": "198.51.100.2" },
+      body: JSON.stringify({ challengeToken: step1.payload.challengeToken, code: validCode }),
+    });
+    assert.equal(wrongIpResp.status, 401);
+
+    // 4. Password change invalidates existing in-flight challengeToken.
+    assert.equal((await fetch(`${baseUrl}/api/users`, {
+      method: "PATCH",
+      headers: { Cookie: adminCookie1, "Content-Type": "application/json" },
+      body: JSON.stringify({ id: emp.id, fio: emp.fio, permissions: emp.permissions, password: "new-emp-password-456" }),
+    })).status, 200);
+    const afterPwChange = await fetch(`${baseUrl}/api/auth/login/totp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Forwarded-For": "198.51.100.1" },
+      body: JSON.stringify({ challengeToken: step1.payload.challengeToken, code: validCode }),
+    });
+    assert.equal(afterPwChange.status, 401);
+
+    // 5. Distributed 2FA brute-force across 5 distinct IPs locks account globally on the 6th IP.
+    for (let i = 10; i < 15; i += 1) {
+      const ip = `198.51.100.${i}`;
+      const attempt = await fetch(`${baseUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Forwarded-For": ip },
+        body: JSON.stringify({ fio: "Кузнецов Олег", password: "new-emp-password-456", totpCode: "000000" }),
+      });
+      assert.equal(attempt.status, 401);
+    }
+    const sixthIpAttempt = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Forwarded-For": "198.51.100.99" },
+      body: JSON.stringify({ fio: "Кузнецов Олег", password: "new-emp-password-456", totpCode: validCode }),
+    });
+    assert.equal(sixthIpAttempt.status, 429);
+  });
+});
