@@ -737,10 +737,12 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
         legalContactRow.hidden = false;
         mechanicField.hidden = false;
         mechPhoneField.hidden = false;
-        model.phone = "";
-        model.mechanic = "";
-        mechanicInput.value = "";
-        mechPhoneInput.value = "";
+        const mechName = typeof customerItem?.mechanic === "string" ? customerItem.mechanic : "";
+        const mechPhone = typeof customerItem?.mechanicPhone === "string" ? customerItem.mechanicPhone : "";
+        model.mechanic = mechName;
+        model.phone = mechPhone;
+        mechanicInput.value = mechName;
+        mechPhoneInput.value = mechPhone;
       } else {
         legalContactRow.hidden = true;
         mechanicField.hidden = true;
@@ -748,10 +750,9 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
         model.mechanic = "";
         mechanicInput.value = "";
         phoneField.hidden = false;
-        if (customerItem && typeof customerItem.phone === "string") {
-          model.phone = customerItem.phone;
-          phoneInput.value = customerItem.phone;
-        }
+        const custPhone = typeof customerItem?.phone === "string" ? customerItem.phone : "";
+        model.phone = custPhone;
+        phoneInput.value = custPhone;
       }
     };
 

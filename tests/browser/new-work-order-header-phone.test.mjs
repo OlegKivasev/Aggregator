@@ -56,7 +56,7 @@ test("Новый заказ-наряд: Договор + Пробег в одн�
               json: {
                 items: [
                   { id: physId, name: "Lada Vesta | A123BC163", isLegal: false, phone: "+7 917 111-22-33" },
-                  { id: legalId, name: "ООО Автопарк", isLegal: true, phone: "" },
+                  { id: legalId, name: "ООО Автопарк", isLegal: true, phone: "", mechanic: "Владимир", mechanicPhone: "89372171659" },
                 ],
               },
             });
@@ -118,7 +118,8 @@ test("Новый заказ-наряд: Договор + Пробег в одн�
     assert.equal(await contactSlot.getByText("Телефон", { exact: true }).isVisible(), false);
     assert.equal(await contactSlot.getByText("Механик", { exact: true }).isVisible(), true);
     assert.equal(await contactSlot.getByText("Телефон механика", { exact: true }).isVisible(), true);
-    assert.equal(await contactSlot.locator('input[placeholder="Телефон механика"]').inputValue(), "");
+    assert.equal(await contactSlot.locator('input[placeholder="Имя механика"]').inputValue(), "Владимир");
+    assert.equal(await contactSlot.locator('input[placeholder="Телефон механика"]').inputValue(), "89372171659");
 
     if (process.env.SAVE_NEW_WO_LEGAL) {
       await page.screenshot({ path: process.env.SAVE_NEW_WO_LEGAL });
