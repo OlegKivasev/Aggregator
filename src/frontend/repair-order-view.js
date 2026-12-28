@@ -47,6 +47,7 @@ import {
   applyPcRowSelectionClick,
   attachPcRowSelectionGuard,
   attachPcSelectAllShortcut,
+  attachPcTableEmptyContextMenu,
   formatShortFio,
 } from "./onec-ui-kit.js?v=dg-kit-29";
 
@@ -2614,6 +2615,17 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       tableHost.replaceChildren(table);
     };
 
+    if (pcMode && editor?.canEdit) {
+      attachPcTableEmptyContextMenu(tableHost, {
+        ctxCtrl: pcRowCtx,
+        getItems: () => (editor?.canEdit ? [{
+          label: isOrder ? "Добавить строку" : "Добавить товар",
+          icon: ICONS.plus,
+          run: () => editor.addNewRow("goods"),
+        }] : []),
+      });
+    }
+
     const selectedGoodsCount = editor?.getSelectedCommittedKeys?.("goods")?.length || 0;
     const { toolbar, searchInput } = pcMode
       ? buildPcPanelToolbar({
@@ -2938,6 +2950,17 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       }
       tableHost.replaceChildren(table);
     };
+
+    if (pcMode && editor?.canEdit) {
+      attachPcTableEmptyContextMenu(tableHost, {
+        ctxCtrl: pcRowCtx,
+        getItems: () => (editor?.canEdit ? [{
+          label: "Добавить работу",
+          icon: ICONS.plus,
+          run: () => editor.addNewRow("work"),
+        }] : []),
+      });
+    }
 
     const paintPerformers = () => {
       performersBar.replaceChildren();

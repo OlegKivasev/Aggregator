@@ -125,6 +125,22 @@ test("Новый заказ-наряд: Договор + Пробег в одн�
       await page.screenshot({ path: process.env.SAVE_NEW_WO_LEGAL });
     }
 
+    // 5. ПКМ в пустом месте таблицы товаров открывает меню с «Добавить товар», а на вкладке работ — «Добавить работу»
+    await form.locator(".dg-doc-scroll .dg-empty-table-cell").click({ button: "right" });
+    await form.locator(".dg-ctx-menu:not([hidden])").waitFor({ state: "visible" });
+    assert.equal(await form.locator(".dg-ctx-menu:not([hidden]) .dg-ctx-menu__item").count(), 1);
+    assert.match(await form.locator(".dg-ctx-menu:not([hidden])").textContent(), /Добавить товар/);
+    await form.locator(".dg-ctx-menu:not([hidden]) .dg-ctx-menu__item").first().click();
+    assert.equal(await form.locator(".dg-doc-scroll tbody tr.dg-row").count(), 1);
+
+    await form.locator(".dg-tab", { hasText: "Работы" }).click();
+    await form.locator(".dg-doc-scroll .dg-empty-table-cell").click({ button: "right" });
+    await form.locator(".dg-ctx-menu:not([hidden])").waitFor({ state: "visible" });
+    assert.equal(await form.locator(".dg-ctx-menu:not([hidden]) .dg-ctx-menu__item").count(), 1);
+    assert.match(await form.locator(".dg-ctx-menu:not([hidden])").textContent(), /Добавить работу/);
+    await form.locator(".dg-ctx-menu:not([hidden]) .dg-ctx-menu__item").first().click();
+    assert.equal(await form.locator(".dg-doc-scroll tbody tr.dg-row").count(), 1);
+
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

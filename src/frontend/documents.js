@@ -32,6 +32,7 @@ import {
   stepPcRowCellEditor,
   applyPcRowSelectionClick,
   attachPcRowSelectionGuard,
+  attachPcTableEmptyContextMenu,
   formatShortFio,
 } from "./onec-ui-kit.js?v=dg-kit-29";
 
@@ -1220,6 +1221,14 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
     }).el;
 
     const scroll = node("div", undefined, "dg-scroll dg-doc-scroll");
+    attachPcTableEmptyContextMenu(scroll, {
+      ctxCtrl: rowCtx,
+      getItems: () => [{
+        label: activeLinesTab === "works" ? "Добавить работу" : "Добавить товар",
+        icon: ICONS.plus,
+        run: () => addRowBtn.click(),
+      }],
+    });
     const currentUserSeller = window.aggregatorAuthState?.user?.displayName || window.aggregatorAuthState?.user?.name || "—";
 
     const footer = node("footer", undefined, "dg-footer");
@@ -3884,6 +3893,17 @@ export function bootstrapReceipts(section) {
     scanMatchesBar.hidden = true;
 
     const viewport = node("div", undefined, "dg-scroll dg-doc-scroll");
+    attachPcTableEmptyContextMenu(viewport, {
+      ctxCtrl: rowCtxCtrl,
+      getItems: () => {
+        if (!model.editable) return [];
+        return [{
+          label: service ? "Добавить услугу" : "Добавить товар",
+          icon: ICONS.plus,
+          run: () => primaryAddBtn.click(),
+        }];
+      },
+    });
     docSection.append(tabs, panelToolbar, scanMatchesBar, viewport);
 
     let lastScannedRowRef = null;

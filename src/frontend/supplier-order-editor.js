@@ -50,6 +50,7 @@ import {
   createPickerCreateProductAction,
   applyPcRowSelectionClick,
   attachPcSelectAllShortcut,
+  attachPcTableEmptyContextMenu,
 } from "./onec-ui-kit.js?v=dg-kit-29";
 
 const ENDPOINT = "/api/purchasing/supplier-orders";
@@ -1767,6 +1768,14 @@ export function createSupplierOrderTab({
     goodsTabCtrl.setSum(model.market ? "" : `${money.format(totMinor / 100)} ₽`);
   }
 
+  attachPcTableEmptyContextMenu(editorScroll, {
+    ctxCtrl: rowCtx,
+    getItems: () => (model.editable ? [{
+      label: "Добавить товар",
+      icon: ICONS.plus,
+      run: () => addEmptyBtn.click(),
+    }] : []),
+  });
   workBody.append(sectionTabs.el, panelToolbar, editorScroll);
   const lockBannerHost = node("div", undefined, "dg-doc-lock-host");
   const renderPresenceBanner = () => {

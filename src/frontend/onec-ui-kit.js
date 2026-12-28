@@ -4671,3 +4671,31 @@ export function applyPcRowSelectionClick(
   nextAnchor = key;
   return { changed: !alreadySingle, anchorKey: nextAnchor };
 }
+
+/**
+ * Attaches a 1C-style PC context menu on empty space inside a document table scroll area
+ * (below rows, on empty-state placeholder rows, or outside data rows / thead / interactive controls).
+ * Shows actions like «Добавить товар» / «Добавить работу» / «Добавить услугу».
+ */
+export function attachPcTableEmptyContextMenu(containerEl, {
+  ctxCtrl,
+  getItems,
+  dataRowSelector = "tbody tr[data-dg-row], tbody tr[data-row-idx], tbody tr.dg-row, tbody tr.dg-ed-row, tbody tr.order-committed-row, tbody tr.order-inline-row",
+} = {}) {
+  if (!containerEl || !ctxCtrl || typeof getItems !== "function") return () => {};
+  const onContextMenu = (event) => {
+    if (!isPcDesktopWorkspace()) return;
+    if (event.defaultPrevented) return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+    if (target.closest("thead, input, textarea, select, button, a")) return;
+    if (target.closest(dataRowSelector)) return;
+    const items = getItems(event);
+    if (!Array.isArray(items) || !items.length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    ctxCtrl.open(event, items);
+  };
+  containerEl.addEventListener("contextmenu", onContextMenu);
+  return () => containerEl.removeEventListener("contextmenu", onContextMenu);
+}
