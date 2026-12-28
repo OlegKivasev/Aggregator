@@ -164,9 +164,11 @@ function isPartKomIpRestriction(payload: unknown): boolean {
   return Boolean(message && /wrong\s+ip|ip(?:\s+address|-адрес)/i.test(message));
 }
 
+const partKomIpRestrictionPublicMessage = "PartKOM API access is not allowed from this server IP address";
+
 function partKomIpRestrictionError(): SupplierIntegrationError {
   return new SupplierIntegrationError("PartKOM API rejected the server IP address", {
-    publicMessage: "PartKOM API access is not allowed from this server IP address",
+    publicMessage: partKomIpRestrictionPublicMessage,
   });
 }
 
@@ -195,10 +197,16 @@ export function parsePartKomApiResponse(response: SiteHttpResponse): unknown {
   if (response.status === 401 || response.status === 403) {
     throw new SupplierAuthError("PartKOM API rejected the configured credentials");
   }
+  if (response.status === 204) {
+    return [];
+  }
   if (response.status < 200 || response.status >= 300) {
     throw new SupplierIntegrationError(`PartKOM API returned HTTP ${response.status}`, {
       publicMessage: "PartKOM API is temporarily unavailable",
     });
+  }
+  if (payload === null) {
+    return [];
   }
   if (payload === undefined) {
     throw new SupplierIntegrationError("PartKOM API returned invalid JSON", {
@@ -208,6 +216,9 @@ export function parsePartKomApiResponse(response: SiteHttpResponse): unknown {
   if (payload && typeof payload === "object" && !Array.isArray(payload)) {
     const envelope = payload as { success?: unknown; data?: unknown };
     if (envelope.success === true) {
+      if (envelope.data === null || envelope.data === undefined) {
+        return [];
+      }
       if (Array.isArray(envelope.data)) {
         return envelope.data;
       }
@@ -433,17 +444,39 @@ export class PartKomApiAdapter implements SupplierAdapter {
     }
     const article = query.article.trim();
     const params = new URLSearchParams({ number: article, find_substitutes: "0" });
-    if (query.partKomMakerId && /^[1-9]\d{0,19}$/.test(query.partKomMakerId)) {
-      params.set("maker_id", query.partKomMakerId);
+    const hasMakerId = Boolean(query.partKomMakerId && /^[1-9]\d{0,19}$/.test(query.partKomMakerId));
+    if (hasMakerId) {
+      params.set("maker_id", query.partKomMakerId!);
     }
-    const payload = await this.request(
-      "search/offers",
-      params,
-      context.signal,
-      context.timeoutMs,
-      credentials,
-    );
-    parsePartKomApiResults(payload, article).forEach(onResult);
+    let results: NormalizedSearchResult[];
+    try {
+      const payload = await this.request(
+        "search/offers",
+        params,
+        context.signal,
+        context.timeoutMs,
+        credentials,
+      );
+      results = parsePartKomApiResults(payload, article);
+    } catch (error) {
+      if (
+        !hasMakerId
+        || context.signal.aborted
+        || !(error instanceof SupplierIntegrationError)
+        || error.publicMessage === partKomIpRestrictionPublicMessage
+      ) {
+        throw error;
+      }
+      const fallbackPayload = await this.request(
+        "search/offers",
+        new URLSearchParams({ number: article, find_substitutes: "0" }),
+        context.signal,
+        context.timeoutMs,
+        credentials,
+      );
+      results = parsePartKomApiResults(fallbackPayload, article);
+    }
+    results.forEach(onResult);
   }
 
   async searchAnalogs(

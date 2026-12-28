@@ -359,7 +359,10 @@ export class RealOrderApplicationService implements RealOrderGateway {
     const lookup = async (job: RefreshJob) => {
       const offers: RefreshedOffer[] = [];
       let status: string | null = null;
-      const failed = (message: string): void => { found.set(job.key, { offers: [], issue: { reason: "check_failed", message } }); };
+      let hasArticleVariants = false;
+      const failed = (message: string, keepOffers = false): void => {
+        found.set(job.key, { offers: keepOffers ? offers : [], issue: { reason: "check_failed", message } });
+      };
       const brandMap = new Map<string, string>();
       for (const item of job.lines) {
         const trimmed = item.result.brand.trim();
@@ -383,7 +386,9 @@ export class RealOrderApplicationService implements RealOrderGateway {
           ...(brands.length ? { brands } : {}),
           ...(partKomMakerId ? { partKomMakerId } : {}),
         }, (event) => {
-          if (event.type === "result") {
+          if (event.type === "search_started" && event.articleVariants?.length) {
+            hasArticleVariants = true;
+          } else if (event.type === "result") {
             const reference = getPurchaseReference(event.result);
             if (reference) offers.push({ result: event.result, reference });
           } else if (event.type === "supplier_status" && event.supplier === job.supplier) status = event.status;
@@ -391,13 +396,13 @@ export class RealOrderApplicationService implements RealOrderGateway {
         refreshSignal.throwIfAborted();
         if (status === "completed") found.set(job.key, { offers });
         else if (status === "auth_error") failed(`Не удалось проверить товар: требуется авторизация ${supplierNames[job.supplier]}.`);
-        else if (status === "timeout") failed("Не удалось проверить товар: поставщик не ответил вовремя.");
-        else failed("Не удалось проверить товар у поставщика.");
+        else if (status === "timeout") failed("Не удалось проверить товар: поставщик не ответил вовремя.", hasArticleVariants);
+        else failed("Не удалось проверить товар у поставщика.", hasArticleVariants);
       } catch (error) {
         refreshSignal.throwIfAborted();
         if (error instanceof SupplierAuthError) failed(`Не удалось проверить товар: требуется авторизация ${supplierNames[job.supplier]}.`);
-        else if (error instanceof SupplierTimeoutError) failed("Не удалось проверить товар: поставщик не ответил вовремя.");
-        else if (error instanceof SupplierIntegrationError) failed("Не удалось проверить товар у поставщика.");
+        else if (error instanceof SupplierTimeoutError) failed("Не удалось проверить товар: поставщик не ответил вовремя.", hasArticleVariants);
+        else if (error instanceof SupplierIntegrationError) failed("Не удалось проверить товар у поставщика.", hasArticleVariants);
         else throw error;
       }
     };
@@ -423,12 +428,14 @@ export class RealOrderApplicationService implements RealOrderGateway {
     return lines.map((line) => {
       const lookup = found.get(JSON.stringify([line.reference.supplier, line.result.article]));
       if (!lookup) throw new Error("Cart offer refresh result is missing");
-      if (lookup.issue) return { ...line, refreshIssue: lookup.issue };
       const matches = lookup.offers.filter((offer) => samePurchaseOffer(line, offer));
       const offer = matches.length <= 1 ? matches[0] : line.reference.supplier === "part-kom" ? selectPartKomOffer(line, matches) : undefined;
-      if (!offer) return { ...line, refreshIssue: matches.length
-        ? { reason: "check_failed", message: "Найдено несколько подходящих предложений. Товар недоступен для заказа." }
-        : { reason: "not_found", message: "Товара больше нет у поставщика." } };
+      if (!offer) {
+        if (lookup.issue) return { ...line, refreshIssue: lookup.issue };
+        return { ...line, refreshIssue: matches.length
+          ? { reason: "check_failed", message: "Найдено несколько подходящих предложений. Товар недоступен для заказа." }
+          : { reason: "not_found", message: "Товара больше нет у поставщика." } };
+      }
       if (!hasRequiredStock(offer.result, line.quantity)) {
         return { ...line, refreshIssue: { reason: "insufficient_stock", message: "У поставщика недостаточно товара для этого количества." } };
       }

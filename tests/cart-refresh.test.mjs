@@ -6,7 +6,7 @@ import { SearchApplicationService } from "../src/backend/application/search-appl
 import { attachPurchaseReference } from "../src/backend/purchasing/purchase-offer.ts";
 import { SupplierSessionManager } from "../src/backend/session/session-manager.ts";
 import { AutopiterApiAdapter } from "../src/backend/suppliers/autopiter/autopiter-api-adapter.ts";
-import { PartKomApiAdapter } from "../src/backend/suppliers/part-kom/part-kom-api-adapter.ts";
+import { PartKomApiAdapter, parsePartKomApiResponse } from "../src/backend/suppliers/part-kom/part-kom-api-adapter.ts";
 import { ForumAutoApiAdapter } from "../src/backend/suppliers/forum-auto/forum-auto-api-adapter.ts";
 import { parseRosskoSearchParts } from "../src/backend/suppliers/rossko/rossko-api-adapter.ts";
 import { SupplierIntegrationError } from "../src/backend/errors.ts";
@@ -270,4 +270,70 @@ test("cart refresh scales cleanly to 500 lines and continues independent supplie
   assert.equal(refreshed.length, 500);
   assert.equal(refreshed.filter((line) => line.reference.supplier === "rossko" && line.refreshIssue?.reason === "check_failed").length, 100);
   assert.equal(refreshed.filter((line) => line.reference.supplier !== "rossko" && !line.refreshIssue).length, 400);
+});
+
+test("PartKOM cart refresh falls back without maker_id when maker_id lookup fails and preserves matched VAZ offers when secondary variant fails", async () => {
+  assert.deepEqual(parsePartKomApiResponse({ status: 204, body: "", setCookie: [], contentType: "application/json" }), []);
+  assert.deepEqual(parsePartKomApiResponse({ status: 200, body: "null", setCookie: [], contentType: "application/json" }), []);
+  assert.deepEqual(parsePartKomApiResponse({ status: 200, body: JSON.stringify({ success: true, data: null }), setCookie: [], contentType: "application/json" }), []);
+
+  const partKomCalls = [];
+  const partKomAdapter = new PartKomApiAdapter(async (_path, params) => {
+    const query = Object.fromEntries(params);
+    partKomCalls.push(query);
+    if (query.maker_id) {
+      throw new SupplierIntegrationError("PartKOM API returned HTTP 400", {
+        publicMessage: "PartKOM API is temporarily unavailable",
+      });
+    }
+    if (query.number === "11180-3709810") {
+      throw new SupplierIntegrationError("PartKOM API returned HTTP 500", {
+        publicMessage: "PartKOM API is temporarily unavailable",
+      });
+    }
+    return [
+      {
+        number: "11183709810",
+        maker: "Авар",
+        makerId: 505,
+        providerId: 707,
+        description: "Блок кнопок с/подъем.1118",
+        placement: "Н. Новгород",
+        price: 971.41,
+        quantity: 3,
+      },
+    ];
+  });
+  const sessions = new SupplierSessionManager();
+  sessions.setPartKomCredentials({ login: "u", password: "p" });
+  sessions.markAuthorized("part-kom");
+  const searchService = new SearchApplicationService([partKomAdapter], sessions, () => {});
+  const realOrder = new RealOrderApplicationService(sessions, (query, emit, signal) => searchService.streamSearch(query, emit, signal));
+
+  const matchedLine = makeLine("part-kom", "11183709810", "Авар", 1, 971.41, {
+    supplier: "part-kom",
+    makerId: "505",
+    providerId: "707",
+  });
+  const [checkedMatched] = await realOrder.refresh([matchedLine], new AbortController().signal);
+  assert.equal(checkedMatched.refreshIssue, undefined);
+  assert.equal(checkedMatched.result.price, 971.41);
+  assert.equal(checkedMatched.result.quantity, 3);
+  assert.deepEqual(
+    partKomCalls.map((call) => [call.number, call.maker_id ?? null]),
+    [
+      ["11183709810", "505"],
+      ["11183709810", null],
+      ["11180-3709810", "505"],
+      ["11180-3709810", null],
+    ],
+  );
+
+  const missingLine = makeLine("part-kom", "11183709810", "Авар", 2, 971.41, {
+    supplier: "part-kom",
+    makerId: "505",
+    providerId: "999",
+  });
+  const [checkedMissing] = await realOrder.refresh([missingLine], new AbortController().signal);
+  assert.equal(checkedMissing.refreshIssue?.reason, "check_failed");
 });
