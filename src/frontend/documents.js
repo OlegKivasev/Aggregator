@@ -707,12 +707,63 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
 
     let lastPickedCustomer = null;
     let contractAbort = null;
+    let customerIsLegal = false;
+
+    const mileageInput = input("number", "", (v) => { model.mileage = v; });
+    mileageInput.min = "0";
+    mileageInput.placeholder = "0";
+
+    const phoneInput = input("tel", "", (v) => { model.phone = v; });
+    phoneInput.placeholder = "+7 (999) 123-45-67";
+    const phoneField = field("Телефон", phoneInput);
+
+    const mechanicInput = input("text", "", (v) => { model.mechanic = v; });
+    mechanicInput.placeholder = "Имя механика";
+    const mechanicField = field("Механик", mechanicInput);
+
+    const mechPhoneInput = input("tel", "", (v) => { model.phone = v; });
+    mechPhoneInput.placeholder = "Телефон механика";
+    const mechPhoneField = field("Телефон механика", mechPhoneInput);
+
+    const legalContactRow = node("div", undefined, "dg-header-split-pair");
+    legalContactRow.append(mechanicField, mechPhoneField);
+
+    const syncContactFieldsForCustomer = (customerItem) => {
+      if (!workOrder) return;
+      const isLegal = Boolean(customerItem?.isLegal || customerItem?.clientKind === "legal");
+      customerIsLegal = isLegal;
+      if (isLegal) {
+        phoneField.hidden = true;
+        legalContactRow.hidden = false;
+        mechanicField.hidden = false;
+        mechPhoneField.hidden = false;
+        model.phone = "";
+        model.mechanic = "";
+        mechanicInput.value = "";
+        mechPhoneInput.value = "";
+      } else {
+        legalContactRow.hidden = true;
+        mechanicField.hidden = true;
+        mechPhoneField.hidden = true;
+        model.mechanic = "";
+        mechanicInput.value = "";
+        phoneField.hidden = false;
+        if (customerItem && typeof customerItem.phone === "string") {
+          model.phone = customerItem.phone;
+          phoneInput.value = customerItem.phone;
+        }
+      }
+    };
+
     const partyPicker = picker({
       purchasing: false,
       model,
       key: "partyId",
       required: true,
-      onPicked: (item) => { lastPickedCustomer = item; },
+      onPicked: (item) => {
+        lastPickedCustomer = item;
+        syncContactFieldsForCustomer(item);
+      },
       onCreateCustomer: ({ query }) => {
         const custBridge = window.__aggregatorCustomersBridge;
         if (!custBridge?.openNewCustomerForPicker) return;
@@ -720,8 +771,14 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
           initialQuery: query,
           onCreated: (customer, contracts) => {
             draftBridge.activateOrder(draftKey);
-            lastPickedCustomer = { id: customer.id, name: customer.name };
+            lastPickedCustomer = {
+              id: customer.id,
+              name: customer.name,
+              isLegal: customer.clientKind === "legal",
+              phone: customer.phone || "",
+            };
             partyPicker._setItem({ id: customer.id, name: customer.name }, { silent: true });
+            syncContactFieldsForCustomer(lastPickedCustomer);
             void autoFillContract(customer.id, contracts);
             draftBridge.notifyOrdersChange?.();
           },
@@ -734,12 +791,29 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
     const contractPicker = picker({ purchasing: false, model, key: "contractId", required: true });
     const responsiblePicker = picker({ purchasing: false, model, key: "responsibleId", required: true });
 
-    primaryGrid.append(
-      field("Покупатель", partyPicker),
-      field("Дата", dateInput),
-      field("Договор", contractPicker),
-      field("Ответственный", responsiblePicker),
-    );
+    if (workOrder) {
+      const contractMileageRow = node("div", undefined, "dg-header-split-pair");
+      contractMileageRow.append(field("Договор", contractPicker), field("Пробег, км", mileageInput));
+
+      const contactSlot = node("div", undefined, "dg-header-contact-slot");
+      contactSlot.append(phoneField, legalContactRow);
+
+      primaryGrid.append(
+        field("Покупатель", partyPicker),
+        field("Дата", dateInput),
+        contractMileageRow,
+        field("Ответственный", responsiblePicker),
+        contactSlot,
+      );
+      syncContactFieldsForCustomer(null);
+    } else {
+      primaryGrid.append(
+        field("Покупатель", partyPicker),
+        field("Дата", dateInput),
+        field("Договор", contractPicker),
+        field("Ответственный", responsiblePicker),
+      );
+    }
 
     const autoFillContract = async (partyId, prefetchedContracts = null) => {
       contractAbort?.abort();
@@ -814,15 +888,7 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
     extraFields.append(field("Организация", orgPicker), field("Склад", whPicker));
     if (workOrder) {
       const kindPicker = picker({ purchasing: false, model, key: "kindId", required: false, placeholder: "Основной", onPicked: updateExtraSummary });
-      const mileageInput = input("number", "", (v) => { model.mileage = v; });
-      mileageInput.min = "0";
-      mileageInput.placeholder = "0";
-      extraFields.append(
-        field("Вид заказ-наряда", kindPicker),
-        field("Пробег, км", mileageInput),
-        field("Механик контрагента", input("text", "", (v) => { model.mechanic = v; })),
-        field("Телефон механика", input("tel", "", (v) => { model.phone = v; })),
-      );
+      extraFields.append(field("Вид заказ-наряда", kindPicker));
     }
     extraFields.append(field("Комментарий", input("text", "", (v) => { model.comment = v; })));
     extraToggleBtn.onclick = () => {

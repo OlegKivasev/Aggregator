@@ -2218,6 +2218,21 @@ dialog.repair-order.repair-order--workspace-tab .order-inline-search-input[type=
   align-items: center;
   gap: 6px;
 }
+.dg-header-split-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+}
+.dg-header-split-pair > .doc-field {
+  min-width: 0;
+}
+.dg-header-contact-slot {
+  min-width: 0;
+}
+.dg-header-contact-slot [hidden] {
+  display: none !important;
+}
 
 /* --- VAT Mode Link, Stock O/Z Columns, Pink Stock Highlight & Clickable Buyer --- */
 .dg-vat-dropdown {
