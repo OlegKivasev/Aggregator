@@ -1969,6 +1969,7 @@ export function bootstrapReceipts(section) {
   const selectedIds = new Set();
   let lastSelectedId = "";
   const goodsCache = new Map();
+  const relOrderGoodsCache = new Map();
 
   const isDesktopWorkspace = () => document.documentElement.classList.contains("desktop-workspace");
   const notifyTabsChanged = () => {
@@ -6127,6 +6128,201 @@ export function bootstrapReceipts(section) {
     const relCtxMenu = relCtxCtrl.el;
     const closeRelCtx = () => relCtxCtrl.close();
 
+    // Goods preview popover inside the dialog top-layer (same UX as supplier-orders & receipts lists)
+    const relGoodsPopover = node("div", undefined, "dg-goods-popover");
+    relGoodsPopover.setAttribute("role", "region");
+    relGoodsPopover.setAttribute("aria-label", "Товары в документе");
+    relGoodsPopover.hidden = true;
+    const relPopHead = node("div", undefined, "dg-goods-popover__head");
+    const relPopTitle = node("span", "", "dg-goods-popover__title");
+    const relPopHeadActions = node("div", undefined, "dg-goods-popover__head-actions");
+    const relPopCount = node("span", "", "dg-goods-popover__count");
+    const relPopOpenBtn = node("button", "Открыть", "dg-goods-popover__open");
+    relPopOpenBtn.type = "button";
+    const relPopCloseBtn = node("button", "×", "dg-goods-popover__close");
+    relPopCloseBtn.type = "button";
+    relPopCloseBtn.setAttribute("aria-label", "Закрыть просмотр товаров");
+    relPopHeadActions.append(relPopCount, relPopOpenBtn, relPopCloseBtn);
+    relPopHead.append(relPopTitle, relPopHeadActions);
+    const relPopBody = node("div", undefined, "dg-goods-popover__body");
+    relGoodsPopover.append(relPopHead, relPopBody);
+
+    let relPopActiveId = "";
+    let relPopActiveItem = null;
+    let relPopPinnedId = "";
+    let relPopAnchorRow = null;
+    let relPopAbort = null;
+    let relPopHoverOpenTimer = null;
+    let relPopHoverCloseTimer = null;
+
+    const clearRelPopAnchorState = () => {
+      if (relPopAnchorRow) {
+        relPopAnchorRow.classList.remove("is-preview-open");
+        const b = relPopAnchorRow.querySelector(".dg-box-btn");
+        if (b) {
+          b.classList.remove("is-open");
+          b.setAttribute("aria-expanded", "false");
+        }
+        relPopAnchorRow = null;
+      }
+    };
+
+    const closeRelGoodsPopover = () => {
+      clearTimeout(relPopHoverOpenTimer);
+      clearTimeout(relPopHoverCloseTimer);
+      relPopAbort?.abort();
+      relPopAbort = null;
+      relPopActiveId = "";
+      relPopActiveItem = null;
+      relPopPinnedId = "";
+      relGoodsPopover.hidden = true;
+      clearRelPopAnchorState();
+    };
+
+    const positionRelGoodsPopover = (rowEl) => {
+      const rect = rowEl.getBoundingClientRect();
+      const box = rowEl.querySelector(".dg-box-btn");
+      const anchor = box ? box.getBoundingClientRect() : rect;
+      const left = Math.max(12, Math.min(anchor.right + 8, window.innerWidth - 360));
+      const maxW = Math.min(720, window.innerWidth - left - 16);
+      relGoodsPopover.style.left = `${left}px`;
+      relGoodsPopover.style.maxWidth = `${Math.max(320, maxW)}px`;
+      relGoodsPopover.style.top = `${Math.min(rect.bottom + 2, window.innerHeight - 60)}px`;
+      requestAnimationFrame(() => {
+        if (relGoodsPopover.hidden || !rowEl.isConnected) return;
+        const pr = relGoodsPopover.getBoundingClientRect();
+        if (pr.bottom > window.innerHeight - 10) {
+          const above = rect.top - pr.height - 4;
+          if (above >= 8) relGoodsPopover.style.top = `${above}px`;
+          else relGoodsPopover.style.top = `${Math.max(8, window.innerHeight - pr.height - 10)}px`;
+        }
+      });
+    };
+
+    relPopCloseBtn.onclick = () => closeRelGoodsPopover();
+    relPopOpenBtn.onclick = () => {
+      const target = relPopActiveItem;
+      closeRelGoodsPopover();
+      if (target?.openable) openRelItem(target);
+    };
+    relGoodsPopover.addEventListener("mouseenter", () => { clearTimeout(relPopHoverCloseTimer); });
+    relGoodsPopover.addEventListener("mouseleave", () => {
+      if (relPopPinnedId) return;
+      clearTimeout(relPopHoverCloseTimer);
+      relPopHoverCloseTimer = setTimeout(() => closeRelGoodsPopover(), 180);
+    });
+
+    const renderRelPopoverItems = (rows, it) => {
+      if (!rows.length) {
+        relPopCount.textContent = "0 поз.";
+        relPopBody.replaceChildren(node("div", it.kind === "supplierOrder" ? "В заказе нет товаров." : "В накладной нет товаров и услуг.", "dg-goods-popover__state"));
+        return;
+      }
+      relPopCount.textContent = `Позиций: ${rows.length}`;
+      const ul = node("ul", undefined, "dg-goods-popover__list");
+      const frag = document.createDocumentFragment();
+      const authUser = window.aggregatorAuthState?.user;
+      const canCatalogue = !authUser || authUser.isAdmin || authUser.permissions?.includes("nomenclature");
+      for (const r of rows) {
+        const li = node("li", undefined, "dg-goods-popover__item");
+        const art = node("span", r.article || "—", "dg-goods-popover__art");
+        const nameSpan = node("span", undefined, "dg-goods-popover__name");
+        if (r.service) nameSpan.append(node("span", "Услуга", "dg-goods-popover__tag"));
+        const cardUrl = r.productId && !r.service
+          ? (canCatalogue
+            ? catalogueUrl({ id: r.productId })
+            : (it.kind === "supplierOrder" && r.cardProof
+              ? `/api/purchasing/supplier-orders/${encodeURIComponent(it.id)}/products/${encodeURIComponent(r.productId)}?grant=${encodeURIComponent(r.cardProof)}`
+              : null))
+          : null;
+        if (cardUrl) {
+          const cardBtn = productCardButton(
+            { id: r.productId, name: r.name || "Без наименования", article: r.article || "" },
+            cardUrl,
+            () => { finish(); return null; },
+          );
+          cardBtn.classList.add("dg-product-link");
+          nameSpan.append(cardBtn);
+        } else {
+          nameSpan.append(document.createTextNode(r.name || "Без наименования"));
+        }
+        if (r.cancelled) {
+          nameSpan.append(" ", node("span", "Отменён", "dg-goods-popover__tag"));
+        } else if (r.receipt && r.receipt !== "Не пришёл") {
+          nameSpan.append(" ", node("span", r.receipt, "dg-goods-popover__tag"));
+        }
+        const qty = node("span", `${qtyFmt.format(Number(r.quantity) || 0)} шт.`, "dg-goods-popover__qty");
+        li.append(art, nameSpan, qty);
+        frag.append(li);
+      }
+      ul.append(frag);
+      relPopBody.replaceChildren(ul);
+    };
+
+    const showRelGoodsPopover = async (rowEl, it, pin = false) => {
+      clearTimeout(relPopHoverOpenTimer);
+      clearTimeout(relPopHoverCloseTimer);
+      closeRelCtx();
+      if (pin && relPopPinnedId === it.id && !relGoodsPopover.hidden) {
+        closeRelGoodsPopover();
+        return;
+      }
+      clearRelPopAnchorState();
+      relPopAnchorRow = rowEl;
+      relPopAnchorRow.classList.add("is-preview-open");
+      const boxBtn = rowEl.querySelector(".dg-box-btn");
+      if (boxBtn) {
+        boxBtn.classList.add("is-open");
+        boxBtn.setAttribute("aria-expanded", "true");
+      }
+      relPopActiveId = it.id;
+      relPopActiveItem = it;
+      if (pin) relPopPinnedId = it.id;
+      relPopOpenBtn.hidden = !it.openable;
+      relPopCloseBtn.hidden = !pin;
+      relPopTitle.textContent = [it.title, it.party].filter(Boolean).join(" · ");
+      relGoodsPopover.hidden = false;
+      positionRelGoodsPopover(rowEl);
+
+      const cache = it.kind === "supplierOrder" ? relOrderGoodsCache : goodsCache;
+      const cached = cache.get(it.id);
+      if (cached) {
+        renderRelPopoverItems(cached, it);
+        positionRelGoodsPopover(rowEl);
+        return;
+      }
+
+      relPopAbort?.abort();
+      const controller = relPopAbort = new AbortController();
+      relPopCount.textContent = "";
+      relPopBody.replaceChildren(node("div", it.kind === "supplierOrder" ? "Загрузка состава заказа из 1С…" : "Загрузка состава товаров из 1С…", "dg-goods-popover__state"));
+      try {
+        let rows = [];
+        if (it.kind === "supplierOrder") {
+          const res = await fetch(`/api/purchasing/supplier-orders/${encodeURIComponent(it.id)}`, {
+            headers: { Accept: "application/json" },
+            signal: controller.signal,
+          });
+          const data = await res.json().catch(() => null);
+          if (!res.ok) throw new Error(data?.message || "Не удалось загрузить состав заказа.");
+          rows = Array.isArray(data?.products) ? data.products : [];
+        } else {
+          const res = await api(true, { operation: "get", documentId: it.id }, controller.signal);
+          rows = Array.isArray(res?.document?.rows) ? res.document.rows : [];
+        }
+        if (controller.signal.aborted) return;
+        cache.set(it.id, rows);
+        if (relPopActiveId === it.id && !relGoodsPopover.hidden) {
+          renderRelPopoverItems(rows, it);
+          positionRelGoodsPopover(rowEl);
+        }
+      } catch (error) {
+        if (!controller.signal.aborted && relPopActiveId === it.id) {
+          relPopBody.replaceChildren(node("div", error.message || "Не удалось загрузить состав.", "dg-goods-popover__state is-error"));
+        }
+      }
+    };
+
     let relItems = [];
     const relSelected = new Set();
     let relLastId = "";
@@ -6134,6 +6330,7 @@ export function bootstrapReceipts(section) {
     let relBusy = false;
 
     const finish = () => {
+      closeRelGoodsPopover();
       closeRelCtx();
       document.removeEventListener("pointerdown", onRelPointerDown, true);
       document.removeEventListener("keydown", onRelKeyDown, true);
@@ -6142,6 +6339,9 @@ export function bootstrapReceipts(section) {
     };
     const onRelPointerDown = (e) => {
       if (!relCtxMenu.hidden && !relCtxMenu.contains(e.target)) closeRelCtx();
+      if (!relGoodsPopover.hidden && !relGoodsPopover.contains(e.target) && !e.target.closest?.(".dg-box-btn")) {
+        closeRelGoodsPopover();
+      }
     };
 
     const syncRelSelection = () => {
@@ -6408,6 +6608,12 @@ export function bootstrapReceipts(section) {
         closeRelCtx();
         return;
       }
+      if (e.key === "Escape" && !relGoodsPopover.hidden) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeRelGoodsPopover();
+        return;
+      }
       if (e.key === "Delete" && relSelected.size > 0 && !relBusy) {
         const relPerms = resolveRelatedDocPerms();
         const picked = relItems.filter(x => relSelected.has(x.id));
@@ -6421,6 +6627,7 @@ export function bootstrapReceipts(section) {
     };
 
     const loadRelTree = async () => {
+      closeRelGoodsPopover();
       closeRelCtx();
       body.replaceChildren(node("div", "Загрузка связанных документов из 1С…", "dg-related-state"));
       try {
@@ -6433,12 +6640,18 @@ export function bootstrapReceipts(section) {
           body.replaceChildren(node("div", "Связанные документы не найдены.", "dg-related-state"));
           return;
         }
+        const authUser = window.aggregatorAuthState?.user;
+        const canReadPurchasing = !authUser || Boolean(authUser.isAdmin || authUser.permissions?.includes("purchasing"));
+        const hasGoodsPreview = canReadPurchasing && relItems.some(it => it.kind === "supplierOrder" || it.kind === "receipt");
         const table = node("table", undefined, "dg-related-table");
         const hasComment = relItems.some(it => Boolean(it.comment && String(it.comment).trim()));
         const colgroup = document.createElement("colgroup");
-        const colWidths = hasComment
-          ? ["44%", "115px", "18%", "125px", "16%"]
-          : ["54%", "120px", "22%", "140px"];
+        const colWidths = [
+          ...(hasGoodsPreview ? ["36px"] : []),
+          ...(hasComment
+            ? ["44%", "115px", "18%", "125px", "16%"]
+            : ["54%", "120px", "22%", "140px"]),
+        ];
         for (const w of colWidths) {
           const col = document.createElement("col");
           col.style.width = w;
@@ -6446,6 +6659,13 @@ export function bootstrapReceipts(section) {
         }
         const thead = document.createElement("thead");
         const htr = document.createElement("tr");
+        if (hasGoodsPreview) {
+          const thBox = document.createElement("th");
+          thBox.className = "dg-col-box dg-align-center";
+          thBox.title = "Наведите или нажмите для просмотра товаров";
+          thBox.append(svgIcon(ICONS.box, "dg-th-icon"));
+          htr.append(thBox);
+        }
         const headers = hasComment
           ? ["Документ", "Сумма", "Контрагент", "Организация", "Комментарий"]
           : ["Документ", "Сумма", "Контрагент", "Организация"];
@@ -6468,7 +6688,7 @@ export function bootstrapReceipts(section) {
           relRowById.set(it.id, tr);
 
           tr.addEventListener("click", (ev) => {
-            if (ev.target.closest(".dg-related-link")) return;
+            if (ev.target.closest(".dg-related-link") || ev.target.closest(".dg-box-btn")) return;
             const res = applyPcRowSelectionClick(ev, {
               key: it.id,
               orderedKeys: relItems.map((x) => x.id),
@@ -6479,10 +6699,46 @@ export function bootstrapReceipts(section) {
             relLastId = res.anchorKey;
             syncRelSelection();
           });
-          tr.addEventListener("dblclick", () => {
+          tr.addEventListener("dblclick", (ev) => {
+            if (ev.target.closest(".dg-box-btn")) return;
             if (it.openable) openRelItem(it);
           });
-          tr.addEventListener("contextmenu", (ev) => openRelCtx(ev, it, ev.target.closest("td")));
+          tr.addEventListener("contextmenu", (ev) => {
+            closeRelGoodsPopover();
+            openRelCtx(ev, it, ev.target.closest("td"));
+          });
+
+          if (hasGoodsPreview) {
+            const cBox = tr.insertCell();
+            cBox.className = "dg-col-box dg-align-center";
+            if (it.kind === "supplierOrder" || it.kind === "receipt") {
+              const boxBtn = node("button", undefined, "dg-box-btn");
+              boxBtn.type = "button";
+              boxBtn.title = it.kind === "supplierOrder" ? "Показать товары заказа" : "Показать товары накладной";
+              boxBtn.setAttribute("aria-label", boxBtn.title);
+              boxBtn.setAttribute("aria-expanded", "false");
+              boxBtn.append(svgIcon(ICONS.box));
+              boxBtn.addEventListener("mouseenter", () => {
+                if (relPopPinnedId && relPopPinnedId !== it.id) return;
+                clearTimeout(relPopHoverCloseTimer);
+                clearTimeout(relPopHoverOpenTimer);
+                if (relPopActiveId === it.id && !relGoodsPopover.hidden) return;
+                const delay = relGoodsPopover.hidden ? 150 : 60;
+                relPopHoverOpenTimer = setTimeout(() => { void showRelGoodsPopover(tr, it, false); }, delay);
+              });
+              boxBtn.addEventListener("mouseleave", () => {
+                clearTimeout(relPopHoverOpenTimer);
+                if (relPopPinnedId) return;
+                clearTimeout(relPopHoverCloseTimer);
+                relPopHoverCloseTimer = setTimeout(() => closeRelGoodsPopover(), 210);
+              });
+              boxBtn.addEventListener("click", (ev) => {
+                ev.stopPropagation();
+                void showRelGoodsPopover(tr, it, true);
+              });
+              cBox.append(boxBtn);
+            }
+          }
 
           const cDoc = tr.insertCell();
           cDoc.className = "dg-related-doc-cell";
@@ -6530,13 +6786,19 @@ export function bootstrapReceipts(section) {
 
     closeBtn.onclick = finish;
     okBtn.onclick = finish;
-    refreshBtn.onclick = () => { void loadRelTree(); };
+    refreshBtn.onclick = () => {
+      relOrderGoodsCache.clear();
+      void loadRelTree();
+    };
+    body.addEventListener("scroll", () => {
+      if (!relGoodsPopover.hidden && !relPopPinnedId) closeRelGoodsPopover();
+    }, { passive: true });
     dialog.addEventListener("cancel", (e) => { e.preventDefault(); finish(); });
     dialog.addEventListener("click", (e) => { if (e.target === dialog) finish(); });
     document.addEventListener("pointerdown", onRelPointerDown, true);
     document.addEventListener("keydown", onRelKeyDown, true);
 
-    dialog.append(head, relBanner, body, actions, relCtxMenu);
+    dialog.append(head, relBanner, body, actions, relGoodsPopover, relCtxMenu);
     document.body.append(dialog);
     dialog.showModal();
     void loadRelTree();

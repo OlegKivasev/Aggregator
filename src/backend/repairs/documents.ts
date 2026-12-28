@@ -394,7 +394,7 @@ export function documentResult(value: unknown) {
     };
   }
   if (operation === "relatedDocs") {
-    const items = entries(data.items ?? [], 100).map((entry) => {
+    const items = entries(data.items ?? [], 500).map((entry) => {
       const x = objectFields(entry, ["id", "kind", "title", "date", "sum", "party", "organization", "comment", "posted", "deletionMark", "level", "openable", "current"]);
       return {
         id: parseUuid(x.id),
