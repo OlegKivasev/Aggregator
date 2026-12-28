@@ -2185,6 +2185,27 @@ dialog.repair-order.repair-order--workspace-tab .order-inline-search-input[type=
   font-size: 12px;
   color: var(--dg-ink-muted);
 }
+.dg-related-tab {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  height: calc(100dvh - var(--dw-topbar-h, 38px));
+  background: var(--dg-canvas, #ffffff);
+}
+.dg-related-tab__subtitle {
+  font-size: 12.5px;
+  color: var(--dg-ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 420px;
+}
+.dg-related-tab__scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
 
 /* --- VAT Mode Link, Stock O/Z Columns, Pink Stock Highlight & Clickable Buyer --- */
 .dg-vat-dropdown {

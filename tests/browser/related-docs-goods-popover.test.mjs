@@ -229,26 +229,39 @@ test("Связанные документы: 14 заказов поставщи�
     await form.waitFor({ state: "visible" });
     await form.getByRole("button", { name: "Связанные документы" }).click();
 
-    const dialog = page.locator(".dg-related-dialog[open]");
-    await dialog.locator(".dg-related-table tbody tr").first().waitFor({ state: "visible" });
+    // На ПК «Связанные документы» открываются отдельной вкладкой (не модалкой)
+    assert.equal(await page.locator(".dg-related-dialog[open]").count(), 0);
+    const relTab = page.locator("#dw-related-host .dg-related-tab");
+    await relTab.locator(".dg-related-table tbody tr").first().waitFor({ state: "visible" });
+
+    // Отдельная активная вкладка в левой панели открытых вкладок
+    const sidebarTab = page.locator('#dw-open-tabs-list .dw-open-tab[data-dw-tab-kind="related"].is-active');
+    assert.equal(await sidebarTab.count(), 1);
+    assert.match(await sidebarTab.textContent(), /Связанные документы/);
+
+    // Ни один заголовок колонки не обрезан
+    const clippedHeaders = await relTab.locator(".dg-related-table thead th").evaluateAll((ths) =>
+      ths.filter((th) => th.scrollWidth > th.clientWidth + 1).map((th) => th.textContent?.trim()),
+    );
+    assert.deepEqual(clippedHeaders, []);
 
     // 14 заказов поставщику + 1 заказ-наряд + 1 приходная + 1 установка цен = 17 строк
-    assert.equal(await dialog.locator(".dg-related-table tbody tr").count(), 17);
+    assert.equal(await relTab.locator(".dg-related-table tbody tr").count(), 17);
     // Коробочка только у 14 заказов поставщику + 1 приходной = 15 кнопок
-    assert.equal(await dialog.locator(".dg-related-table tbody .dg-box-btn").count(), 15);
-    assert.equal(await dialog.locator(`tr[data-rel-id="${znId}"] .dg-box-btn`).count(), 0);
-    assert.equal(await dialog.locator(`tr[data-rel-id="${priceDocId}"] .dg-box-btn`).count(), 0);
+    assert.equal(await relTab.locator(".dg-related-table tbody .dg-box-btn").count(), 15);
+    assert.equal(await relTab.locator(`tr[data-rel-id="${znId}"] .dg-box-btn`).count(), 0);
+    assert.equal(await relTab.locator(`tr[data-rel-id="${priceDocId}"] .dg-box-btn`).count(), 0);
 
     // 1. Наведение на коробочку 1-го заказа поставщику показывает поповер с товарами
-    const firstBox = dialog.locator(`tr[data-rel-id="${supplierOrderIds[0]}"] .dg-box-btn`);
+    const firstBox = relTab.locator(`tr[data-rel-id="${supplierOrderIds[0]}"] .dg-box-btn`);
     await firstBox.hover();
-    const popover = dialog.locator(".dg-goods-popover");
+    const popover = relTab.locator(".dg-goods-popover");
     await popover.locator(".dg-goods-popover__item").first().waitFor({ state: "visible" });
     assert.match(await popover.textContent(), /ART-800.*Товар заказа №800.*1 шт\./);
     assert.equal(orderPreviewCalls.get(supplierOrderIds[0]), 1);
 
     // 2. Переход на 2-й заказ поставщику обновляет поповер
-    const secondBox = dialog.locator(`tr[data-rel-id="${supplierOrderIds[1]}"] .dg-box-btn`);
+    const secondBox = relTab.locator(`tr[data-rel-id="${supplierOrderIds[1]}"] .dg-box-btn`);
     await secondBox.click();
     await popover.locator(".dg-goods-popover__art", { hasText: "ART-801" }).waitFor({ state: "visible" });
     assert.match(await popover.textContent(), /ART-801.*Товар заказа №801.*2 шт\./);
@@ -265,10 +278,24 @@ test("Связанные документы: 14 заказов поставщи�
     await popover.locator(".dg-goods-popover__close").click();
     await popover.waitFor({ state: "hidden" });
     const prevReceiptCalls = receiptPreviewCalls;
-    await dialog.locator(`tr[data-rel-id="${receiptId}"] .dg-box-btn`).click();
+    await relTab.locator(`tr[data-rel-id="${receiptId}"] .dg-box-btn`).click();
     await popover.locator(".dg-goods-popover__art", { hasText: "LN1728" }).waitFor({ state: "visible" });
     assert.match(await popover.textContent(), /LN1728.*Очиститель контактов 335 мл.*3 шт\./);
     assert.equal(receiptPreviewCalls, prevReceiptCalls);
+    await popover.locator(".dg-goods-popover__close").click();
+
+    // 5. Поиск в тулбаре локально фильтрует строки, а выделение строки активирует кнопку «Открыть»
+    const openBtn = relTab.getByRole("button", { name: "Открыть", exact: true });
+    assert.equal(await openBtn.isDisabled(), true);
+    await relTab.locator(".dg-search__input").fill("805");
+    assert.equal(await relTab.locator(".dg-related-table tbody tr").count(), 1);
+    await relTab.locator(".dg-related-table tbody tr").first().locator("td").nth(2).click();
+    assert.equal(await openBtn.isDisabled(), false);
+
+    // 6. Закрытие вкладки крестиком × возвращает к приходной накладной
+    await relTab.locator(".dg-form-close-btn").click();
+    assert.equal(await page.locator('#dw-open-tabs-list .dw-open-tab[data-dw-tab-kind="related"]').count(), 0);
+    await form.waitFor({ state: "visible" });
 
     assert.deepEqual(errors, []);
   } finally {

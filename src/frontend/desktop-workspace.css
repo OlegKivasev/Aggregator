@@ -36,6 +36,7 @@ html:not(.desktop-workspace) .dw-home-view,
 html:not(.desktop-workspace) .dw-product-card-host,
 html:not(.desktop-workspace) .dw-order-host,
 html:not(.desktop-workspace) .dw-payment-host,
+html:not(.desktop-workspace) .dw-related-host,
 html:not(.desktop-workspace) .dw-subtab-host,
 html:not(.desktop-workspace) .dw-section-flyout,
 html:not(.desktop-workspace) .dw-flyout-backdrop,
@@ -2590,11 +2591,13 @@ html:not(.desktop-workspace) .repairs-pc-filters-toggle {
     min-width: 0;
   }
 
-  html.desktop-workspace .dw-payment-host[hidden] {
+  html.desktop-workspace .dw-payment-host[hidden],
+  html.desktop-workspace .dw-related-host[hidden] {
     display: none !important;
   }
 
-  html.desktop-workspace .dw-payment-host {
+  html.desktop-workspace .dw-payment-host,
+  html.desktop-workspace .dw-related-host {
     display: flex;
     flex-direction: column;
     min-width: 0;

@@ -1940,6 +1940,21 @@ export function unmountDesktopReceiptSplit() {
 export function openRelatedDocsForDocument(documentId, title, options = {}) {
   return desktopReceiptsBridge?.openRelatedDocs?.(documentId, title, options);
 }
+export function getDesktopRelatedDocs() {
+  return desktopReceiptsBridge?.getRelatedState?.() ?? { docs: [], activeKey: null };
+}
+export function activateDesktopRelatedDoc(key) {
+  desktopReceiptsBridge?.activateRelated?.(key);
+}
+export function closeDesktopRelatedDoc(key) {
+  return desktopReceiptsBridge ? (desktopReceiptsBridge.closeRelated?.(key) ?? Promise.resolve(true)) : Promise.resolve(true);
+}
+export function suspendActiveDesktopRelatedDoc() {
+  desktopReceiptsBridge?.suspendRelated?.();
+}
+export function exitDesktopRelatedDocHost() {
+  desktopReceiptsBridge?.exitRelatedHost?.();
+}
 export function openNewReceiptFromDraft(receiptDraft) {
   return desktopReceiptsBridge?.openReceiptFromDraft?.(receiptDraft);
 }
@@ -1970,6 +1985,61 @@ export function bootstrapReceipts(section) {
   let lastSelectedId = "";
   const goodsCache = new Map();
   const relOrderGoodsCache = new Map();
+  const openRelatedTabs = new Map();
+  let activeRelatedTabKey = null;
+
+  const getRelatedDocsState = () => {
+    const docs = [];
+    for (const entry of openRelatedTabs.values()) {
+      docs.push(entry.getMeta());
+    }
+    return { docs, activeKey: activeRelatedTabKey };
+  };
+  const notifyRelatedTabsChanged = () => {
+    window.dispatchEvent(new CustomEvent("dw-related-docs-changed", { detail: getRelatedDocsState() }));
+  };
+  const activateRelatedTab = (key, { forceRefresh = false } = {}) => {
+    const host = document.getElementById("dw-related-host");
+    const entry = openRelatedTabs.get(key);
+    if (!host || !entry) return;
+    if (activeRelatedTabKey && activeRelatedTabKey !== key) {
+      openRelatedTabs.get(activeRelatedTabKey)?.deactivate?.();
+    }
+    activeRelatedTabKey = key;
+    host.replaceChildren(entry.el);
+    entry.activate?.({ forceRefresh });
+    notifyRelatedTabsChanged();
+  };
+  const suspendRelatedTab = () => {
+    if (activeRelatedTabKey) {
+      openRelatedTabs.get(activeRelatedTabKey)?.deactivate?.();
+    }
+    activeRelatedTabKey = null;
+  };
+  const closeRelatedTab = (key) => {
+    const entry = openRelatedTabs.get(key);
+    if (!entry) return Promise.resolve(true);
+    const wasActive = activeRelatedTabKey === key;
+    entry.destroy?.();
+    openRelatedTabs.delete(key);
+    if (wasActive) {
+      activeRelatedTabKey = null;
+      const host = document.getElementById("dw-related-host");
+      if (host) host.replaceChildren();
+    }
+    notifyRelatedTabsChanged();
+    return Promise.resolve(true);
+  };
+  const exitRelatedHost = () => {
+    for (const entry of openRelatedTabs.values()) {
+      entry.destroy?.();
+    }
+    openRelatedTabs.clear();
+    activeRelatedTabKey = null;
+    const host = document.getElementById("dw-related-host");
+    if (host) host.replaceChildren();
+    notifyRelatedTabsChanged();
+  };
 
   const isDesktopWorkspace = () => document.documentElement.classList.contains("desktop-workspace");
   const notifyTabsChanged = () => {
@@ -2139,8 +2209,13 @@ export function bootstrapReceipts(section) {
     mountSplit,
     unmountSplit,
     openRelatedDocs(docId, docTitle, options = {}) {
-      return openRelatedDocsDialog(docId, docTitle, options);
+      return openRelatedDocsView(docId, docTitle, options);
     },
+    getRelatedState: getRelatedDocsState,
+    activateRelated: (key) => activateRelatedTab(key, { forceRefresh: true }),
+    closeRelated: closeRelatedTab,
+    suspendRelated: suspendRelatedTab,
+    exitRelatedHost,
     openReceiptFromDraft(draft) {
       document.dispatchEvent(new CustomEvent("dw-open-function", { detail: { key: "receipts" } }));
       if (section.hidden) {
@@ -2831,7 +2906,7 @@ export function bootstrapReceipts(section) {
       addItem({
         label: "Связанные документы",
         icon: ["M3 3h4v3H3Z", "M9 6.5h4v3H9Z", "M9 11h4v3H9Z", "M5 6v6.5h4", "M5 8h4"],
-        onClick: () => { void openRelatedDocsDialog(item.id, `Приходная накладная № ${item.number || ""}`); },
+        onClick: () => { void openRelatedDocsView(item.id, `Приходная накладная № ${item.number || ""}`); },
       });
     }
 
@@ -3445,7 +3520,7 @@ export function bootstrapReceipts(section) {
       relatedBtn.append(svgIcon(["M3 3h4v3H3Z", "M9 6.5h4v3H9Z", "M9 11h4v3H9Z", "M5 6v6.5h4", "M5 8h4"], "dg-btn__icon"));
       relatedBtn.onclick = () => {
         closeBaseMenu();
-        void openRelatedDocsDialog(saved.documentId, `Приходная накладная № ${model.number}`);
+        void openRelatedDocsView(saved.documentId, `Приходная накладная № ${model.number}`);
       };
 
       cmdLeft.append(baseWrap, relatedBtn, priceStatusChip);
@@ -6099,7 +6174,809 @@ export function bootstrapReceipts(section) {
     activateTab(targetKey, { refresh: false });
   }
 
-  // --- 8. Related Documents Tree Modal ("Связанные документы" with full 1C selection & ПКМ actions) ---
+  // --- 8. Related Documents ("Связанные документы": ПК-вкладка как в 1С + мобильный диалог) ---
+  function openRelatedDocsView(receiptId, receiptTitle, options = {}) {
+    if (isDesktopWorkspace() && document.getElementById("dw-related-host")) {
+      return openRelatedDocsDesktopTab(receiptId, receiptTitle, options);
+    }
+    return openRelatedDocsDialog(receiptId, receiptTitle, options);
+  }
+
+  function openRelatedDocsDesktopTab(receiptId, receiptTitle, { purchasing = true } = {}) {
+    const tabKey = String(receiptId || "");
+    if (!tabKey) return;
+    if (openRelatedTabs.has(tabKey)) {
+      activateRelatedTab(tabKey, { forceRefresh: true });
+      return;
+    }
+
+    const shell = node("div", undefined, "dg-shell dg-related-tab");
+    const toolbar = node("header", undefined, "dg-toolbar");
+    const tbLeft = node("div", undefined, "dg-toolbar__left");
+    const tbRight = node("div", undefined, "dg-toolbar__right");
+
+    const heading = node("h3", "Связанные документы", "dg-doc-title");
+    const subtitleEl = node("span", receiptTitle || "", "dg-related-tab__subtitle");
+    if (!receiptTitle) subtitleEl.hidden = true;
+    const openDocBtn = node("button", "Открыть", "dg-btn dg-btn--outline");
+    openDocBtn.type = "button";
+    openDocBtn.disabled = true;
+    tbLeft.append(heading, subtitleEl, openDocBtn);
+
+    let searchQuery = "";
+    const searchBox = createToolbarSearch({
+      placeholder: "Поиск…",
+      ariaLabel: "Поиск по связанным документам",
+      onInput: (val) => {
+        searchQuery = String(val || "").trim().toLowerCase();
+        paintRelTable();
+      },
+      onClear: () => {
+        searchQuery = "";
+        paintRelTable();
+      },
+    });
+    const moreBtn = createMoreMenuButton({
+      onRefresh: () => {
+        relOrderGoodsCache.clear();
+        void loadRelTree(true);
+      },
+    });
+    const closeTabBtn = createFormCloseButton({
+      title: "Закрыть «Связанные документы»",
+      ariaLabel: "Закрыть",
+      onClick: () => { void closeRelatedTab(tabKey); },
+    });
+    tbRight.append(searchBox.el, moreBtn.el, closeTabBtn);
+    toolbar.append(tbLeft, tbRight);
+
+    const relBanner = node("div", "", "dg-banner");
+    relBanner.setAttribute("role", "status");
+
+    const body = node("div", undefined, "dg-scroll dg-related-tab__scroll");
+    body.append(node("div", "Загрузка связанных документов из 1С…", "dg-related-state"));
+
+    const footer = node("footer", undefined, "dg-footer");
+    const footLeft = node("div", undefined, "dg-footer__left");
+    const countEl = node("span", "", "dg-count");
+    footLeft.append(countEl);
+    const footRight = node("div", undefined, "dg-footer__right");
+
+    const relCtxCtrl = createContextMenu();
+    const relCtxMenu = relCtxCtrl.el;
+    const closeRelCtx = () => relCtxCtrl.close();
+
+    // Goods preview popover (same UX as supplier-orders & receipts lists)
+    const relGoodsPopover = node("div", undefined, "dg-goods-popover");
+    relGoodsPopover.setAttribute("role", "region");
+    relGoodsPopover.setAttribute("aria-label", "Товары в документе");
+    relGoodsPopover.hidden = true;
+    const relPopHead = node("div", undefined, "dg-goods-popover__head");
+    const relPopTitle = node("span", "", "dg-goods-popover__title");
+    const relPopHeadActions = node("div", undefined, "dg-goods-popover__head-actions");
+    const relPopCount = node("span", "", "dg-goods-popover__count");
+    const relPopOpenBtn = node("button", "Открыть", "dg-goods-popover__open");
+    relPopOpenBtn.type = "button";
+    const relPopCloseBtn = node("button", "×", "dg-goods-popover__close");
+    relPopCloseBtn.type = "button";
+    relPopCloseBtn.setAttribute("aria-label", "Закрыть просмотр товаров");
+    relPopHeadActions.append(relPopCount, relPopOpenBtn, relPopCloseBtn);
+    relPopHead.append(relPopTitle, relPopHeadActions);
+    const relPopBody = node("div", undefined, "dg-goods-popover__body");
+    relGoodsPopover.append(relPopHead, relPopBody);
+
+    let relItems = [];
+    let visibleItems = [];
+    const relSelected = new Set();
+    let relLastId = "";
+    const relRowById = new Map();
+    let relBusy = false;
+    let loadingInFlight = false;
+    let lastLoadedAt = 0;
+    let tabActive = false;
+
+    let relPopActiveId = "";
+    let relPopActiveItem = null;
+    let relPopPinnedId = "";
+    let relPopAnchorRow = null;
+    let relPopAbort = null;
+    let relPopHoverOpenTimer = null;
+    let relPopHoverCloseTimer = null;
+
+    const clearRelPopAnchorState = () => {
+      if (relPopAnchorRow) {
+        relPopAnchorRow.classList.remove("is-preview-open");
+        const b = relPopAnchorRow.querySelector(".dg-box-btn");
+        if (b) {
+          b.classList.remove("is-open");
+          b.setAttribute("aria-expanded", "false");
+        }
+        relPopAnchorRow = null;
+      }
+    };
+
+    const closeRelGoodsPopover = () => {
+      clearTimeout(relPopHoverOpenTimer);
+      clearTimeout(relPopHoverCloseTimer);
+      relPopAbort?.abort();
+      relPopAbort = null;
+      relPopActiveId = "";
+      relPopActiveItem = null;
+      relPopPinnedId = "";
+      relGoodsPopover.hidden = true;
+      clearRelPopAnchorState();
+    };
+
+    const positionRelGoodsPopover = (rowEl) => {
+      const rect = rowEl.getBoundingClientRect();
+      const box = rowEl.querySelector(".dg-box-btn");
+      const anchor = box ? box.getBoundingClientRect() : rect;
+      const left = Math.max(12, Math.min(anchor.right + 8, window.innerWidth - 360));
+      const maxW = Math.min(720, window.innerWidth - left - 16);
+      relGoodsPopover.style.left = `${left}px`;
+      relGoodsPopover.style.maxWidth = `${Math.max(320, maxW)}px`;
+      relGoodsPopover.style.top = `${Math.min(rect.bottom + 2, window.innerHeight - 60)}px`;
+      requestAnimationFrame(() => {
+        if (relGoodsPopover.hidden || !rowEl.isConnected) return;
+        const pr = relGoodsPopover.getBoundingClientRect();
+        if (pr.bottom > window.innerHeight - 10) {
+          const above = rect.top - pr.height - 4;
+          if (above >= 8) relGoodsPopover.style.top = `${above}px`;
+          else relGoodsPopover.style.top = `${Math.max(8, window.innerHeight - pr.height - 10)}px`;
+        }
+      });
+    };
+
+    const openRelItem = (it) => {
+      if (!it || !it.openable) return;
+      closeRelGoodsPopover();
+      closeRelCtx();
+      if (it.kind === "priceSetting") {
+        document.dispatchEvent(new CustomEvent("dw-open-function", { detail: { key: "receipts" } }));
+        void openPriceSetting({ priceDocId: it.id });
+      } else if (it.kind === "receipt") {
+        document.dispatchEvent(new CustomEvent("dw-open-function", { detail: { key: "receipts" } }));
+        if (section.hidden) document.getElementById("receipts-function-tab")?.click();
+        void load(false, it.id);
+      } else if (it.kind === "supplierOrder") {
+        window.dispatchEvent(new CustomEvent("aggregator-open-supplier-order", { detail: { id: it.id } }));
+      } else if (it.kind === "workOrder") {
+        window.__aggregatorRepairsBridge?.openWorkOrder({ documentId: it.id, number: "", date: it.date, vehicleName: it.party });
+      } else if (it.kind === "customerOrder") {
+        window.__aggregatorRepairsBridge?.openCustomerOrder({ documentId: it.id, number: "", date: it.date, customerName: it.party });
+      } else if (it.kind === "cashReceipt" || it.kind === "bankReceipt") {
+        void import("./payment-documents-ui.js?v=pay-8").then((m) => m.openExistingPaymentDocument(it.kind, it.id));
+      }
+    };
+
+    relPopCloseBtn.onclick = () => closeRelGoodsPopover();
+    relPopOpenBtn.onclick = () => {
+      const target = relPopActiveItem;
+      closeRelGoodsPopover();
+      if (target?.openable) openRelItem(target);
+    };
+    relGoodsPopover.addEventListener("mouseenter", () => { clearTimeout(relPopHoverCloseTimer); });
+    relGoodsPopover.addEventListener("mouseleave", () => {
+      if (relPopPinnedId) return;
+      clearTimeout(relPopHoverCloseTimer);
+      relPopHoverCloseTimer = setTimeout(() => closeRelGoodsPopover(), 180);
+    });
+
+    const renderRelPopoverItems = (rows, it) => {
+      if (!rows.length) {
+        relPopCount.textContent = "0 поз.";
+        relPopBody.replaceChildren(node("div", it.kind === "supplierOrder" ? "В заказе нет товаров." : "В накладной нет товаров и услуг.", "dg-goods-popover__state"));
+        return;
+      }
+      relPopCount.textContent = `Позиций: ${rows.length}`;
+      const ul = node("ul", undefined, "dg-goods-popover__list");
+      const frag = document.createDocumentFragment();
+      const authUser = window.aggregatorAuthState?.user;
+      const canCatalogue = !authUser || authUser.isAdmin || authUser.permissions?.includes("nomenclature");
+      for (const r of rows) {
+        const li = node("li", undefined, "dg-goods-popover__item");
+        const art = node("span", r.article || "—", "dg-goods-popover__art");
+        const nameSpan = node("span", undefined, "dg-goods-popover__name");
+        if (r.service) nameSpan.append(node("span", "Услуга", "dg-goods-popover__tag"));
+        const cardUrl = r.productId && !r.service
+          ? (canCatalogue
+            ? catalogueUrl({ id: r.productId })
+            : (it.kind === "supplierOrder" && r.cardProof
+              ? `/api/purchasing/supplier-orders/${encodeURIComponent(it.id)}/products/${encodeURIComponent(r.productId)}?grant=${encodeURIComponent(r.cardProof)}`
+              : null))
+          : null;
+        if (cardUrl) {
+          const cardBtn = productCardButton(
+            { id: r.productId, name: r.name || "Без наименования", article: r.article || "" },
+            cardUrl,
+            () => { closeRelGoodsPopover(); return null; },
+          );
+          cardBtn.classList.add("dg-product-link");
+          nameSpan.append(cardBtn);
+        } else {
+          nameSpan.append(document.createTextNode(r.name || "Без наименования"));
+        }
+        if (r.cancelled) {
+          nameSpan.append(" ", node("span", "Отменён", "dg-goods-popover__tag"));
+        } else if (r.receipt && r.receipt !== "Не пришёл") {
+          nameSpan.append(" ", node("span", r.receipt, "dg-goods-popover__tag"));
+        }
+        const qty = node("span", `${qtyFmt.format(Number(r.quantity) || 0)} шт.`, "dg-goods-popover__qty");
+        li.append(art, nameSpan, qty);
+        frag.append(li);
+      }
+      ul.append(frag);
+      relPopBody.replaceChildren(ul);
+    };
+
+    const showRelGoodsPopover = async (rowEl, it, pin = false) => {
+      clearTimeout(relPopHoverOpenTimer);
+      clearTimeout(relPopHoverCloseTimer);
+      closeRelCtx();
+      if (pin && relPopPinnedId === it.id && !relGoodsPopover.hidden) {
+        closeRelGoodsPopover();
+        return;
+      }
+      clearRelPopAnchorState();
+      relPopAnchorRow = rowEl;
+      relPopAnchorRow.classList.add("is-preview-open");
+      const boxBtn = rowEl.querySelector(".dg-box-btn");
+      if (boxBtn) {
+        boxBtn.classList.add("is-open");
+        boxBtn.setAttribute("aria-expanded", "true");
+      }
+      relPopActiveId = it.id;
+      relPopActiveItem = it;
+      if (pin) relPopPinnedId = it.id;
+      relPopOpenBtn.hidden = !it.openable;
+      relPopCloseBtn.hidden = !pin;
+      relPopTitle.textContent = [it.title, it.party].filter(Boolean).join(" · ");
+      relGoodsPopover.hidden = false;
+      positionRelGoodsPopover(rowEl);
+
+      const cache = it.kind === "supplierOrder" ? relOrderGoodsCache : goodsCache;
+      const cached = cache.get(it.id);
+      if (cached) {
+        renderRelPopoverItems(cached, it);
+        positionRelGoodsPopover(rowEl);
+        return;
+      }
+
+      relPopAbort?.abort();
+      const controller = relPopAbort = new AbortController();
+      relPopCount.textContent = "";
+      relPopBody.replaceChildren(node("div", it.kind === "supplierOrder" ? "Загрузка состава заказа из 1С…" : "Загрузка состава товаров из 1С…", "dg-goods-popover__state"));
+      try {
+        let rows = [];
+        if (it.kind === "supplierOrder") {
+          const res = await fetch(`/api/purchasing/supplier-orders/${encodeURIComponent(it.id)}`, {
+            headers: { Accept: "application/json" },
+            signal: controller.signal,
+          });
+          const data = await res.json().catch(() => null);
+          if (!res.ok) throw new Error(data?.message || "Не удалось загрузить состав заказа.");
+          rows = Array.isArray(data?.products) ? data.products : [];
+        } else {
+          const res = await api(true, { operation: "get", documentId: it.id }, controller.signal);
+          rows = Array.isArray(res?.document?.rows) ? res.document.rows : [];
+        }
+        if (controller.signal.aborted) return;
+        cache.set(it.id, rows);
+        if (relPopActiveId === it.id && !relGoodsPopover.hidden) {
+          renderRelPopoverItems(rows, it);
+          positionRelGoodsPopover(rowEl);
+        }
+      } catch (error) {
+        if (!controller.signal.aborted && relPopActiveId === it.id) {
+          relPopBody.replaceChildren(node("div", error.message || "Не удалось загрузить состав.", "dg-goods-popover__state is-error"));
+        }
+      }
+    };
+
+    const resolveRelatedDocPerms = () => {
+      const authUser = window.aggregatorAuthState?.user;
+      const isFullAdmin = !authUser || Boolean(authUser.isAdmin);
+      const hasPurchasingPerm = isFullAdmin || Boolean(!authUser?.readOnly && authUser?.permissions?.includes("purchasing"));
+      const ordRestr = authUser?.repairSettings?.orderRestrictions;
+      const canDirectOrd = isFullAdmin || Boolean(!authUser?.readOnly && ordRestr?.canEditOrders);
+      const canMutateKind = (kind) => {
+        if (isFullAdmin) return true;
+        if (purchasing) return hasPurchasingPerm;
+        if (kind === "receipt" || kind === "priceSetting" || kind === "supplierOrder") return hasPurchasingPerm;
+        if (kind === "cashReceipt" || kind === "bankReceipt") return canDirectOrd && ordRestr?.forbidEditCreatedPayments === false;
+        if (kind === "workOrder" || kind === "customerOrder") return canDirectOrd;
+        return false;
+      };
+      return {
+        allowPost: isFullAdmin || (purchasing ? hasPurchasingPerm : canDirectOrd),
+        allowUnpost: isFullAdmin || (purchasing ? hasPurchasingPerm : (canDirectOrd && ordRestr?.forbidUnpost === false)),
+        allowDeleteMark: isFullAdmin || (purchasing ? hasPurchasingPerm : (canDirectOrd && ordRestr?.forbidDeletionMark === false)),
+        canMutateKind,
+      };
+    };
+
+    const syncRelSelection = () => {
+      for (const [id, tr] of relRowById) {
+        tr.classList.toggle("is-selected", relSelected.has(id));
+      }
+      const single = relSelected.size === 1 ? visibleItems.find((x) => relSelected.has(x.id)) : null;
+      openDocBtn.disabled = !single?.openable;
+    };
+
+    openDocBtn.onclick = () => {
+      if (relSelected.size !== 1) return;
+      const it = visibleItems.find((x) => relSelected.has(x.id));
+      if (it?.openable) openRelItem(it);
+    };
+
+    const moveSelection = (delta) => {
+      if (!visibleItems.length) return;
+      let idx = visibleItems.findIndex((x) => x.id === relLastId);
+      if (idx < 0 && relSelected.size === 1) {
+        const onlyId = [...relSelected][0];
+        idx = visibleItems.findIndex((x) => x.id === onlyId);
+      }
+      let nextIdx;
+      if (delta === "top") nextIdx = 0;
+      else if (delta === "end") nextIdx = visibleItems.length - 1;
+      else nextIdx = idx < 0 ? (delta > 0 ? 0 : visibleItems.length - 1) : Math.max(0, Math.min(visibleItems.length - 1, idx + delta));
+      const target = visibleItems[nextIdx];
+      if (!target) return;
+      relSelected.clear();
+      relSelected.add(target.id);
+      relLastId = target.id;
+      syncRelSelection();
+      relRowById.get(target.id)?.scrollIntoView({ block: "nearest" });
+    };
+
+    footRight.append(createListNavCluster({
+      onTop: () => moveSelection("top"),
+      onUp: () => moveSelection(-1),
+      onDown: () => moveSelection(1),
+      onEnd: () => moveSelection("end"),
+    }));
+    footer.append(footLeft, footRight);
+
+    const runRelAction = async (command, targets) => {
+      if (relBusy || !targets.length) return;
+      relBusy = true;
+      closeRelCtx();
+      const label = command === "post" ? "Проведение" : command === "unpost" ? "Отмена проведения" : "Пометка на удаление";
+      relBanner.textContent = `${label} (${targets.length})…`;
+      relBanner.dataset.tone = "loading";
+      try {
+        const res = await api(purchasing, {
+          operation: "relatedAction",
+          command,
+          targets: targets.map((t) => ({ id: t.id, kind: t.kind })),
+        });
+        if (!openRelatedTabs.has(tabKey)) return;
+        const updatedMap = new Map((res.updated || []).map((u) => [u.id, u]));
+        let priceStatusChanged = false;
+        let paymentOrOrderChanged = false;
+        for (const it of relItems) {
+          const u = updatedMap.get(it.id);
+          if (!u) continue;
+          it.posted = u.posted;
+          it.deletionMark = u.deletionMark;
+          if (it.kind === "priceSetting") priceStatusChanged = true;
+          if (it.kind === "cashReceipt" || it.kind === "bankReceipt" || it.kind === "workOrder" || it.kind === "order") {
+            paymentOrOrderChanged = true;
+          }
+          if (it.kind === "receipt") {
+            const listItem = loadedItems.find((x) => x.id === it.id);
+            if (listItem) {
+              listItem.posted = u.posted;
+              listItem.deletionMark = u.deletionMark;
+              const listRow = rowById.get(it.id);
+              if (listRow) updateReceiptRowVisuals(listRow, listItem);
+              if (activePreviewId === it.id) renderInspector(listItem);
+            }
+          }
+          const tr = relRowById.get(it.id);
+          if (tr) {
+            tr.classList.toggle("is-deleted", Boolean(it.deletionMark));
+            tr.classList.toggle("is-draft", !it.deletionMark && !it.posted);
+            const iconSlot = tr.querySelector(".dg-related-icon-slot");
+            if (iconSlot) iconSlot.replaceChildren(postedStatusIcon(it.posted, it.deletionMark));
+          }
+        }
+        if (priceStatusChanged) {
+          stale = true;
+          const activePrice = relItems.find((x) => x.kind === "priceSetting" && !x.deletionMark && x.posted)
+            || relItems.find((x) => x.kind === "priceSetting" && !x.deletionMark);
+          const hasPostedPrices = Boolean(activePrice && activePrice.posted);
+          if (openTabs.has(receiptId)) {
+            openTabs.get(receiptId).onPriceDocSaved?.({
+              priceDocId: activePrice?.id || "",
+              number: activePrice?.title?.match(/Установка цен\s+(\S+)/)?.[1] || "",
+              posted: hasPostedPrices,
+            });
+          }
+          const listItem = loadedItems.find((x) => x.id === receiptId);
+          if (listItem) {
+            listItem.pricesSet = hasPostedPrices;
+            const listRow = rowById.get(receiptId);
+            if (listRow) {
+              const existingBadge = listRow.querySelector(".dg-price-warn-badge");
+              if (hasPostedPrices) existingBadge?.remove();
+              else if (!existingBadge && listItem.posted && !listItem.deletionMark) {
+                const partyTd = listRow.querySelector('[data-dg-cell="party"]');
+                partyTd?.append(node("span", "Нет цен", "dg-price-warn-badge"));
+              }
+            }
+            if (activePreviewId === receiptId) renderInspector(listItem);
+          }
+        }
+        if (paymentOrOrderChanged) {
+          const orderIdsToRefresh = new Set();
+          if (!purchasing && receiptId) orderIdsToRefresh.add(String(receiptId));
+          for (const it of relItems) {
+            if (it.kind === "workOrder" || it.kind === "order" || it.kind === "customerOrder") {
+              orderIdsToRefresh.add(String(it.id));
+            }
+          }
+          for (const oid of orderIdsToRefresh) {
+            document.dispatchEvent(new CustomEvent("aggregator-orders-refresh", { detail: { documentId: oid } }));
+          }
+        }
+        const okCount = (res.updated || []).length;
+        const errList = res.errors || [];
+        if (errList.length) {
+          relBanner.textContent = okCount
+            ? `Выполнено: ${okCount}. Ошибки: ${errList.slice(0, 2).join("; ")}`
+            : errList.slice(0, 2).join("; ");
+          relBanner.dataset.tone = "error";
+        } else {
+          const okLabel = command === "post" ? "Проведено." : command === "unpost" ? "Проведение отменено." : "Пометка удаления изменена.";
+          relBanner.textContent = targets.length > 1 ? `${okLabel} (${okCount})` : okLabel;
+          relBanner.dataset.tone = "ok";
+        }
+      } catch (error) {
+        if (openRelatedTabs.has(tabKey)) {
+          relBanner.textContent = error.message || "Не удалось выполнить действие.";
+          relBanner.dataset.tone = "error";
+        }
+      } finally {
+        relBusy = false;
+      }
+    };
+
+    const openRelCtx = (event, it, cellEl) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!relSelected.has(it.id)) {
+        relSelected.clear();
+        relSelected.add(it.id);
+        relLastId = it.id;
+        syncRelSelection();
+      }
+      const picked = visibleItems.filter((x) => relSelected.has(x.id));
+      const targets = picked.length ? picked : [it];
+      const countSuffix = targets.length > 1 ? ` (${targets.length})` : "";
+      const hasUnposted = targets.some((x) => !x.posted && !x.deletionMark);
+      const hasPosted = targets.some((x) => x.posted && !x.deletionMark);
+      const allDeleted = targets.every((x) => x.deletionMark);
+      const relPerms = resolveRelatedDocPerms();
+      const canMutateTargets = targets.every((x) => relPerms.canMutateKind(x.kind));
+
+      const menuItems = [];
+      if (targets.length === 1 && it.openable) {
+        menuItems.push({ label: "Открыть", icon: ICONS.open, run: () => openRelItem(it) });
+      }
+      const copyVal = String(cellEl?.textContent || it.title || "").trim();
+      if (copyVal) {
+        menuItems.push({ label: "Скопировать", icon: ICONS.copy, run: () => copyText(copyVal) });
+      }
+      if (canMutateTargets && (relPerms.allowPost || relPerms.allowUnpost || relPerms.allowDeleteMark)) {
+        if (menuItems.length) menuItems.push({ divider: true });
+        if (relPerms.allowPost) {
+          menuItems.push({
+            label: `Провести${countSuffix}`,
+            icon: ICONS.post,
+            disabled: relBusy || !hasUnposted,
+            run: () => void runRelAction("post", targets),
+          });
+        }
+        if (relPerms.allowUnpost) {
+          menuItems.push({
+            label: `Отмена проведения${countSuffix}`,
+            icon: ICONS.unpost,
+            disabled: relBusy || !hasPosted,
+            run: () => void runRelAction("unpost", targets),
+          });
+        }
+        if (relPerms.allowDeleteMark) {
+          menuItems.push({
+            label: (allDeleted ? "Снять пометку удаления" : "Пометить на удаление") + countSuffix,
+            icon: ICONS.trash,
+            danger: !allDeleted,
+            disabled: relBusy,
+            shortcut: "Del",
+            run: () => void runRelAction("toggleDeletionMark", targets),
+          });
+        }
+      }
+      relCtxCtrl.open(event, menuItems);
+    };
+
+    const paintRelTable = () => {
+      closeRelGoodsPopover();
+      closeRelCtx();
+      relRowById.clear();
+      visibleItems = searchQuery
+        ? relItems.filter((it) => {
+          const hay = [it.title, it.party, it.organization, it.comment, it.sum ? money.format(it.sum) : ""].join(" ").toLowerCase();
+          return hay.includes(searchQuery);
+        })
+        : relItems;
+
+      for (const id of [...relSelected]) {
+        if (!visibleItems.some((x) => x.id === id)) relSelected.delete(id);
+      }
+
+      if (!relItems.length) {
+        countEl.textContent = "Всего: 0";
+        body.replaceChildren(node("div", "Связанные документы не найдены.", "dg-related-state"));
+        syncRelSelection();
+        return;
+      }
+      if (!visibleItems.length) {
+        countEl.textContent = `Показано: 0 из ${relItems.length}`;
+        body.replaceChildren(node("div", "По запросу ничего не найдено.", "dg-related-state"));
+        syncRelSelection();
+        return;
+      }
+      countEl.textContent = searchQuery ? `Показано: ${visibleItems.length} из ${relItems.length}` : `Всего: ${relItems.length}`;
+
+      const authUser = window.aggregatorAuthState?.user;
+      const canReadPurchasing = !authUser || Boolean(authUser.isAdmin || authUser.permissions?.includes("purchasing"));
+      const hasGoodsPreview = canReadPurchasing && visibleItems.some((it) => it.kind === "supplierOrder" || it.kind === "receipt");
+      const table = node("table", undefined, "dg-related-table");
+      const hasComment = visibleItems.some((it) => Boolean(it.comment && String(it.comment).trim()));
+      const colgroup = document.createElement("colgroup");
+      const colWidths = [
+        ...(hasGoodsPreview ? ["36px"] : []),
+        ...(hasComment
+          ? ["44%", "115px", "18%", "125px", "16%"]
+          : ["54%", "120px", "22%", "140px"]),
+      ];
+      for (const w of colWidths) {
+        const col = document.createElement("col");
+        col.style.width = w;
+        colgroup.append(col);
+      }
+      const thead = document.createElement("thead");
+      const htr = document.createElement("tr");
+      if (hasGoodsPreview) {
+        const thBox = document.createElement("th");
+        thBox.className = "dg-col-box dg-align-center";
+        thBox.title = "Наведите или нажмите для просмотра товаров";
+        thBox.append(svgIcon(ICONS.box, "dg-th-icon"));
+        htr.append(thBox);
+      }
+      const headers = hasComment
+        ? ["Документ", "Сумма", "Контрагент", "Организация", "Комментарий"]
+        : ["Документ", "Сумма", "Контрагент", "Организация"];
+      for (const h of headers) {
+        const th = node("th", h);
+        if (h === "Сумма") th.className = "dg-align-right";
+        htr.append(th);
+      }
+      thead.append(htr);
+      const tb = document.createElement("tbody");
+      attachPcRowSelectionGuard(tb);
+
+      visibleItems.forEach((it) => {
+        const tr = document.createElement("tr");
+        tr.dataset.relId = it.id;
+        tr.tabIndex = 0;
+        if (it.current) tr.classList.add("is-current");
+        if (it.openable) tr.classList.add("is-openable");
+        if (it.deletionMark) tr.classList.add("is-deleted");
+        else if (!it.posted) tr.classList.add("is-draft");
+        relRowById.set(it.id, tr);
+
+        tr.addEventListener("click", (ev) => {
+          if (ev.target.closest(".dg-related-link") || ev.target.closest(".dg-box-btn")) return;
+          const res = applyPcRowSelectionClick(ev, {
+            key: it.id,
+            orderedKeys: visibleItems.map((x) => x.id),
+            selectedSet: relSelected,
+            anchorKey: relLastId,
+          });
+          if (res.textSelected) return;
+          relLastId = res.anchorKey;
+          syncRelSelection();
+        });
+        tr.addEventListener("dblclick", (ev) => {
+          if (ev.target.closest(".dg-box-btn")) return;
+          if (it.openable) openRelItem(it);
+        });
+        tr.addEventListener("contextmenu", (ev) => {
+          closeRelGoodsPopover();
+          openRelCtx(ev, it, ev.target.closest("td"));
+        });
+
+        if (hasGoodsPreview) {
+          const cBox = tr.insertCell();
+          cBox.className = "dg-col-box dg-align-center";
+          if (it.kind === "supplierOrder" || it.kind === "receipt") {
+            const boxBtn = node("button", undefined, "dg-box-btn");
+            boxBtn.type = "button";
+            boxBtn.title = it.kind === "supplierOrder" ? "Показать товары заказа" : "Показать товары накладной";
+            boxBtn.setAttribute("aria-label", boxBtn.title);
+            boxBtn.setAttribute("aria-expanded", "false");
+            boxBtn.append(svgIcon(ICONS.box));
+            boxBtn.addEventListener("mouseenter", () => {
+              if (relPopPinnedId && relPopPinnedId !== it.id) return;
+              clearTimeout(relPopHoverCloseTimer);
+              clearTimeout(relPopHoverOpenTimer);
+              if (relPopActiveId === it.id && !relGoodsPopover.hidden) return;
+              const delay = relGoodsPopover.hidden ? 150 : 60;
+              relPopHoverOpenTimer = setTimeout(() => { void showRelGoodsPopover(tr, it, false); }, delay);
+            });
+            boxBtn.addEventListener("mouseleave", () => {
+              clearTimeout(relPopHoverOpenTimer);
+              if (relPopPinnedId) return;
+              clearTimeout(relPopHoverCloseTimer);
+              relPopHoverCloseTimer = setTimeout(() => closeRelGoodsPopover(), 210);
+            });
+            boxBtn.addEventListener("click", (ev) => {
+              ev.stopPropagation();
+              void showRelGoodsPopover(tr, it, true);
+            });
+            cBox.append(boxBtn);
+          }
+        }
+
+        const cDoc = tr.insertCell();
+        cDoc.className = "dg-related-doc-cell";
+        cDoc.style.paddingLeft = `${12 + (it.level || 0) * 20}px`;
+        cDoc.title = it.title || "";
+        const iconSlot = node("span", undefined, "dg-related-icon-slot");
+        iconSlot.append(postedStatusIcon(it.posted, it.deletionMark));
+        cDoc.append(
+          iconSlot,
+          it.openable
+            ? (() => {
+              const link = node("button", it.title, "dg-related-link");
+              link.type = "button";
+              link.onclick = (e) => { e.stopPropagation(); openRelItem(it); };
+              return link;
+            })()
+            : node("span", it.title, it.current ? "dg-related-current-label" : ""),
+        );
+        const cSum = tr.insertCell();
+        cSum.className = "dg-align-right";
+        cSum.textContent = it.sum ? `${money.format(it.sum)} ₽` : "";
+        const cParty = tr.insertCell();
+        cParty.textContent = it.party || "";
+        cParty.title = it.party || "";
+        const cOrg = tr.insertCell();
+        cOrg.textContent = it.organization || "";
+        cOrg.title = it.organization || "";
+        if (hasComment) {
+          const cCom = tr.insertCell();
+          cCom.className = "dg-related-comment";
+          cCom.textContent = it.comment || "";
+          cCom.title = it.comment || "";
+        }
+        tb.append(tr);
+      });
+      table.append(colgroup, thead, tb);
+      body.replaceChildren(table);
+      syncRelSelection();
+    };
+
+    const loadRelTree = async (force = false) => {
+      if (loadingInFlight) return;
+      if (!force && lastLoadedAt && Date.now() - lastLoadedAt < 350) return;
+      loadingInFlight = true;
+      closeRelGoodsPopover();
+      closeRelCtx();
+      if (!relItems.length) {
+        body.replaceChildren(node("div", "Загрузка связанных документов из 1С…", "dg-related-state"));
+      }
+      try {
+        const { items } = await api(purchasing, { operation: "relatedDocs", documentId: receiptId });
+        if (!openRelatedTabs.has(tabKey)) return;
+        relItems = items || [];
+        lastLoadedAt = Date.now();
+        paintRelTable();
+      } catch (error) {
+        if (openRelatedTabs.has(tabKey)) {
+          body.replaceChildren(node("div", error.message || "Не удалось загрузить связанные документы.", "dg-related-state is-error"));
+        }
+      } finally {
+        loadingInFlight = false;
+      }
+    };
+
+    const onRelPointerDown = (e) => {
+      if (!tabActive) return;
+      if (!relCtxMenu.hidden && !relCtxMenu.contains(e.target)) closeRelCtx();
+      if (!relGoodsPopover.hidden && !relGoodsPopover.contains(e.target) && !e.target.closest?.(".dg-box-btn")) {
+        closeRelGoodsPopover();
+      }
+    };
+    const onRelEscape = (e) => {
+      if (!tabActive || e.key !== "Escape") return;
+      if (!relCtxMenu.hidden) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeRelCtx();
+      } else if (!relGoodsPopover.hidden) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeRelGoodsPopover();
+      }
+    };
+
+    const kbNav = attachPcListKeyboardNav({
+      isActive: () => tabActive && shell.isConnected && relCtxMenu.hidden,
+      moveSelection,
+      openSelected: () => {
+        if (relSelected.size !== 1) return;
+        const it = visibleItems.find((x) => relSelected.has(x.id));
+        if (it?.openable) openRelItem(it);
+      },
+      onDelete: () => {
+        if (relSelected.size === 0 || relBusy) return;
+        const relPerms = resolveRelatedDocPerms();
+        const picked = visibleItems.filter((x) => relSelected.has(x.id));
+        if (!relPerms.allowDeleteMark || !picked.length || !picked.every((x) => relPerms.canMutateKind(x.kind))) return;
+        void runRelAction("toggleDeletionMark", picked);
+      },
+      onSelectAll: () => {
+        relSelected.clear();
+        for (const it of visibleItems) relSelected.add(it.id);
+        syncRelSelection();
+      },
+    });
+
+    body.addEventListener("scroll", () => {
+      if (!relGoodsPopover.hidden && !relPopPinnedId) closeRelGoodsPopover();
+    }, { passive: true });
+
+    shell.append(toolbar, relBanner, body, footer, relGoodsPopover, relCtxMenu);
+
+    openRelatedTabs.set(tabKey, {
+      key: tabKey,
+      el: shell,
+      getMeta: () => ({
+        key: tabKey,
+        title: "Связанные документы",
+        subtitle: receiptTitle || "",
+      }),
+      activate: ({ forceRefresh = false } = {}) => {
+        tabActive = true;
+        document.addEventListener("pointerdown", onRelPointerDown, true);
+        document.addEventListener("keydown", onRelEscape, true);
+        if (forceRefresh || !lastLoadedAt) void loadRelTree(!lastLoadedAt);
+      },
+      deactivate: () => {
+        tabActive = false;
+        closeRelGoodsPopover();
+        closeRelCtx();
+        document.removeEventListener("pointerdown", onRelPointerDown, true);
+        document.removeEventListener("keydown", onRelEscape, true);
+      },
+      destroy: () => {
+        tabActive = false;
+        closeRelGoodsPopover();
+        closeRelCtx();
+        document.removeEventListener("pointerdown", onRelPointerDown, true);
+        document.removeEventListener("keydown", onRelEscape, true);
+        kbNav?.destroy?.();
+      },
+    });
+
+    activateRelatedTab(tabKey, { forceRefresh: false });
+    void loadRelTree(true);
+  }
+
+  // --- 8b. Related Documents Tree Modal (mobile/tablet fallback) ---
   async function openRelatedDocsDialog(receiptId, receiptTitle, { purchasing = true } = {}) {
     const dialog = node("dialog", undefined, "dg-confirm-dialog dg-related-dialog");
     const head = node("header", undefined, "dg-confirm-dialog__head");
