@@ -239,9 +239,23 @@ test("Связанные документы: 14 заказов поставщи�
     assert.equal(await sidebarTab.count(), 1);
     assert.match(await sidebarTab.textContent(), /Связанные документы/);
 
-    // Ни один заголовок колонки не обрезан
+    // В тулбаре есть кнопка «Ещё», в подвале кнопки листания, и нигде нет «undefined» или «[object Object]»
+    assert.equal(await relTab.locator(".dg-more-menu__btn").count(), 1);
+    assert.equal(await relTab.locator(".dg-nav-cluster .dg-nav-btn").count(), 4);
+    assert.doesNotMatch(await relTab.textContent(), /undefined|\[object Object\]/i);
+    const theadHeight = await relTab.locator(".dg-related-table thead").evaluate((el) => el.getBoundingClientRect().height);
+    assert.ok(theadHeight > 20 && theadHeight <= 42, `Expected compact thead height, got ${theadHeight}`);
+
+    if (process.env.SAVE_RELATED_SCREENSHOT) {
+      await page.screenshot({ path: process.env.SAVE_RELATED_SCREENSHOT });
+    }
+
+    // Ни один заголовок колонки не обрезан (проверяем текстовый узел / внутреннюю ширину без учёта 4px вылета .dg-col-resizer)
     const clippedHeaders = await relTab.locator(".dg-related-table thead th").evaluateAll((ths) =>
-      ths.filter((th) => th.scrollWidth > th.clientWidth + 1).map((th) => th.textContent?.trim()),
+      ths.filter((th) => {
+        const inner = th.querySelector(".dg-th-sort-btn, .dg-th-label") || th;
+        return inner.scrollWidth > inner.clientWidth + 6;
+      }).map((th) => th.textContent?.trim()),
     );
     assert.deepEqual(clippedHeaders, []);
 

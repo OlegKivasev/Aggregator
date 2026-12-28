@@ -6227,7 +6227,7 @@ export function bootstrapReceipts(section) {
       ariaLabel: "Закрыть",
       onClick: () => { void closeRelatedTab(tabKey); },
     });
-    tbRight.append(searchBox.el, moreBtn.el, closeTabBtn);
+    tbRight.append(searchBox.el, moreBtn, closeTabBtn);
     toolbar.append(tbLeft, tbRight);
 
     const relBanner = node("div", "", "dg-banner");
@@ -6529,12 +6529,13 @@ export function bootstrapReceipts(section) {
       relRowById.get(target.id)?.scrollIntoView({ block: "nearest" });
     };
 
-    footRight.append(createListNavCluster({
+    const navCluster = createListNavCluster({
       onTop: () => moveSelection("top"),
       onUp: () => moveSelection(-1),
       onDown: () => moveSelection(1),
       onEnd: () => moveSelection("end"),
-    }));
+    });
+    footRight.append(navCluster.el ?? navCluster);
     footer.append(footLeft, footRight);
 
     const runRelAction = async (command, targets) => {
@@ -6732,40 +6733,20 @@ export function bootstrapReceipts(section) {
       const authUser = window.aggregatorAuthState?.user;
       const canReadPurchasing = !authUser || Boolean(authUser.isAdmin || authUser.permissions?.includes("purchasing"));
       const hasGoodsPreview = canReadPurchasing && visibleItems.some((it) => it.kind === "supplierOrder" || it.kind === "receipt");
-      const table = node("table", undefined, "dg-related-table");
       const hasComment = visibleItems.some((it) => Boolean(it.comment && String(it.comment).trim()));
-      const colgroup = document.createElement("colgroup");
-      const colWidths = [
-        ...(hasGoodsPreview ? ["36px"] : []),
-        ...(hasComment
-          ? ["44%", "115px", "18%", "125px", "16%"]
-          : ["54%", "120px", "22%", "140px"]),
+      const columns = [
+        ...(hasGoodsPreview
+          ? [{ key: "box", label: "Товары", width: 36, align: "center", iconHeader: "box", resizable: false, className: "dg-col-box" }]
+          : []),
+        { key: "doc", label: "Документ", minWidth: 320 },
+        { key: "sum", label: "Сумма", width: 120, align: "right" },
+        { key: "party", label: "Контрагент", width: 220 },
+        { key: "organization", label: "Организация", width: 145 },
+        ...(hasComment ? [{ key: "comment", label: "Комментарий", width: 240 }] : []),
       ];
-      for (const w of colWidths) {
-        const col = document.createElement("col");
-        col.style.width = w;
-        colgroup.append(col);
-      }
-      const thead = document.createElement("thead");
-      const htr = document.createElement("tr");
-      if (hasGoodsPreview) {
-        const thBox = document.createElement("th");
-        thBox.className = "dg-col-box dg-align-center";
-        thBox.title = "Наведите или нажмите для просмотра товаров";
-        thBox.append(svgIcon(ICONS.box, "dg-th-icon"));
-        htr.append(thBox);
-      }
-      const headers = hasComment
-        ? ["Документ", "Сумма", "Контрагент", "Организация", "Комментарий"]
-        : ["Документ", "Сумма", "Контрагент", "Организация"];
-      for (const h of headers) {
-        const th = node("th", h);
-        if (h === "Сумма") th.className = "dg-align-right";
-        htr.append(th);
-      }
-      thead.append(htr);
-      const tb = document.createElement("tbody");
-      attachPcRowSelectionGuard(tb);
+      const grid = createDataGridTable("related-docs", columns, "dg-table--related dg-related-table");
+      const table = grid.tableEl;
+      const tb = grid.tbody;
 
       visibleItems.forEach((it) => {
         const tr = document.createElement("tr");
@@ -6864,7 +6845,6 @@ export function bootstrapReceipts(section) {
         }
         tb.append(tr);
       });
-      table.append(colgroup, thead, tb);
       body.replaceChildren(table);
       syncRelSelection();
     };
