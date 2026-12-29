@@ -361,3 +361,65 @@ test("POST /api/sales/rmk enforces sales permission, v41 worker gate, cashier bi
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("rmkResult parses shiftChecks with optional matchedProductIds for article/barcode return search", () => {
+  const checkId = randomUUID();
+  const prodId = randomUUID();
+  const withMatched = rmkResult({
+    view: "rmk",
+    operation: "shiftChecks",
+    checks: [{
+      id: checkId,
+      number: "НФНФ-000111",
+      date: "2026-12-29T09:49:00",
+      total: 2400,
+      cashAmount: 2400,
+      cardAmount: 0,
+      cashMode: true,
+      customerId: "",
+      customerName: "Розничный покупатель",
+      cashierName: "Слепышева Елена Сергеевна",
+      comment: "",
+      matchedProductIds: [prodId],
+      items: [{
+        productId: prodId,
+        code: "001",
+        article: "21700-3724070-00",
+        name: "Жгут проводов",
+        unitId: "",
+        unitName: "шт",
+        qty: 1,
+        returnedQty: 0,
+        availableReturnQty: 1,
+        price: 2400,
+        discountAmount: 0,
+        discountPct: 0,
+        sum: 2400,
+        certAmount: 0,
+        linkKey: 0,
+      }],
+    }],
+  });
+  assert.equal(withMatched.operation, "shiftChecks");
+  assert.deepEqual(withMatched.checks[0].matchedProductIds, [prodId]);
+
+  const legacyWithoutMatched = rmkResult({
+    view: "rmk",
+    operation: "shiftChecks",
+    checks: [{
+      id: checkId,
+      number: "НФНФ-000110",
+      date: "2026-12-28T13:23:00",
+      total: 750,
+      cashAmount: 0,
+      cardAmount: 750,
+      cashMode: false,
+      customerId: "",
+      customerName: "",
+      cashierName: "",
+      comment: "",
+      items: [],
+    }],
+  });
+  assert.deepEqual(legacyWithoutMatched.checks[0].matchedProductIds, []);
+});

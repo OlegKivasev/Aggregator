@@ -477,7 +477,7 @@ export function rmkResult(raw: unknown) {
       checks: entries(d.checks ?? [], 60).map((entry) => {
         const ch = objectFields(entry, [
           "id", "number", "date", "total", "cashAmount", "cardAmount",
-          "cashMode", "customerId", "customerName", "cashierName", "comment", "items",
+          "cashMode", "customerId", "customerName", "cashierName", "comment", "items", "matchedProductIds",
         ]);
         return {
           id: parseUuid(ch.id),
@@ -491,6 +491,9 @@ export function rmkResult(raw: unknown) {
           customerName: str(ch.customerName ?? "", 400),
           cashierName: str(ch.cashierName ?? "", 300),
           comment: str(ch.comment ?? "", 500),
+          matchedProductIds: ch.matchedProductIds === undefined
+            ? []
+            : entries(ch.matchedProductIds, 500).map((id) => optId(id)).filter(Boolean),
           items: entries(ch.items ?? [], 500).map((item) => {
             const it = objectFields(item, [
               "productId", "code", "article", "name", "unitId", "unitName",

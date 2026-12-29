@@ -899,6 +899,34 @@ dialog.rmk-dialog table {
   font-size: 13px;
 }
 
+.rmk-return-matched-items {
+  margin-top: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rmk-return-matched-item {
+  font-size: 12px;
+  line-height: 1.35;
+  color: #165b49;
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  border-radius: 4px;
+  padding: 2px 6px;
+}
+
+.rmk-return-matched-item.is-returned {
+  color: #64748b;
+  background: #f8fafc;
+  border-color: #cbd5e1;
+  text-decoration: line-through;
+}
+
+.rmk-return-matched-item__art {
+  font-weight: 700;
+}
+
 /* Адаптив для планшетов и телефонов */
 @media (max-width: 960px) {
   .rmk-workspace {

@@ -16,6 +16,7 @@ import {
 import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-2";
 import { openProductCard } from "./product-card.js?v=pcard-redesign-3";
 import { createHidBarcodeScanner } from "./hid-barcode-scanner.js";
+import { allCompactArticleKeys, compactArticleKey } from "./article-variants.js";
 import {
   formatCertificatesButtonLabel,
   recalculateRmkCheck,
@@ -122,6 +123,8 @@ export function bootstrapRmk(section) {
   let uidCounter = 1;
   let bannerTimer = null;
   let catalogSearchTimer = null;
+  let activeDialogBarcodeHandler = null;
+  let activeDialogSearchInput = null;
 
   const getActiveSetting = () =>
     state.settings.find((s) => s.id === state.activeSettingId) || state.settings[0] || null;
@@ -1877,7 +1880,7 @@ export function bootstrapRmk(section) {
     const searchRow = el("div", "rmk-item-editor__controls");
     const searchInp = el("input", "rmk-catalog__search");
     searchInp.type = "search";
-    searchInp.placeholder = "Поиск по номеру чека, покупателю или комментарию…";
+    searchInp.placeholder = "Артикул, штрихкод (сканер), товар, номер чека или покупатель…";
     const noCheckBtn = el("button", "rmk-btn", "Возврат без чека");
     noCheckBtn.type = "button";
     noCheckBtn.onclick = () => {
@@ -1896,13 +1899,44 @@ export function bootstrapRmk(section) {
     const table = el("table", "rmk-catalog-table");
     const thead = document.createElement("thead");
     const hr = document.createElement("tr");
-    hr.append(el("th", "", "Дата"), el("th", "", "Номер"), el("th", "", "Покупатель"), el("th", "", "Кассир"), el("th", "num", "Сумма, ₽"), el("th", "", ""));
+    hr.append(el("th", "", "Дата"), el("th", "", "Номер"), el("th", "", "Покупатель / товар"), el("th", "", "Кассир"), el("th", "num", "Сумма, ₽"), el("th", "", ""));
     thead.append(hr);
     const tbody = document.createElement("tbody");
     table.append(thead, tbody);
     tableWrap.append(table);
 
-    async function loadChecks() {
+    const findMatchedItems = (ch, rawQuery) => {
+      const q = (rawQuery || "").trim();
+      if (!q) return [];
+      const matchedIdSet = new Set(Array.isArray(ch.matchedProductIds) ? ch.matchedProductIds : []);
+      const qNorm = q.toLocaleLowerCase("ru-RU").replaceAll("ё", "е");
+      const qCompact = compactArticleKey(q);
+      const qVariants = new Set(allCompactArticleKeys(q));
+      const matched = [];
+      for (const it of ch.items || []) {
+        if (it.productId && matchedIdSet.has(it.productId)) {
+          matched.push(it);
+          continue;
+        }
+        const artVariants = it.article ? allCompactArticleKeys(it.article) : [];
+        const artHit = Boolean(qCompact) && artVariants.some((v) => qVariants.has(v) || (qCompact.length >= 3 && v.includes(qCompact)));
+        if (artHit) {
+          matched.push(it);
+          continue;
+        }
+        const codeNorm = String(it.code || "").toLocaleLowerCase("ru-RU").replaceAll("ё", "е");
+        const nameNorm = String(it.name || "").toLocaleLowerCase("ru-RU").replaceAll("ё", "е");
+        if ((codeNorm && codeNorm.includes(qNorm)) || (nameNorm && nameNorm.includes(qNorm))) {
+          matched.push(it);
+        }
+      }
+      return matched;
+    };
+
+    let loadSeq = 0;
+    async function loadChecks({ fromScan = false } = {}) {
+      const seq = ++loadSeq;
+      const rawQuery = searchInp.value.trim();
       const ltr = document.createElement("tr");
       const ltd = el("td", "", "Загрузка пробитых чеков из 1С…");
       ltd.colSpan = 6;
@@ -1914,17 +1948,38 @@ export function bootstrapRmk(section) {
         const res = await apiRmk({
           operation: "shiftChecks",
           settingId: state.activeSettingId,
-          query: searchInp.value.trim(),
+          query: rawQuery,
           limit: 30,
         });
+        if (seq !== loadSeq) return;
         const frag = document.createDocumentFragment();
-        for (const ch of res.checks || []) {
+        const checks = res.checks || [];
+        for (const ch of checks) {
           const returnable = (ch.items || []).filter((it) => it.availableReturnQty > 0);
+          const matchedItems = findMatchedItems(ch, rawQuery);
+          const matchedIds = new Set(matchedItems.map((it) => it.productId).filter(Boolean));
           const tr = document.createElement("tr");
+          const buyerTd = document.createElement("td");
+          buyerTd.append(el("div", "", ch.customerName || "Розничный покупатель"));
+          if (matchedItems.length > 0) {
+            const matchesBox = el("div", "rmk-return-matched-items");
+            for (const mi of matchedItems.slice(0, 4)) {
+              const line = el("div", `rmk-return-matched-item${mi.availableReturnQty <= 0 ? " is-returned" : ""}`);
+              const artSpan = mi.article ? el("strong", "rmk-return-matched-item__art", mi.article) : null;
+              const nameText = `${artSpan ? " · " : ""}${mi.name || mi.code || "Товар"} — ${qtyFmt(mi.qty)} ${mi.unitName || "шт"} × ${money(mi.price)} ₽${mi.availableReturnQty <= 0 ? " (возвращён)" : ""}`;
+              if (artSpan) line.append(artSpan);
+              line.append(document.createTextNode(nameText));
+              matchesBox.append(line);
+            }
+            if (matchedItems.length > 4) {
+              matchesBox.append(el("div", "rmk-return-matched-item", `… и ещё ${matchedItems.length - 4}`));
+            }
+            buyerTd.append(matchesBox);
+          }
           tr.append(
             el("td", "", fmtDateTime(ch.date)),
             el("td", "", ch.number),
-            el("td", "", ch.customerName || "Розничный покупатель"),
+            buyerTd,
             el("td", "", ch.cashierName || "—"),
             el("td", "num", money(ch.total)),
           );
@@ -1941,9 +1996,14 @@ export function bootstrapRmk(section) {
             if (ch.customerId) {
               state.customer = { id: ch.customerId, name: ch.customerName, mainContact: "", debt: 0 };
             }
+            let preferredUid = null;
             for (const it of returnable) {
+              const uid = `row-${uidCounter++}`;
+              if (!preferredUid && it.productId && matchedIds.has(it.productId)) {
+                preferredUid = uid;
+              }
               state.items.push({
-                uid: `row-${uidCounter++}`,
+                uid,
                 productId: it.productId,
                 code: it.code,
                 article: it.article,
@@ -1962,7 +2022,7 @@ export function bootstrapRmk(section) {
                 barcodes: [],
               });
             }
-            state.selectedUid = state.items[0]?.uid || null;
+            state.selectedUid = preferredUid || state.items[0]?.uid || null;
             dialogEl.close();
             render();
           };
@@ -1970,17 +2030,26 @@ export function bootstrapRmk(section) {
           tr.append(tdAct);
           frag.append(tr);
         }
-        if (!res.checks?.length) {
+        if (!checks.length) {
           const etr = document.createElement("tr");
-          const etd = el("td", "", "Чеков продажи за последние 30 дней не найдено");
+          const emptyMsg = rawQuery
+            ? `Чеков с «${rawQuery}» за последние 30 дней не найдено`
+            : "Чеков продажи за последние 30 дней не найдено";
+          const etd = el("td", "", emptyMsg);
           etd.colSpan = 6;
           etd.style.textAlign = "center";
           etd.style.padding = "18px";
           etr.append(etd);
           frag.append(etr);
+          if (fromScan) {
+            playScanErrorSound();
+            showBanner("error", emptyMsg, 4500);
+          }
         }
         tbody.replaceChildren(frag);
       } catch (err) {
+        if (seq !== loadSeq) return;
+        if (fromScan) playScanErrorSound();
         showBanner("error", err.message);
       }
     }
@@ -1988,7 +2057,23 @@ export function bootstrapRmk(section) {
     let timer = null;
     searchInp.oninput = () => {
       clearTimeout(timer);
-      timer = setTimeout(() => loadChecks(), 250);
+      timer = setTimeout(() => { void loadChecks(); }, 250);
+    };
+    searchInp.onkeydown = (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        clearTimeout(timer);
+        const q = searchInp.value.trim();
+        const looksLikeBarcode = /^[0-9A-Za-z-]{6,}$/.test(q) && /\d{4,}/.test(q);
+        void loadChecks({ fromScan: looksLikeBarcode });
+      }
+    };
+
+    activeDialogSearchInput = searchInp;
+    activeDialogBarcodeHandler = (barcode) => {
+      clearTimeout(timer);
+      searchInp.value = barcode;
+      void loadChecks({ fromScan: true });
     };
 
     body.append(searchRow, tableWrap);
@@ -2001,8 +2086,14 @@ export function bootstrapRmk(section) {
     shell.append(header, body, footer);
     dialogEl.replaceChildren(shell);
     dialogEl.oncancel = null;
+    dialogEl.addEventListener("close", () => {
+      clearTimeout(timer);
+      if (activeDialogSearchInput === searchInp) activeDialogSearchInput = null;
+      activeDialogBarcodeHandler = null;
+    }, { once: true });
     dialogEl.showModal();
-    loadChecks();
+    searchInp.focus();
+    void loadChecks();
   }
 
   // ==================== Смена и Отчёты о розничных продажах ====================
@@ -2389,16 +2480,26 @@ export function bootstrapRmk(section) {
   }
 
   createHidBarcodeScanner({
-    isActive: () => state.active && !dialogEl.open && state.rightPane !== "payment",
-    isSearchInput: (target) => target === catalogSearchInput,
+    isActive: () => state.active && ((!dialogEl.open && state.rightPane !== "payment") || (dialogEl.open && typeof activeDialogBarcodeHandler === "function")),
+    isSearchInput: (target) => target === catalogSearchInput || (activeDialogSearchInput !== null && target === activeDialogSearchInput),
     onCancelSearchInput: (prev) => {
+      if (activeDialogSearchInput && document.activeElement === activeDialogSearchInput) {
+        activeDialogSearchInput.value = prev;
+        return;
+      }
       if (catalogSearchInput) {
         catalogSearchInput.value = prev;
         state.catalog.query = prev;
         clearTimeout(catalogSearchTimer);
       }
     },
-    onScan: handleBarcodeScanned,
+    onScan: (barcode) => {
+      if (dialogEl.open && typeof activeDialogBarcodeHandler === "function") {
+        activeDialogBarcodeHandler(barcode);
+        return;
+      }
+      handleBarcodeScanned(barcode);
+    },
   });
 
   // ==================== Горячие клавиши РМК (F4 каталог, F6 Наличные, F7 Карта) ====================
