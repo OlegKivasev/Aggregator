@@ -1933,108 +1933,140 @@ export function bootstrapRmk(section) {
       return matched;
     };
 
+    const loadMoreWrap = el("div");
+    loadMoreWrap.style.textAlign = "center";
+    loadMoreWrap.style.padding = "10px 0 4px";
+    loadMoreWrap.hidden = true;
+    const loadMoreBtn = el("button", "rmk-btn", "Показать ещё чеки");
+    loadMoreBtn.type = "button";
+    loadMoreWrap.append(loadMoreBtn);
+    tableWrap.append(loadMoreWrap);
+
     let loadSeq = 0;
-    async function loadChecks({ fromScan = false } = {}) {
-      const seq = ++loadSeq;
+    let loadedCount = 0;
+    let hasMoreChecks = false;
+    let loadingMore = false;
+
+    const buildCheckRow = (ch, rawQuery) => {
+      const returnable = (ch.items || []).filter((it) => it.availableReturnQty > 0);
+      const matchedItems = findMatchedItems(ch, rawQuery);
+      const matchedIds = new Set(matchedItems.map((it) => it.productId).filter(Boolean));
+      const tr = document.createElement("tr");
+      const buyerTd = document.createElement("td");
+      buyerTd.append(el("div", "", ch.customerName || "Розничный покупатель"));
+      if (matchedItems.length > 0) {
+        const matchesBox = el("div", "rmk-return-matched-items");
+        for (const mi of matchedItems.slice(0, 4)) {
+          const line = el("div", `rmk-return-matched-item${mi.availableReturnQty <= 0 ? " is-returned" : ""}`);
+          const artSpan = mi.article ? el("strong", "rmk-return-matched-item__art", mi.article) : null;
+          const nameText = `${artSpan ? " · " : ""}${mi.name || mi.code || "Товар"} — ${qtyFmt(mi.qty)} ${mi.unitName || "шт"} × ${money(mi.price)} ₽${mi.availableReturnQty <= 0 ? " (возвращён)" : ""}`;
+          if (artSpan) line.append(artSpan);
+          line.append(document.createTextNode(nameText));
+          matchesBox.append(line);
+        }
+        if (matchedItems.length > 4) {
+          matchesBox.append(el("div", "rmk-return-matched-item", `… и ещё ${matchedItems.length - 4}`));
+        }
+        buyerTd.append(matchesBox);
+      }
+      tr.append(
+        el("td", "", fmtDateTime(ch.date)),
+        el("td", "", ch.number),
+        buyerTd,
+        el("td", "", ch.cashierName || "—"),
+        el("td", "num", money(ch.total)),
+      );
+      const tdAct = document.createElement("td");
+      const pickBtn = el("button", "rmk-btn", returnable.length ? "Выбрать" : "Возвращён");
+      pickBtn.type = "button";
+      pickBtn.disabled = !returnable.length;
+      pickBtn.onclick = () => {
+        resetCheck(true);
+        state.mode = "return";
+        state.sourceCheckId = ch.id;
+        state.sourceCheckNumber = ch.number;
+        state.cashMode = ch.cashAmount >= ch.cardAmount;
+        if (ch.customerId) {
+          state.customer = { id: ch.customerId, name: ch.customerName, mainContact: "", debt: 0 };
+        }
+        let preferredUid = null;
+        for (const it of returnable) {
+          const uid = `row-${uidCounter++}`;
+          if (!preferredUid && it.productId && matchedIds.has(it.productId)) {
+            preferredUid = uid;
+          }
+          state.items.push({
+            uid,
+            productId: it.productId,
+            code: it.code,
+            article: it.article,
+            name: it.name,
+            unitName: it.unitName,
+            cashPrice: it.price,
+            cardPrice: it.price,
+            noMarkup: true,
+            manualPrice: it.price,
+            qty: it.availableReturnQty,
+            discountValue: it.discountPct,
+            discountMode: "pct",
+            quantity: null,
+            stockDetails: null,
+            stockColor: "",
+            barcodes: [],
+          });
+        }
+        state.selectedUid = preferredUid || state.items[0]?.uid || null;
+        dialogEl.close();
+        render();
+      };
+      tdAct.append(pickBtn);
+      tr.append(tdAct);
+      return tr;
+    };
+
+    async function loadChecks({ fromScan = false, append = false } = {}) {
+      if (append && (loadingMore || !hasMoreChecks)) return;
+      const seq = append ? loadSeq : ++loadSeq;
       const rawQuery = searchInp.value.trim();
-      const ltr = document.createElement("tr");
-      const ltd = el("td", "", "Загрузка пробитых чеков из 1С…");
-      ltd.colSpan = 6;
-      ltd.style.textAlign = "center";
-      ltd.style.padding = "18px";
-      ltr.append(ltd);
-      tbody.replaceChildren(ltr);
+      const offset = append ? loadedCount : 0;
+      if (append) {
+        loadingMore = true;
+        loadMoreBtn.disabled = true;
+        loadMoreBtn.textContent = "Загружаем ещё…";
+      } else {
+        loadedCount = 0;
+        hasMoreChecks = false;
+        loadingMore = false;
+        loadMoreWrap.hidden = true;
+        const ltr = document.createElement("tr");
+        const ltd = el("td", "", "Загрузка пробитых чеков из 1С…");
+        ltd.colSpan = 6;
+        ltd.style.textAlign = "center";
+        ltd.style.padding = "18px";
+        ltr.append(ltd);
+        tbody.replaceChildren(ltr);
+      }
       try {
         const res = await apiRmk({
           operation: "shiftChecks",
           settingId: state.activeSettingId,
           query: rawQuery,
           limit: 30,
+          offset,
         });
         if (seq !== loadSeq) return;
         const frag = document.createDocumentFragment();
         const checks = res.checks || [];
         for (const ch of checks) {
-          const returnable = (ch.items || []).filter((it) => it.availableReturnQty > 0);
-          const matchedItems = findMatchedItems(ch, rawQuery);
-          const matchedIds = new Set(matchedItems.map((it) => it.productId).filter(Boolean));
-          const tr = document.createElement("tr");
-          const buyerTd = document.createElement("td");
-          buyerTd.append(el("div", "", ch.customerName || "Розничный покупатель"));
-          if (matchedItems.length > 0) {
-            const matchesBox = el("div", "rmk-return-matched-items");
-            for (const mi of matchedItems.slice(0, 4)) {
-              const line = el("div", `rmk-return-matched-item${mi.availableReturnQty <= 0 ? " is-returned" : ""}`);
-              const artSpan = mi.article ? el("strong", "rmk-return-matched-item__art", mi.article) : null;
-              const nameText = `${artSpan ? " · " : ""}${mi.name || mi.code || "Товар"} — ${qtyFmt(mi.qty)} ${mi.unitName || "шт"} × ${money(mi.price)} ₽${mi.availableReturnQty <= 0 ? " (возвращён)" : ""}`;
-              if (artSpan) line.append(artSpan);
-              line.append(document.createTextNode(nameText));
-              matchesBox.append(line);
-            }
-            if (matchedItems.length > 4) {
-              matchesBox.append(el("div", "rmk-return-matched-item", `… и ещё ${matchedItems.length - 4}`));
-            }
-            buyerTd.append(matchesBox);
-          }
-          tr.append(
-            el("td", "", fmtDateTime(ch.date)),
-            el("td", "", ch.number),
-            buyerTd,
-            el("td", "", ch.cashierName || "—"),
-            el("td", "num", money(ch.total)),
-          );
-          const tdAct = document.createElement("td");
-          const pickBtn = el("button", "rmk-btn", returnable.length ? "Выбрать" : "Возвращён");
-          pickBtn.type = "button";
-          pickBtn.disabled = !returnable.length;
-          pickBtn.onclick = () => {
-            resetCheck(true);
-            state.mode = "return";
-            state.sourceCheckId = ch.id;
-            state.sourceCheckNumber = ch.number;
-            state.cashMode = ch.cashAmount >= ch.cardAmount;
-            if (ch.customerId) {
-              state.customer = { id: ch.customerId, name: ch.customerName, mainContact: "", debt: 0 };
-            }
-            let preferredUid = null;
-            for (const it of returnable) {
-              const uid = `row-${uidCounter++}`;
-              if (!preferredUid && it.productId && matchedIds.has(it.productId)) {
-                preferredUid = uid;
-              }
-              state.items.push({
-                uid,
-                productId: it.productId,
-                code: it.code,
-                article: it.article,
-                name: it.name,
-                unitName: it.unitName,
-                cashPrice: it.price,
-                cardPrice: it.price,
-                noMarkup: true,
-                manualPrice: it.price,
-                qty: it.availableReturnQty,
-                discountValue: it.discountPct,
-                discountMode: "pct",
-                quantity: null,
-                stockDetails: null,
-                stockColor: "",
-                barcodes: [],
-              });
-            }
-            state.selectedUid = preferredUid || state.items[0]?.uid || null;
-            dialogEl.close();
-            render();
-          };
-          tdAct.append(pickBtn);
-          tr.append(tdAct);
-          frag.append(tr);
+          frag.append(buildCheckRow(ch, rawQuery));
         }
-        if (!checks.length) {
+        if (append) {
+          tbody.append(frag);
+        } else if (!checks.length) {
           const etr = document.createElement("tr");
           const emptyMsg = rawQuery
-            ? `Чеков с «${rawQuery}» за последние 30 дней не найдено`
-            : "Чеков продажи за последние 30 дней не найдено";
+            ? `Чеков с «${rawQuery}» не найдено`
+            : "Чеков продажи не найдено";
           const etd = el("td", "", emptyMsg);
           etd.colSpan = 6;
           etd.style.textAlign = "center";
@@ -2045,14 +2077,33 @@ export function bootstrapRmk(section) {
             playScanErrorSound();
             showBanner("error", emptyMsg, 4500);
           }
+          tbody.replaceChildren(frag);
+        } else {
+          tbody.replaceChildren(frag);
         }
-        tbody.replaceChildren(frag);
+        loadedCount += checks.length;
+        hasMoreChecks = res.hasMore === true;
+        loadMoreWrap.hidden = !hasMoreChecks;
+        loadMoreBtn.disabled = false;
+        loadMoreBtn.textContent = "Показать ещё чеки";
       } catch (err) {
         if (seq !== loadSeq) return;
         if (fromScan) playScanErrorSound();
         showBanner("error", err.message);
+        loadMoreBtn.disabled = false;
+        loadMoreBtn.textContent = "Показать ещё чеки";
+      } finally {
+        if (append) loadingMore = false;
       }
     }
+
+    loadMoreBtn.onclick = () => { void loadChecks({ append: true }); };
+    tableWrap.addEventListener("scroll", () => {
+      if (!hasMoreChecks || loadingMore) return;
+      if (tableWrap.scrollTop + tableWrap.clientHeight >= tableWrap.scrollHeight - 40) {
+        void loadChecks({ append: true });
+      }
+    });
 
     let timer = null;
     searchInp.oninput = () => {

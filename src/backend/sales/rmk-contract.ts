@@ -97,14 +97,16 @@ export function rmkInput(body: unknown) {
   }
 
   if (operation === "shiftChecks") {
-    const d = fields("settingId", "query", "limit");
+    const d = fields("settingId", "query", "limit", "offset");
     const limit = d.limit === undefined ? 30 : num(d.limit, 1, 50);
-    if (!Number.isInteger(limit)) fail();
+    const offset = d.offset === undefined ? 0 : num(d.offset, 0, 100_000);
+    if (!Number.isInteger(limit) || !Number.isInteger(offset)) fail();
     return {
       operation: "shiftChecks" as const,
       settingId: optId(d.settingId),
       query: str(d.query ?? "", 120),
       limit,
+      offset,
     };
   }
 
@@ -470,10 +472,11 @@ export function rmkResult(raw: unknown) {
   }
 
   if (op === "shiftChecks") {
-    const d = objectFields(raw, ["view", "operation", "checks"]);
+    const d = objectFields(raw, ["view", "operation", "checks", "hasMore"]);
     return {
       view: "rmk" as const,
       operation: "shiftChecks" as const,
+      hasMore: d.hasMore === undefined ? false : flag(d.hasMore),
       checks: entries(d.checks ?? [], 60).map((entry) => {
         const ch = objectFields(entry, [
           "id", "number", "date", "total", "cashAmount", "cardAmount",

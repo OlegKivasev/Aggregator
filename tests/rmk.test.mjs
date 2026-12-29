@@ -362,12 +362,17 @@ test("POST /api/sales/rmk enforces sales permission, v41 worker gate, cashier bi
   }
 });
 
-test("rmkResult parses shiftChecks with optional matchedProductIds for article/barcode return search", () => {
+test("rmkResult parses shiftChecks with optional matchedProductIds and hasMore/offset pagination", () => {
+  const req = rmkInput({ operation: "shiftChecks", query: "2000077789776", limit: 30, offset: 30 });
+  assert.equal(req.operation, "shiftChecks");
+  assert.equal(req.offset, 30);
+
   const checkId = randomUUID();
   const prodId = randomUUID();
   const withMatched = rmkResult({
     view: "rmk",
     operation: "shiftChecks",
+    hasMore: true,
     checks: [{
       id: checkId,
       number: "НФНФ-000111",
@@ -401,6 +406,7 @@ test("rmkResult parses shiftChecks with optional matchedProductIds for article/b
     }],
   });
   assert.equal(withMatched.operation, "shiftChecks");
+  assert.equal(withMatched.hasMore, true);
   assert.deepEqual(withMatched.checks[0].matchedProductIds, [prodId]);
 
   const legacyWithoutMatched = rmkResult({
@@ -421,5 +427,6 @@ test("rmkResult parses shiftChecks with optional matchedProductIds for article/b
       items: [],
     }],
   });
+  assert.equal(legacyWithoutMatched.hasMore, false);
   assert.deepEqual(legacyWithoutMatched.checks[0].matchedProductIds, []);
 });
