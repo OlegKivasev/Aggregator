@@ -588,7 +588,7 @@ function drainUnreadBody(request: IncomingMessage): void {
   }
 }
 
-function sendNoStoreRedirect(response: ServerResponse, location: string): void {
+function sendNoStoreRedirect(response: ServerResponse, location: string, statusCode: 302 | 303 = 302): void {
   const headers: Record<string, string> = {
     Location: location,
     "Accept-CH": "Sec-CH-UA-Model, Sec-CH-UA-Platform, Sec-CH-UA-Platform-Version",
@@ -600,8 +600,175 @@ function sendNoStoreRedirect(response: ServerResponse, location: string): void {
   if (process.env.NODE_ENV === "production") {
     headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains";
   }
-  response.writeHead(302, headers);
+  response.writeHead(statusCode, headers);
   response.end();
+}
+
+const automatedPreviewUaPattern =
+  /(?:TelegramBot|WhatsApp|vkShare|Viber|Discordbot|Slackbot|Twitterbot|facebookexternalhit|Facebot|LinkedInBot|SkypeUriPreview|Pinterestbot|Applebot|Googlebot|YandexBot|bingbot|DuckDuckBot|Mail\.RU_Bot|OKBot|MaxBot|Line\/|kakaotalk-scrap|curl\/|wget\/|python-requests|python-urllib|Go-http-client|okhttp\/|axios\/|libwww-perl|HeadlessChrome|PhantomJS|LinkPreview)/i;
+
+function isAutomatedLinkPreviewOrPrefetch(request: IncomingMessage): boolean {
+  for (const headerName of ["purpose", "x-purpose", "sec-purpose", "x-moz"] as const) {
+    const raw = request.headers[headerName];
+    const value = Array.isArray(raw) ? raw.join(" ") : (raw ?? "");
+    if (value && /\b(?:prefetch|preview|prerender)\b/i.test(value)) {
+      return true;
+    }
+  }
+  const ua = request.headers["user-agent"];
+  if (typeof ua === "string" && automatedPreviewUaPattern.test(ua)) {
+    return true;
+  }
+  return false;
+}
+
+function isSameOriginAccessPost(request: IncomingMessage): boolean {
+  const rawSecFetchSite = request.headers["sec-fetch-site"];
+  const secFetchSite = (Array.isArray(rawSecFetchSite) ? rawSecFetchSite[0] : rawSecFetchSite)?.trim().toLowerCase();
+  if (secFetchSite && secFetchSite !== "same-origin" && secFetchSite !== "none") {
+    return false;
+  }
+  const host = request.headers.host?.trim().toLowerCase();
+  const origin = request.headers.origin;
+  if (typeof origin === "string" && origin.trim() !== "") {
+    const trimmedOrigin = origin.trim().toLowerCase();
+    if (trimmedOrigin === "null") {
+      if (secFetchSite !== "same-origin") return false;
+    } else {
+      try {
+        const parsedOrigin = new URL(origin);
+        if (!host || parsedOrigin.host.toLowerCase() !== host) return false;
+      } catch {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function renderAccessConfirmHtml(
+  kind: "request" | "invite" | "master",
+  actionPath: string,
+  deviceSummary: string,
+  nonce: string,
+): string {
+  const safeAction = escapeHtml(actionPath);
+  const safeDevice = escapeHtml(deviceSummary);
+  const title = kind === "master"
+    ? "Аварийный доступ администратора"
+    : kind === "invite"
+      ? "Подключение по приглашению"
+      : "Подключение нового устройства";
+  const description = kind === "master"
+    ? "Нажмите кнопку ниже, чтобы добавить это устройство в доверенные по аварийной ссылке администратора."
+    : kind === "invite"
+      ? "Нажмите кнопку ниже, чтобы подключить это устройство к сайту по одноразовому приглашению."
+      : "Нажмите кнопку ниже, чтобы отправить заявку на подключение этого устройства и получить код сверки для администратора.";
+  const buttonText = kind === "request" ? "Подключить это устройство" : "Подключить это устройство";
+  return `<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow, noarchive">
+  <title>${escapeHtml(title)}</title>
+  <style nonce="${nonce}">
+    :root { color-scheme: light; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100dvh;
+      display: grid;
+      place-items: center;
+      padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+      background: #f1f4f8;
+      color: #16202a;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    }
+    .gate-card {
+      width: min(420px, 100%);
+      background: #ffffff;
+      border: 1px solid #d5dee8;
+      border-radius: 14px;
+      padding: 24px 22px;
+      box-shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
+      text-align: center;
+    }
+    h1 {
+      margin: 0 0 10px;
+      font-size: 20px;
+      line-height: 1.3;
+      font-weight: 700;
+    }
+    p {
+      margin: 0 0 16px;
+      color: #4b5b6c;
+      font-size: 14px;
+      line-height: 1.5;
+    }
+    .gate-meta {
+      margin: 0 0 18px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: #f7f9fc;
+      border: 1px solid #cfd9e5;
+      font-size: 13px;
+      color: #4b5b6c;
+      word-break: break-word;
+    }
+    .gate-btn {
+      width: 100%;
+      min-height: 48px;
+      border: 1px solid #145343;
+      border-radius: 10px;
+      background: #165b49;
+      color: #ffffff;
+      font: inherit;
+      font-size: 16px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .gate-btn:hover { background: #124c3d; }
+    .gate-btn:active { background: #0e3e32; }
+  </style>
+</head>
+<body>
+  <main class="gate-card">
+    <h1>${escapeHtml(title)}</h1>
+    <p>${escapeHtml(description)}</p>
+    <div class="gate-meta" id="gate-device-meta">${safeDevice}</div>
+    <form method="POST" action="${safeAction}">
+      <button type="submit" class="gate-btn" id="gate-confirm-btn">${escapeHtml(buttonText)}</button>
+    </form>
+  </main>
+</body>
+</html>`;
+}
+
+function serveAccessConfirmPage(
+  response: ServerResponse,
+  kind: "request" | "invite" | "master",
+  actionPath: string,
+  deviceSummary: string,
+): void {
+  const nonce = randomBytes(16).toString("base64");
+  const html = Buffer.from(renderAccessConfirmHtml(kind, actionPath, deviceSummary, nonce), "utf8");
+  const headers: Record<string, string> = {
+    "Accept-CH": "Sec-CH-UA-Model, Sec-CH-UA-Platform, Sec-CH-UA-Platform-Version",
+    "Cache-Control": "no-store",
+    "Content-Security-Policy": `default-src 'none'; style-src 'nonce-${nonce}'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`,
+    "Content-Type": "text/html; charset=utf-8",
+    "Content-Length": String(html.length),
+    "Referrer-Policy": "same-origin",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "X-Robots-Tag": "noindex, nofollow, noarchive, nosnippet",
+  };
+  if (process.env.NODE_ENV === "production") {
+    headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains";
+  }
+  response.writeHead(200, headers);
+  response.end(html);
 }
 
 function renderPendingApprovalHtml(code: string, deviceSummary: string, nonce: string): string {
@@ -1531,15 +1698,27 @@ export class DeviceAccessGate {
       return false;
     }
 
-    if (!isGetOrHead) {
+    const isConfirmPost = method === "POST";
+    if (method !== "GET" && !isConfirmPost) {
       drainUnreadBody(request);
+      serveStealthNotFound(response, headOnly);
+      return true;
+    }
+
+    if (isConfirmPost) {
+      drainUnreadBody(request);
+      if (!isSameOriginAccessPost(request)) {
+        serveStealthNotFound(response);
+        return true;
+      }
+    } else if (isAutomatedLinkPreviewOrPrefetch(request)) {
       serveStealthNotFound(response);
       return true;
     }
 
     const candidateToken = url.pathname.slice("/access/".length);
     if (!/^[A-Za-z0-9_-]{24,128}$/.test(candidateToken)) {
-      serveStealthNotFound(response, headOnly);
+      serveStealthNotFound(response);
       return true;
     }
 
@@ -1550,7 +1729,7 @@ export class DeviceAccessGate {
     const detectedInfo = formatDeviceHardwareSummary(headerHints);
 
     if (this.isRateLimited(this.tokenMissBuckets, ip, maxTokenMissesPerIp, now)) {
-      serveStealthNotFound(response, headOnly);
+      serveStealthNotFound(response);
       return true;
     }
 
@@ -1558,6 +1737,10 @@ export class DeviceAccessGate {
     const matchesEnvMaster = constantTimeHashMatch("master", candidateToken, this.envMasterTokenHash);
     const matchesDbMaster = constantTimeHashMatch("master", candidateToken, this.masterTokenHash);
     if (matchesEnvMaster || matchesDbMaster) {
+      if (!isConfirmPost) {
+        serveAccessConfirmPage(response, "master", `/access/${candidateToken}`, detectedInfo);
+        return true;
+      }
       const device = this.registerOrUpgradeApprovedDevice({
         request,
         response,
@@ -1576,7 +1759,7 @@ export class DeviceAccessGate {
         details: `Активировано устройство по аварийной мастер-ссылке (${device.label})`,
         now,
       });
-      sendNoStoreRedirect(response, "/");
+      sendNoStoreRedirect(response, "/", 303);
       return true;
     }
 
@@ -1584,6 +1767,10 @@ export class DeviceAccessGate {
     const inviteHash = hashDeviceSecret("invite", candidateToken);
     const inviteRow = this.findActiveInviteByHashStatement.get(inviteHash, now) as Record<string, unknown> | undefined;
     if (inviteRow && typeof inviteRow.id === "string") {
+      if (!isConfirmPost) {
+        serveAccessConfirmPage(response, "invite", `/access/${candidateToken}`, detectedInfo);
+        return true;
+      }
       const inviteLabel = typeof inviteRow.label === "string" ? inviteRow.label : "";
       const boundUserIds = parseStoredBoundUserIds(inviteRow.bound_user_ids, inviteRow.bound_user_id);
       const createdByFio = typeof inviteRow.created_by_fio === "string" ? inviteRow.created_by_fio : "Администратор";
@@ -1608,29 +1795,34 @@ export class DeviceAccessGate {
           details: `Устройство подключено по одноразовой ссылке: ${device.label}`,
           now,
         });
-        sendNoStoreRedirect(response, "/");
+        sendNoStoreRedirect(response, "/", 303);
         return true;
       }
     }
 
-    // 3. Shared Employee Request Link Token (creates a pending approval request)
+    // 3. Shared Employee Request Link Token (creates a pending approval request only on explicit POST confirmation)
     if (this.requestLinkEnabled && constantTimeHashMatch("request", candidateToken, this.requestTokenHash)) {
       const existing = this.resolveCookieDevice(request, now);
       if (existing) {
         this.maybeRefreshDeviceHintsFromHeaders(existing.device, request);
         if (existing.device.status === "approved") {
           this.ensureApprovedDeviceCookie(existing.device, existing.rawToken, response, now);
-          sendNoStoreRedirect(response, "/");
+          sendNoStoreRedirect(response, "/", isConfirmPost ? 303 : 302);
           return true;
         }
         existing.device.lastSeenMs = now;
         existing.device.lastIp = ip;
-        sendNoStoreRedirect(response, "/access/pending");
+        sendNoStoreRedirect(response, "/access/pending", isConfirmPost ? 303 : 302);
+        return true;
+      }
+
+      if (!isConfirmPost) {
+        serveAccessConfirmPage(response, "request", `/access/${candidateToken}`, detectedInfo);
         return true;
       }
 
       if (!this.consumeRateBucket(this.pendingCreateBuckets, ip, maxPendingRequestsPerIp, now)) {
-        serveStealthNotFound(response, headOnly);
+        serveStealthNotFound(response);
         return true;
       }
 
@@ -1698,12 +1890,12 @@ export class DeviceAccessGate {
         details: `Запрос доступа нового устройства (${detectedInfo}, код сверки ${verificationCode})`,
         now,
       });
-      sendNoStoreRedirect(response, "/access/pending");
+      sendNoStoreRedirect(response, "/access/pending", 303);
       return true;
     }
 
     this.consumeRateBucket(this.tokenMissBuckets, ip, maxTokenMissesPerIp, now);
-    serveStealthNotFound(response, headOnly);
+    serveStealthNotFound(response);
     return true;
   }
 

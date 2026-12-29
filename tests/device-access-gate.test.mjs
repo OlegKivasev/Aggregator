@@ -226,6 +226,7 @@ test("stealth device gate hides routes behind 404, supports multi-user computers
     const ivanPhoneJar = new Map();
     const samsungUa = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
     const openPersonal = await fetch(`${ctx.baseUrl}/access/${personalToken}`, {
+      method: "POST",
       redirect: "manual",
       headers: {
         "User-Agent": samsungUa,
@@ -234,7 +235,7 @@ test("stealth device gate hides routes behind 404, supports multi-user computers
         "Sec-CH-UA-Platform-Version": "\"14.0.0\"",
       },
     });
-    assert.equal(openPersonal.status, 302);
+    assert.equal(openPersonal.status, 303);
     mergeCookies(ivanPhoneJar, openPersonal);
 
     // Verify phone brand & model recorded in admin snapshot!
@@ -247,8 +248,8 @@ test("stealth device gate hides routes behind 404, supports multi-user computers
     // 6. Multi-account shared computer bound to BOTH Иванов Иван AND Петров Пётр (excluding Сидоров Сергей)!
     const requestToken = snap.config.requestToken;
     const sharedPcJar = new Map();
-    const reqOpen = await fetch(`${ctx.baseUrl}/access/${requestToken}`, { redirect: "manual" });
-    assert.equal(reqOpen.status, 302);
+    const reqOpen = await fetch(`${ctx.baseUrl}/access/${requestToken}`, { method: "POST", redirect: "manual" });
+    assert.equal(reqOpen.status, 303);
     mergeCookies(sharedPcJar, reqOpen);
 
     const pendingSnap = await (await fetch(`${ctx.baseUrl}/api/users/devices`, {
@@ -300,10 +301,11 @@ test("stealth device gate hides routes behind 404, supports multi-user computers
     const iphoneJar = new Map();
     const iphoneUa = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1";
     const masterOpen = await fetch(`${ctx.baseUrl}/access/${envMasterToken}`, {
+      method: "POST",
       redirect: "manual",
       headers: { "User-Agent": iphoneUa },
     });
-    assert.equal(masterOpen.status, 302);
+    assert.equal(masterOpen.status, 303);
     mergeCookies(iphoneJar, masterOpen);
 
     // Browser sends client-hint with iPhone physical screen metrics (393x852 @3x)
@@ -384,16 +386,16 @@ test("approved request-link devices receive a 400-day cookie refresh immediately
 
     // 1. Pending device that is NEVER approved still expires strictly after 24 hours server-side.
     const unapprovedJar = new Map();
-    const unapprovedOpen = await fetch(`${ctx.baseUrl}/access/${config.requestToken}`, { redirect: "manual" });
-    assert.equal(unapprovedOpen.status, 302);
+    const unapprovedOpen = await fetch(`${ctx.baseUrl}/access/${config.requestToken}`, { method: "POST", redirect: "manual" });
+    assert.equal(unapprovedOpen.status, 303);
     const unapprovedSetCookie = getDeviceSetCookieHeader(unapprovedOpen);
     assert.ok(unapprovedSetCookie?.includes(`Max-Age=${expectedMaxAge}`));
     mergeCookies(unapprovedJar, unapprovedOpen);
 
     // 2. Second device opens request link, admin approves it 1 hour later.
     const workerJar = new Map();
-    const workerOpen = await fetch(`${ctx.baseUrl}/access/${config.requestToken}`, { redirect: "manual" });
-    assert.equal(workerOpen.status, 302);
+    const workerOpen = await fetch(`${ctx.baseUrl}/access/${config.requestToken}`, { method: "POST", redirect: "manual" });
+    assert.equal(workerOpen.status, 303);
     mergeCookies(workerJar, workerOpen);
 
     ctx.advanceMs(60 * 60 * 1000); // +1 hour
@@ -456,5 +458,99 @@ test("approved request-link devices receive a 400-day cookie refresh immediately
     assert.equal(firstReqAfterUpgrade.status, 200);
     const upgradedHeader = getDeviceSetCookieHeader(firstReqAfterUpgrade);
     assert.ok(upgradedHeader?.includes(`Max-Age=${expectedMaxAge}`), "Expected immediate 400d cookie upgrade for legacy approved device");
+  });
+});
+
+test("link preview bots, HEAD, prefetch, and plain GET on /access/<token> never create pending devices or consume one-time invites", async () => {
+  const envMasterToken = randomBytes(32).toString("base64url");
+  await withGateServer({ envMasterToken }, async (ctx) => {
+    const adminJar = new Map();
+    const loginRes = await fetch(`${ctx.baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fio: "Администратор", password: "admin-pass-123" }),
+    });
+    assert.equal(loginRes.status, 200);
+    mergeCookies(adminJar, loginRes);
+
+    const enableRes = await fetch(`${ctx.baseUrl}/api/users/devices/config`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: cookieHeader(adminJar) },
+      body: JSON.stringify({ enabled: true }),
+    });
+    assert.equal(enableRes.status, 200);
+    mergeCookies(adminJar, enableRes);
+    const { config } = await enableRes.json();
+
+    const inviteRes = await fetch(`${ctx.baseUrl}/api/users/devices/invites`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookieHeader(adminJar) },
+      body: JSON.stringify({ label: "Телефон менеджера", ttlMinutes: 60 }),
+    });
+    assert.equal(inviteRes.status, 201);
+    const { token: inviteToken } = await inviteRes.json();
+
+    // Known messenger preview bots, HEAD, and prefetch requests all get stealth 404.
+    const botProbes = [
+      { method: "HEAD", headers: { "User-Agent": "Mozilla/5.0 (X11; Linux x86_64)" } },
+      { method: "GET", headers: { "User-Agent": "TelegramBot (like TwitterBot)" } },
+      { method: "GET", headers: { "User-Agent": "WhatsApp/2.24.10 A" } },
+      { method: "GET", headers: { "User-Agent": "vkShare; +https://vk.com/dev/Share" } },
+      { method: "GET", headers: { "User-Agent": "curl/8.5.0" } },
+      { method: "GET", headers: { "User-Agent": "Mozilla/5.0 (X11; Linux x86_64)", Purpose: "prefetch" } },
+      { method: "GET", headers: { "User-Agent": "Mozilla/5.0 (X11; Linux x86_64)", "Sec-Purpose": "prefetch;prerender" } },
+    ];
+    for (const token of [config.requestToken, inviteToken, envMasterToken]) {
+      for (const probe of botProbes) {
+        const res = await fetch(`${ctx.baseUrl}/access/${token}`, {
+          method: probe.method,
+          headers: probe.headers,
+          redirect: "manual",
+        });
+        assert.equal(res.status, 404, `Expected 404 for ${probe.method} ${JSON.stringify(probe.headers)}`);
+        assert.equal(res.headers.get("set-cookie"), null);
+      }
+    }
+
+    // Even an unknown Linux link-previewer doing a plain GET receives a confirmation HTML page and creates 0 devices!
+    for (const token of [config.requestToken, inviteToken, envMasterToken]) {
+      const getRes = await fetch(`${ctx.baseUrl}/access/${token}`, {
+        headers: { "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36" },
+        redirect: "manual",
+      });
+      assert.equal(getRes.status, 200);
+      assert.equal(getRes.headers.get("set-cookie"), null);
+      const html = await getRes.text();
+      assert.match(html, /id="gate-confirm-btn"/);
+      assert.match(html, /method="POST"/);
+    }
+
+    // Cross-site POST is rejected with 404.
+    const crossSitePost = await fetch(`${ctx.baseUrl}/access/${config.requestToken}`, {
+      method: "POST",
+      headers: { "Sec-Fetch-Site": "cross-site" },
+      redirect: "manual",
+    });
+    assert.equal(crossSitePost.status, 404);
+
+    // Zero phantom pending devices and zero extra approved devices were created!
+    const snap = await (await fetch(`${ctx.baseUrl}/api/users/devices`, {
+      headers: { Cookie: cookieHeader(adminJar) },
+    })).json();
+    assert.equal(snap.pendingDevices.length, 0);
+    assert.equal(snap.approvedDevices.length, 1); // only admin's own device
+    assert.equal(snap.activeInvites.length, 1);   // one-time invite is still intact!
+
+    // Real user clicking the button (POST) successfully redeems the untouched one-time invite!
+    const realUserJar = new Map();
+    const redeem = await fetch(`${ctx.baseUrl}/access/${inviteToken}`, {
+      method: "POST",
+      redirect: "manual",
+      headers: { "Sec-Fetch-Site": "same-origin" },
+    });
+    assert.equal(redeem.status, 303);
+    assert.equal(redeem.headers.get("location"), "/");
+    mergeCookies(realUserJar, redeem);
+    assert.ok(realUserJar.get("aggregator_device"));
   });
 });

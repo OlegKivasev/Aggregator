@@ -95,6 +95,7 @@ test("admin selects multiple accounts for a shared PC, sees phone brand/model, i
     await setupRoutes(empPage);
 
     await empPage.goto(requestLink);
+    await empPage.locator("#gate-confirm-btn").click();
     await empPage.locator("#gate-code").waitFor({ state: "visible" });
     const codeOnEmpScreen = (await empPage.locator("#gate-code").textContent()).trim();
     assert.match(codeOnEmpScreen, /^\d{2}-\d{2}$/);
