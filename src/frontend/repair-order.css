@@ -2744,3 +2744,35 @@ html.desktop-workspace .repair-order-table.has-custom-col-widths .repair-order-l
   }
   }
 }
+
+.repair-order-heading-actions__right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.repair-order-status-lock-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line, #cbd5e1);
+  background: var(--surface, #ffffff);
+  color: var(--ink, #1e293b);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.repair-order-status-lock-btn[data-locked="true"] {
+  background: #fef3c7;
+  border-color: #f59e0b;
+  color: #92400e;
+}
+.repair-order-status-lock-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}

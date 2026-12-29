@@ -109,6 +109,13 @@ export async function serveDocuments(request: IncomingMessage, response: ServerR
           throw new RequestBodyError(403, "Изменение завершённых и отменённых заказов запрещено настройками должности.");
         }
       }
+      if (job.operation === "setState" && "documentId" in job && typeof job.documentId === "string" && repository.isStatusLocked(job.documentId)) {
+        throw new RequestBodyError(403, "Статус этого заказ-наряда заблокирован администратором.");
+      }
+      if (job.operation === "batchSetState" && "targets" in job && Array.isArray(job.targets)
+        && job.targets.some((t) => typeof t.id === "string" && repository.isStatusLocked(t.id))) {
+        throw new RequestBodyError(403, "Статус одного или нескольких выбранных заказ-нарядов заблокирован администратором.");
+      }
     }
     const allowedStatusSet = !purchasing ? allowedStatusSetForUser(user) : null;
     if (!purchasing && allowedStatusSet && job.operation === "batchSetState" && "completionVariant" in job) {

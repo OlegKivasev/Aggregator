@@ -263,7 +263,10 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     <header class="repair-order-heading">
       <div class="repair-order-heading-actions">
         <button type="button" class="repair-order-back"><span aria-hidden="true">←</span> К заказ-нарядам</button>
-        <button type="button" class="repair-order-close" aria-label="Закрыть заказ-наряд">×</button>
+        <div class="repair-order-heading-actions__right">
+          <button type="button" class="repair-order-status-lock-btn" hidden></button>
+          <button type="button" class="repair-order-close" aria-label="Закрыть заказ-наряд">×</button>
+        </div>
       </div>
       <div class="repair-order-header-main">
         <div class="repair-order-identity">
@@ -333,6 +336,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
   const popover = createIncomingPopover(dialog, "repair-order-incoming", productCardButton);
   const inlineHistoryDialog = createRepairHistoryDialog({ productPricing });
   const back = dialog.querySelector(".repair-order-back");
+  const mobileStatusLockBtn = dialog.querySelector(".repair-order-status-lock-btn");
   const headingTitle = dialog.querySelector("#repair-order-title");
   const scrollContainer = dialog.querySelector(".repair-order-scroll");
   const status = dialog.querySelector(".repair-order-status");
@@ -878,15 +882,75 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     });
   });
 
-  const paintStatusBadge = (card) => {
+  const formatStatusLockTooltip = (lock) => {
+    if (!lock) return "Статус заказ-наряда заблокирован администратором";
+    const who = lock.lockedByFio ? ` (${lock.lockedByFio})` : "";
+    return `Статус заблокирован администратором${who} — сотрудники не могут его изменить`;
+  };
+
+  const toggleOrderStatusLock = async (view) => {
+    const docId = view?.card?.documentId;
+    if (!docId || view.statusLockBusy) return;
+    const nextLocked = !view.statusLocked;
+    view.statusLockBusy = true;
+    if (current === view) paintHeader(view);
+    try {
+      const res = await fetch(`/api/repairs/${encodeURIComponent(docId)}/status-lock`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ locked: nextLocked }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      const payload = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(typeof payload?.message === "string" ? payload.message : "Не удалось изменить блокировку статуса.");
+      }
+      view.statusLocked = payload?.statusLocked === true;
+      view.statusLock = payload?.statusLock ?? null;
+      document.dispatchEvent(new CustomEvent("repair-status-lock-changed", {
+        detail: {
+          documentId: docId,
+          statusLocked: view.statusLocked,
+          statusLock: view.statusLock,
+        },
+      }));
+      if (current === view) {
+        paintHeader(view);
+        paintRestrictionBanner(view);
+      }
+    } catch (error) {
+      await dgConfirmDialog({
+        title: "Блокировка статуса",
+        text: error instanceof Error ? error.message : "Не удалось изменить блокировку статуса.",
+        confirmLabel: "Понятно",
+        alertOnly: true,
+      });
+    } finally {
+      view.statusLockBusy = false;
+      if (current === view) paintHeader(view);
+    }
+  };
+
+  mobileStatusLockBtn?.addEventListener("click", () => {
+    if (current) void toggleOrderStatusLock(current);
+  });
+
+  const paintStatusBadge = (card, statusLocked = false, statusLock = null) => {
     const text = (card.status || "").trim();
-    statusCurrent.textContent = text;
+    statusCurrent.textContent = statusLocked && text ? `${text} 🔒` : text;
     statusCurrent.hidden = !text;
     if (text) statusCurrent.dataset.tone = statusTone(text);
     else delete statusCurrent.dataset.tone;
+    if (statusLocked) {
+      statusCurrent.dataset.statusLocked = "true";
+      statusCurrent.title = formatStatusLockTooltip(statusLock);
+    } else {
+      delete statusCurrent.dataset.statusLocked;
+      statusCurrent.removeAttribute("title");
+    }
   };
 
-  const showHeading = (card, documentType = "workOrder") => {
+  const showHeading = (card, documentType = "workOrder", view = null) => {
     dialog.dataset.documentType = documentType;
     const { date: documentDate, number: fullNumber } = card;
     const shortNumber = fullNumber.match(/[\d\s]+$/)?.[0].replace(/\s/g, "").replace(/^0+(?=\d)/, "") || fullNumber;
@@ -902,7 +966,24 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     back.innerHTML = documentType === "order"
       ? '<span aria-hidden="true">←</span> К заказам покупателя'
       : '<span aria-hidden="true">←</span> К заказ-нарядам';
-    paintStatusBadge(card);
+    paintStatusBadge(card, Boolean(view?.statusLocked), view?.statusLock ?? null);
+    if (mobileStatusLockBtn) {
+      const isAdminUser = Boolean(window.aggregatorAuthState?.user?.isAdmin);
+      const showMobileLock = !isPcTab() && isAdminUser && Boolean(card?.documentId) && Boolean(view?.data);
+      mobileStatusLockBtn.hidden = !showMobileLock;
+      if (showMobileLock) {
+        const locked = Boolean(view?.statusLocked);
+        mobileStatusLockBtn.disabled = Boolean(view?.statusLockBusy);
+        mobileStatusLockBtn.dataset.locked = locked ? "true" : "false";
+        mobileStatusLockBtn.replaceChildren(
+          svgIcon(ICONS.lock, "dg-btn__icon"),
+          dgNode("span", locked ? "Разблокировать статус" : "Заблокировать статус"),
+        );
+        mobileStatusLockBtn.title = locked
+          ? "Снять блокировку статуса для сотрудников"
+          : "Заблокировать смену статуса для сотрудников";
+      }
+    }
   };
 
   const incoming = (row, source, cardUrl) => {
@@ -1274,6 +1355,15 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
 
     // Status is edited directly inside the unified PC document header ("Состояние"),
     // so no separate "Изменить статус" button is shown in the PC command toolbar.
+    const statusLockBadge = view.statusLocked
+      ? (() => {
+        const badge = dgNode("span", undefined, "dg-status-pill dg-status-lock-badge");
+        badge.dataset.statusLocked = "true";
+        badge.title = formatStatusLockTooltip(view.statusLock);
+        badge.append(svgIcon(ICONS.lock, "dg-status-lock-badge__icon"), dgNode("span", "Статус заблокирован"));
+        return badge;
+      })()
+      : null;
     const canCreatePay = view.orderPermissions
       ? Boolean(view.orderPermissions.canCreatePayments)
       : Boolean(ed?.isAdmin || window.aggregatorAuthState?.user?.isAdmin);
@@ -1282,6 +1372,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       postIcon,
       titleEl,
       ...(statusPill ? [statusPill] : []),
+      ...(statusLockBadge ? [statusLockBadge] : []),
       ...(paymentPill ? [paymentPill] : []),
       ...(canCreatePay ? [baseWrap] : []),
       relatedBtn,
@@ -1339,8 +1430,19 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       right.append(saveDraftsBtn);
     }
 
+    const isAdminUser = Boolean(window.aggregatorAuthState?.user?.isAdmin);
+    const docMoreItems = [];
+    if (isAdminUser && view.card?.documentId) {
+      docMoreItems.push({
+        label: view.statusLocked ? "Разблокировать статус" : "Заблокировать статус",
+        icon: ICONS.lock,
+        disabled: Boolean(view.statusLockBusy),
+        onClick: () => void toggleOrderStatusLock(view),
+      });
+    }
     const docMoreBtn = createMoreMenuButton({
       title: "Ещё команды формы",
+      items: docMoreItems,
       onRefresh: () => {
         if (ed?.isDirty?.()) {
           void dgConfirmDialog({
@@ -1375,7 +1477,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
 
   const paintHeader = (view) => {
     const { card, data } = isDesktopRepair() ? projectedHeader(view) : view;
-    showHeading(card, view.documentType);
+    showHeading(card, view.documentType, view);
     if (isPcTab()) {
       renderPcCommandToolbar(view);
       summary.hidden = true;
@@ -3785,9 +3887,14 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
 
   const paintRestrictionBanner = (view) => {
     if (!restrictionBanner) return;
-    const reason = !isPcTab() && typeof view?.orderEditLockReason === "string"
+    const isAdminUser = Boolean(window.aggregatorAuthState?.user?.isAdmin);
+    const editReason = !isPcTab() && typeof view?.orderEditLockReason === "string"
       ? view.orderEditLockReason.trim()
       : "";
+    const statusReason = !isPcTab() && !isAdminUser && view?.statusLocked
+      ? "Статус заказ-наряда заблокирован администратором."
+      : "";
+    const reason = editReason || statusReason;
     if (!reason) {
       restrictionBanner.hidden = true;
       restrictionBanner.replaceChildren();
@@ -3862,6 +3969,8 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       hasOneCUser = false,
       orderPermissions = null,
       orderEditLockReason = "",
+      statusLocked = false,
+      statusLock = null,
       drafts = data.drafts ?? [],
     } = options;
     view.editor?.destroy();
@@ -3872,6 +3981,8 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     view.ownGoodsScope = ownGoodsScope && typeof ownGoodsScope === "object" ? ownGoodsScope : null;
     view.orderPermissions = orderPermissions && typeof orderPermissions === "object" ? orderPermissions : null;
     view.orderEditLockReason = typeof orderEditLockReason === "string" ? orderEditLockReason : "";
+    view.statusLocked = Boolean(statusLocked);
+    view.statusLock = statusLock && typeof statusLock === "object" ? statusLock : null;
     view.canModifyOrder = Boolean(canEditPermanent || canEditDrafts || canChangeStatus);
     if (!view.canModifyOrder && view.lockSession) {
       view.lockSession.release();
@@ -4137,6 +4248,8 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         hasOneCUser: refresh.hasOneCUser === true,
         orderPermissions: refresh.orderPermissions ?? null,
         orderEditLockReason: typeof refresh.orderEditLockReason === "string" ? refresh.orderEditLockReason : "",
+        statusLocked: refresh.statusLocked === true,
+        statusLock: refresh.statusLock ?? null,
         drafts: refresh.details.drafts ?? [],
       });
     } catch (error) {
@@ -4234,6 +4347,8 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         hasOneCUser: payload.hasOneCUser === true,
         orderPermissions: payload.orderPermissions ?? null,
         orderEditLockReason: typeof payload.orderEditLockReason === "string" ? payload.orderEditLockReason : "",
+        statusLocked: payload.statusLocked === true,
+        statusLock: payload.statusLock ?? null,
         drafts: payload.drafts ?? [],
       });
     } catch (error) {

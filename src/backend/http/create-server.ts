@@ -185,7 +185,7 @@ function requiredPermission(url: URL, method = "GET"): UserPermission | "admin" 
     || pathname === "/api/applicability/proxy-route"
     || pathname === "/api/applicability/proxy-usage/reset"
   )) return "admin";
-  if (pathname === "/api/repairs/statuses") return "admin";
+  if (pathname === "/api/repairs/statuses" || /^\/api\/repairs\/[a-f0-9-]{36}\/status-lock$/i.test(pathname)) return "admin";
   if (pathname === "/api/repairs/performers") return null;
   if (pathname === "/api/users" || pathname.startsWith("/api/users/") || pathname.startsWith("/api/vk-notifications") || pathname.startsWith("/api/notifications/vk")
     || (pathname.startsWith("/api/suppliers/") && pathname !== "/api/suppliers/sessions/validate")) return "admin";

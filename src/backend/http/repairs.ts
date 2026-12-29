@@ -152,6 +152,7 @@ export async function serveRepairs(
   const archiveHistoryRoute = /^\/api\/repairs\/archive\/([a-f0-9-]{36})\/history$/i.exec(url.pathname);
   const archiveHistoryDocRoute = /^\/api\/repairs\/archive\/([a-f0-9-]{36})\/history\/documents\/([a-f0-9-]{36})$/i.exec(url.pathname);
   const statusRoute = /^\/api\/repairs\/([a-f0-9-]{36})\/status$/i.exec(url.pathname);
+  const statusLockRoute = /^\/api\/repairs\/([a-f0-9-]{36})\/status-lock$/i.exec(url.pathname);
   const openOrdersListRoute = url.pathname === "/api/repairs/open-orders";
   const openOrderDocRoute = /^\/api\/repairs\/open-orders\/([a-f0-9-]{36})$/i.exec(url.pathname);
   const performersRoute = url.pathname === "/api/repairs/performers";
@@ -166,7 +167,7 @@ export async function serveRepairs(
   if (!integration && !listStatuses && !refreshRoute && !incomingRoute && !productRoute
     && !refreshHistoryRoute && !refreshHistoryDocRoute
     && !archiveListRoute && !archiveDocRoute && !archiveHistoryRoute && !archiveHistoryDocRoute
-    && !statusRoute && !openOrdersListRoute && !openOrderDocRoute && !performersRoute
+    && !statusRoute && !statusLockRoute && !openOrdersListRoute && !openOrderDocRoute && !performersRoute
     && !catalogSearchRoute && !createWorkRoute && !draftsRoute && !headerOptionsRoute && !applyAdminRoute && !resolvePricesRoute && !scanBarcodeRoute
     && url.pathname !== "/api/repairs") return false;
   response.setHeader("Cache-Control", "no-store");
@@ -193,7 +194,7 @@ export async function serveRepairs(
     resultWaitSeconds = Number(url.searchParams.get("waitSeconds") ?? "0");
   }
   const method = saveStatuses ? "PUT" : deleteCard || clearProduction ? "DELETE"
-    : importCard || workerResults || statusRoute || createWorkRoute || draftsRoute || applyAdminRoute || resolvePricesRoute || scanBarcodeRoute || refreshRoute && !refreshRoute[1] ? "POST" : "GET";
+    : importCard || workerResults || statusRoute || statusLockRoute || createWorkRoute || draftsRoute || applyAdminRoute || resolvePricesRoute || scanBarcodeRoute || refreshRoute && !refreshRoute[1] ? "POST" : "GET";
   const methods = refreshRoute?.[1] ? ["GET", "DELETE"] : [method];
   if (!methods.includes(request.method ?? "")) {
     response.setHeader("Allow", importCard ? "POST, DELETE" : methods.join(", "));
@@ -373,10 +374,14 @@ export async function serveRepairs(
             : result.items;
         response.setHeader("Server-Timing", `repairs-orders;dur=${(performance.now() - started).toFixed(1)};desc="list"`);
         const orderPerms = resolveUserOrderPermissions(current);
+        const itemsWithLocks = visibleItems.map((item) => {
+          const lock = repository.getStatusLock(item.documentId);
+          return lock ? { ...item, statusLocked: true, statusLock: { lockedByFio: lock.lockedByFio, lockedAt: lock.lockedAt } } : item;
+        });
         serveJson(response, 200, {
           ...result,
-          items: visibleItems,
-          ...(result.totalCount !== undefined ? { totalCount: visibleItems.length } : {}),
+          items: itemsWithLocks,
+          ...(result.totalCount !== undefined ? { totalCount: itemsWithLocks.length } : {}),
           canEditPermanent: orderPerms.canEditOrders,
           canEditDrafts: canEditOrderDrafts(current),
           orderPermissions: toPublicOrderPermissions(orderPerms),
@@ -439,7 +444,11 @@ export async function serveRepairs(
           const docLock = evaluateOrderDocumentLock(orderPerms, cardStatus, isArchived);
           const effectiveCanEditPermanent = orderPerms.canEditOrders && !docLock.locked;
           const effectiveCanEditDrafts = canEditOrderDrafts(current) && !docLock.locked;
-          const effectiveCanChangeStatus = canChangeRepairStatus(current)
+          const statusLock = repository.getStatusLock(documentId);
+          const statusLocked = statusLock !== null;
+          const statusBlockedForUser = statusLocked && Boolean(current && !current.isAdmin);
+          const effectiveCanChangeStatus = !statusBlockedForUser
+            && canChangeRepairStatus(current)
             && Boolean(statusTargets?.length)
             && !(docLock.locked && docLock.reason === "completed");
           serveJson(response, 200, {
@@ -449,6 +458,7 @@ export async function serveRepairs(
             canChangeStatus: effectiveCanChangeStatus,
             ...(statusTargets ? { allowedStatusTargets: statusTargets } : {}),
             statusSource: "oneC",
+            ...(statusLocked ? { statusLocked: true, statusLock: { lockedByFio: statusLock.lockedByFio, lockedAt: statusLock.lockedAt } } : { statusLocked: false }),
             canEditHeader: orderPerms.canEditOrderHeader && effectiveCanEditPermanent,
             card: result.card,
             details: projected.details,
@@ -659,8 +669,13 @@ export async function serveRepairs(
           if (forbiddenHeaderKey) {
             throw new RepairRefreshError(403, "Изменение номера, даты, организации, НДС и сертификатов доступно только администратору.");
           }
-          if (body.header.status !== undefined && !isHeaderStatusAllowedForUser(current, body.header.status)) {
-            throw new RepairRefreshError(403, `Ваша должность не позволяет устанавливать статус «${body.header.status}».`);
+          if (body.header.status !== undefined) {
+            if (repository.isStatusLocked(documentId)) {
+              throw new RepairRefreshError(403, "Статус этого заказ-наряда заблокирован администратором.");
+            }
+            if (!isHeaderStatusAllowedForUser(current, body.header.status)) {
+              throw new RepairRefreshError(403, `Ваша должность не позволяет устанавливать статус «${body.header.status}».`);
+            }
           }
         }
         for (const item of body.addItems ?? []) {
@@ -881,11 +896,15 @@ export async function serveRepairs(
           const statusTargets = responseStatusTargets(current, repository);
           const orderPerms = resolveUserOrderPermissions(current);
           const docLock = evaluateOrderDocumentLock(orderPerms, result.document.status, true);
+          const statusLock = repository.getStatusLock(documentId);
+          const statusLocked = statusLock !== null;
+          const statusBlockedForUser = statusLocked && Boolean(current && !current.isAdmin);
           serveJson(response, 200, {
             ...customerDocumentForUser(result, current?.repairVisibility, goodsColumns),
             ...(hasHiddenGoodsColumns(goodsColumns) ? { goodsColumns } : {}),
-            canChangeStatus: canChangeRepairStatus(current) && Boolean(statusTargets?.length) && !(docLock.locked && docLock.reason === "completed"),
+            canChangeStatus: !statusBlockedForUser && canChangeRepairStatus(current) && Boolean(statusTargets?.length) && !(docLock.locked && docLock.reason === "completed"),
             ...(statusTargets ? { allowedStatusTargets: statusTargets } : {}),
+            ...(statusLocked ? { statusLocked: true, statusLock: { lockedByFio: statusLock.lockedByFio, lockedAt: statusLock.lockedAt } } : { statusLocked: false }),
             orderPermissions: toPublicOrderPermissions(orderPerms),
             ...(docLock.locked && docLock.message ? { orderEditLockReason: docLock.message } : {}),
             canOpenCustomers: canReadCustomers(current),
@@ -1142,6 +1161,28 @@ export async function serveRepairs(
     } else if (workerResults) {
       const result = repository.refreshes.complete(await readJsonBody(request, 512 * 1024));
       if (!response.destroyed) serveJson(response, 200, result);
+    } else if (statusLockRoute) {
+      if (request.headers["content-type"]?.split(";", 1)[0].trim().toLowerCase() !== "application/json") {
+        throw new RequestBodyError(415, "Требуется Content-Type: application/json.");
+      }
+      const documentId = parseUuid(statusLockRoute[1]);
+      const current = readCurrentUser ? readCurrentUser() : user;
+      if (current && !current.isAdmin) {
+        throw new RepairRefreshError(403, "Блокировка статуса заказ-наряда доступна только администратору.");
+      }
+      const rawBody = await readJsonBody(request, 4 * 1024);
+      if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody) || typeof (rawBody as Record<string, unknown>).locked !== "boolean") {
+        throw new RequestBodyError(400, "Укажите locked: true или false.");
+      }
+      const locked = (rawBody as { locked: boolean }).locked;
+      const savedLock = repository.setStatusLock(documentId, locked, current?.fio ?? "Администратор");
+      if (!response.destroyed) {
+        serveJson(response, 200, {
+          documentId,
+          statusLocked: savedLock !== null,
+          statusLock: savedLock ? { lockedByFio: savedLock.lockedByFio, lockedAt: savedLock.lockedAt } : null,
+        });
+      }
     } else if (statusRoute) {
       if (request.headers["content-type"]?.split(";", 1)[0].trim().toLowerCase() !== "application/json") {
         throw new RequestBodyError(415, "Требуется Content-Type: application/json.");
@@ -1158,6 +1199,9 @@ export async function serveRepairs(
       }
       if (!current.isAdmin && current.canChangeRepairStatus !== true) {
         throw new RepairRefreshError(403, "Ваша должность не позволяет менять статус заказ-наряда.");
+      }
+      if (!current.isAdmin && repository.isStatusLocked(documentId)) {
+        throw new RepairRefreshError(403, "Статус этого заказ-наряда заблокирован администратором.");
       }
       if (!current.oneCUser) {
         throw new RepairRefreshError(403, "Для смены статуса заказ-наряда пользователю должен быть назначен пользователь 1С.");
@@ -1297,9 +1341,14 @@ export async function serveRepairs(
             const refreshStatusText = refresh.repairs?.[0]?.status ?? "";
             const orderPerms = resolveUserOrderPermissions(current);
             const docLock = evaluateOrderDocumentLock(orderPerms, refreshStatusText, false);
+            const refreshDocId = refresh.repairs?.[0]?.documentId ?? "";
+            const refreshStatusLock = refreshDocId ? repository.getStatusLock(refreshDocId) : null;
+            const refreshStatusLocked = refreshStatusLock !== null;
+            const refreshStatusBlocked = refreshStatusLocked && Boolean(current && !current.isAdmin);
             const effectiveCanEditPermanent = orderPerms.canEditOrders && !docLock.locked;
             const effectiveCanEditDrafts = canEditOrderDrafts(current) && !docLock.locked;
-            const effectiveCanChangeStatus = canChangeRepairStatus(current)
+            const effectiveCanChangeStatus = !refreshStatusBlocked
+              && canChangeRepairStatus(current)
               && Boolean(refreshStatusTargets?.length)
               && !(docLock.locked && docLock.reason === "completed");
             const scoped = refresh.details && isGoodsPerformerOnlyView(current, refreshOwner)
@@ -1318,6 +1367,9 @@ export async function serveRepairs(
                 ...(docLock.locked && docLock.message ? { orderEditLockReason: docLock.message } : {}),
                 ...(resolveDraftFields(current) ? { draftFields: resolveDraftFields(current) } : {}),
                 hasOneCUser: !current || Boolean(current.oneCUser),
+                ...(refreshStatusLocked
+                  ? { statusLocked: true, statusLock: { lockedByFio: refreshStatusLock.lockedByFio, lockedAt: refreshStatusLock.lockedAt } }
+                  : { statusLocked: false }),
                 ...(effectiveCanChangeStatus && refreshStatusTargets?.length
                   ? { canChangeStatus: true, allowedStatusTargets: refreshStatusTargets, statusSource: "oneC" }
                   : {}) }
@@ -1350,7 +1402,10 @@ export async function serveRepairs(
     } else if (checkStatus) {
       serveJson(response, 200, { ready: true, cards: repository.counts() });
     } else {
-      const repairs = repository.list(false, access);
+      const repairs = repository.list(false, access).map((card) => {
+        const lock = repository.getStatusLock(card.documentId);
+        return lock ? { ...card, statusLocked: true, statusLock: { lockedByFio: lock.lockedByFio, lockedAt: lock.lockedAt } } : card;
+      });
       const unverified = repairs.length ? repository.refreshes.unverified(repairs.map((card) => card.documentId)) : [];
       const settings = user?.repairSettings;
       const repairView = settings ? { showStatus: settings.showStatus, showAssignee: settings.showAssignee }

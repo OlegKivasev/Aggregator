@@ -10786,3 +10786,31 @@ dialog.dg-repl-picker-dialog::backdrop {
     padding-right: 10px;
   }
 }
+
+.dg-status-lock-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: #fef3c7;
+  border: 1px solid #f59e0b;
+  color: #92400e;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.dg-status-lock-badge__icon {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+.dg-status-lock-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 5px;
+  color: #b45309;
+  vertical-align: middle;
+}
+.dg-status-lock-icon__svg {
+  width: 13px;
+  height: 13px;
+}

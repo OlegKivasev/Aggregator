@@ -4,6 +4,12 @@ import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { canReadRepair, isOpenRepair, parseRepairPaymentOptions, type RepairAccess, type GoodsReadiness, type RepairCard } from "./repair-card.ts";
 import { RepairRefreshService } from "./repair-refresh-service.ts";
 
+export interface RepairStatusLock {
+  documentId: string;
+  lockedByFio: string;
+  lockedAt: string;
+}
+
 export class SqliteRepairRepository {
   readonly refreshes: RepairRefreshService;
   private readonly database: DatabaseSync;
@@ -13,6 +19,9 @@ export class SqliteRepairRepository {
   private readonly selectedStatusesStatement: StatementSync;
   private readonly readableStatement: StatementSync;
   private readonly statusOfStatement: StatementSync;
+  private readonly upsertStatusLockStatement: StatementSync;
+  private readonly deleteStatusLockStatement: StatementSync;
+  private readonly statusLocks = new Map<string, RepairStatusLock>();
 
   constructor(path: string) {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
@@ -124,6 +133,13 @@ export class SqliteRepairRepository {
         this.database.exec(`CREATE INDEX IF NOT EXISTS ${table}_in_progress
           ON ${table} (date DESC, document_id) WHERE status = 'В работе' AND unposted = 0`);
         this.database.exec(`CREATE INDEX IF NOT EXISTS ${table}_status_idx ON ${table} (status)`);
+        this.database.exec(`
+          CREATE TABLE IF NOT EXISTS repair_status_locks (
+            document_id TEXT PRIMARY KEY NOT NULL,
+            locked_by_fio TEXT NOT NULL,
+            locked_at TEXT NOT NULL
+          ) STRICT;
+        `);
         this.database.exec("COMMIT");
       } catch (error) {
         this.database.exec("ROLLBACK");
@@ -160,6 +176,21 @@ export class SqliteRepairRepository {
       this.allStatusesStatement = prepareList("");
       this.selectedStatusesStatement = prepareList("WHERE status IN (SELECT value FROM json_each(:statuses))");
       this.statusOfStatement = this.database.prepare("SELECT status FROM repair_cards WHERE document_id = ?");
+      this.upsertStatusLockStatement = this.database.prepare(`
+        INSERT INTO repair_status_locks (document_id, locked_by_fio, locked_at) VALUES (?, ?, ?)
+        ON CONFLICT(document_id) DO UPDATE SET locked_by_fio = excluded.locked_by_fio, locked_at = excluded.locked_at
+      `);
+      this.deleteStatusLockStatement = this.database.prepare("DELETE FROM repair_status_locks WHERE document_id = ?");
+      for (const row of this.database.prepare("SELECT document_id, locked_by_fio, locked_at FROM repair_status_locks").all()) {
+        if (typeof row.document_id === "string" && typeof row.locked_by_fio === "string" && typeof row.locked_at === "string") {
+          const key = row.document_id.toLowerCase();
+          this.statusLocks.set(key, {
+            documentId: key,
+            lockedByFio: row.locked_by_fio,
+            lockedAt: row.locked_at,
+          });
+        }
+      }
     } catch (error) {
       this.database.close();
       throw error;
@@ -191,6 +222,29 @@ export class SqliteRepairRepository {
   statusOf(documentId: string): string | null {
     const row = this.statusOfStatement.get(documentId);
     return typeof row?.status === "string" ? row.status : null;
+  }
+
+  getStatusLock(documentId: string): RepairStatusLock | null {
+    if (!documentId) return null;
+    return this.statusLocks.get(documentId.toLowerCase()) ?? null;
+  }
+
+  isStatusLocked(documentId: string): boolean {
+    return this.getStatusLock(documentId) !== null;
+  }
+
+  setStatusLock(documentId: string, locked: boolean, lockedByFio: string, nowIso = new Date().toISOString()): RepairStatusLock | null {
+    const key = documentId.toLowerCase();
+    if (!locked) {
+      this.deleteStatusLockStatement.run(key);
+      this.statusLocks.delete(key);
+      return null;
+    }
+    const fio = lockedByFio.trim() || "Администратор";
+    const lock: RepairStatusLock = { documentId: key, lockedByFio: fio, lockedAt: nowIso };
+    this.upsertStatusLockStatement.run(key, fio, nowIso);
+    this.statusLocks.set(key, lock);
+    return lock;
   }
 
   private parseStoredPerformers(raw: unknown): string[] | undefined {

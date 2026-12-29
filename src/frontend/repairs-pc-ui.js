@@ -994,6 +994,35 @@ export function createRepairsPcJournal({
       { label: "Открыть", icon: ICONS.openDoc, kbd: "Enter", disabled: !single, run: () => openItemById(item.documentId) },
       { label: "Изменить", icon: ICONS.pencil, kbd: "F2", disabled: !single, run: () => openItemById(item.documentId) },
     ];
+    const toggleListStatusLock = async (targetItem) => {
+      if (!targetItem?.documentId || batchBusy) return;
+      batchBusy = true;
+      const nextLocked = !targetItem.statusLocked;
+      try {
+        const res = await fetch(`/api/repairs/${encodeURIComponent(targetItem.documentId)}/status-lock`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ locked: nextLocked }),
+          signal: AbortSignal.timeout(15_000),
+        });
+        const payload = await res.json().catch(() => null);
+        if (!res.ok) {
+          throw new Error(typeof payload?.message === "string" ? payload.message : "Не удалось изменить блокировку статуса.");
+        }
+        document.dispatchEvent(new CustomEvent("repair-status-lock-changed", {
+          detail: {
+            documentId: targetItem.documentId,
+            statusLocked: payload?.statusLocked === true,
+            statusLock: payload?.statusLock ?? null,
+          },
+        }));
+      } catch (err) {
+        setFeedback(err instanceof Error ? err.message : "Не удалось изменить блокировку статуса.", "error");
+      } finally {
+        batchBusy = false;
+      }
+    };
+
     if (canSetStatus) {
       items.push(
         { divider: true },
@@ -1006,6 +1035,15 @@ export function createRepairsPcJournal({
           loadChildren: () => loadStatesForSubmenu(item, targets),
         },
       );
+    }
+    if (isAdmin && single && !isArch) {
+      items.push({
+        label: item.statusLocked ? "Разблокировать статус" : "Заблокировать статус",
+        icon: ICONS.lock,
+        disabled: batchBusy,
+        dataAttr: { ctxMenuAction: "toggleStatusLock" },
+        run: () => void toggleListStatusLock(item),
+      });
     }
     const ordPerms = resolveOrderPerms();
     const canDirectOrders = isAdmin || Boolean(ordPerms?.canEditOrders);
@@ -1230,6 +1268,14 @@ export function createRepairsPcJournal({
           }
           const badge = node("span", item.status || "—", signal ? `dg-status-pill is-${signal}` : "dg-status-text");
           wrap.append(badge);
+          if (item.statusLocked) {
+            const lockEl = node("span", undefined, "dg-status-lock-icon");
+            lockEl.dataset.statusLocked = "true";
+            const who = item.statusLock?.lockedByFio ? ` (${item.statusLock.lockedByFio})` : "";
+            lockEl.title = `Статус заблокирован администратором${who}`;
+            lockEl.append(svgIcon(ICONS.lock, "dg-status-lock-icon__svg"));
+            wrap.append(lockEl);
+          }
           td.append(wrap);
           break;
         }
@@ -1578,6 +1624,23 @@ export function createRepairsPcJournal({
   };
 
   // --- Wire Events ---
+  document.addEventListener("repair-status-lock-changed", (event) => {
+    const detail = event?.detail;
+    if (!detail?.documentId) return;
+    const targetId = String(detail.documentId).toLowerCase();
+    let changed = false;
+    const patchList = (list) => {
+      for (const row of list) {
+        if (String(row?.documentId || "").toLowerCase() !== targetId) continue;
+        row.statusLocked = Boolean(detail.statusLocked);
+        row.statusLock = detail.statusLock ?? null;
+        changed = true;
+      }
+    };
+    patchList(latestWorkOrders);
+    patchList(latestCustomerOrders);
+    if (changed) render();
+  });
   modeActiveBtn.onclick = () => setMode?.("active");
   modeArchiveBtn.onclick = () => {
     if (getCanViewArchive && !getCanViewArchive()) return;

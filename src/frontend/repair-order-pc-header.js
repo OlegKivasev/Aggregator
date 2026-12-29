@@ -385,7 +385,8 @@ export function buildPcOrderHeader({
 
   const curStatus = card.status || "";
   const isArchived = isTerminalStatus(curStatus);
-  const canCompleteViaOneC = Boolean(canOneCStatus);
+  const statusLockedForUser = Boolean(!isFullAdmin && view?.statusLocked);
+  const canCompleteViaOneC = Boolean(canOneCStatus && !statusLockedForUser);
   let oneCStatesLoaded = false;
   let oneCStatesPromise = null;
   let oneCStateVersion = "";
@@ -578,13 +579,14 @@ export function buildPcOrderHeader({
       }
       return opts;
     };
+    const canEditStatus = canEdit && !statusLockedForUser;
     statusCtrl = createUiKitSelect({
       ariaLabel: "Статус заказ-наряда",
       options: buildEditableOptions(),
       value: statusToSelectValue(stagedStatus),
-      disabled: !canEdit,
-      dataset: { roField: "status" },
-      onBeforeOpen: canEdit && canCompleteViaOneC ? async () => {
+      disabled: !canEditStatus,
+      dataset: { roField: "status", ...(statusLockedForUser ? { statusLocked: "true" } : {}) },
+      onBeforeOpen: canEditStatus && canCompleteViaOneC ? async () => {
         const items = await loadOneCStates();
         if (!items.length || destroyed) return;
         const activeNames = items
@@ -593,12 +595,16 @@ export function buildPcOrderHeader({
         statusCtrl.setOptions(buildEditableOptions(activeNames), statusCtrl.getValue());
       } : null,
       onChange: (nextVal) => {
+        if (statusLockedForUser) {
+          statusCtrl.setValue(statusToSelectValue(curStatus));
+          return;
+        }
         const canonicalVal = nextVal === COMPLETE_SUCCESS_VAL
           ? "Завершен успешно"
           : nextVal === COMPLETE_CANCEL_VAL
             ? "Отменен"
             : nextVal;
-        if ((nextVal === COMPLETE_SUCCESS_VAL || nextVal === COMPLETE_CANCEL_VAL) && !canEdit) {
+        if ((nextVal === COMPLETE_SUCCESS_VAL || nextVal === COMPLETE_CANCEL_VAL) && !canEditStatus) {
           statusCtrl.setValue(statusToSelectValue(view.headerDraft?.patch?.status || curStatus));
           return;
         }
@@ -607,6 +613,10 @@ export function buildPcOrderHeader({
         patchField("status", canonicalVal);
       },
     });
+    if (statusLockedForUser) {
+      const btn = statusCtrl.el.querySelector("button");
+      if (btn) btn.title = "Статус этого заказ-наряда заблокирован администратором";
+    }
   }
   const statusSel = statusCtrl.el;
 
