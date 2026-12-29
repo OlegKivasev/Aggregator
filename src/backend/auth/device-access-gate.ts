@@ -47,6 +47,7 @@ export interface TrustedDeviceRecord {
   approvedByFio: string | null;
   lastSeenMs: number;
   lastPersistedSeenMs: number;
+  cookieRenewedAtMs: number | null;
   expiresAtMs: number;
 }
 
@@ -902,6 +903,7 @@ export class DeviceAccessGate {
         approved_at_ms INTEGER,
         approved_by_fio TEXT,
         last_seen_ms INTEGER NOT NULL,
+        cookie_renewed_at_ms INTEGER,
         expires_at_ms INTEGER NOT NULL
       ) STRICT;
 
@@ -940,6 +942,9 @@ export class DeviceAccessGate {
     if (!deviceCols.has("device_info")) {
       this.database.exec("ALTER TABLE aggregator_trusted_devices ADD COLUMN device_info TEXT");
     }
+    if (!deviceCols.has("cookie_renewed_at_ms")) {
+      this.database.exec("ALTER TABLE aggregator_trusted_devices ADD COLUMN cookie_renewed_at_ms INTEGER");
+    }
 
     const inviteCols = new Set(
       this.database.prepare("PRAGMA table_info(aggregator_device_invites)").all().map((c) => String(c.name)),
@@ -966,14 +971,14 @@ export class DeviceAccessGate {
     this.insertDeviceStatement = this.database.prepare(`
       INSERT INTO aggregator_trusted_devices (
         id, token_hash, status, label, bound_user_id, bound_user_ids, verification_code, user_agent, device_info,
-        created_ip, last_ip, last_user_id, last_user_fio, created_at_ms, approved_at_ms, approved_by_fio, last_seen_ms, expires_at_ms
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        created_ip, last_ip, last_user_id, last_user_fio, created_at_ms, approved_at_ms, approved_by_fio, last_seen_ms, cookie_renewed_at_ms, expires_at_ms
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     this.updateDeviceSeenStatement = this.database.prepare(
       "UPDATE aggregator_trusted_devices SET last_seen_ms = ?, last_ip = ? WHERE id = ?",
     );
     this.updateDeviceExpiryStatement = this.database.prepare(
-      "UPDATE aggregator_trusted_devices SET expires_at_ms = ?, last_seen_ms = ?, last_ip = ? WHERE id = ?",
+      "UPDATE aggregator_trusted_devices SET expires_at_ms = ?, cookie_renewed_at_ms = ?, last_seen_ms = ?, last_ip = ? WHERE id = ?",
     );
     this.updateDeviceUserStatement = this.database.prepare(
       "UPDATE aggregator_trusted_devices SET last_user_id = ?, last_user_fio = ?, last_seen_ms = ?, last_ip = ? WHERE id = ?",
@@ -990,6 +995,7 @@ export class DeviceAccessGate {
           verification_code = NULL,
           approved_at_ms = ?,
           approved_by_fio = ?,
+          cookie_renewed_at_ms = ?,
           expires_at_ms = ?
       WHERE id = ?
     `);
@@ -1086,7 +1092,8 @@ export class DeviceAccessGate {
     const rows = this.database
       .prepare(`
         SELECT id, token_hash, status, label, bound_user_id, bound_user_ids, verification_code, user_agent, device_info,
-               created_ip, last_ip, last_user_id, last_user_fio, created_at_ms, approved_at_ms, approved_by_fio, last_seen_ms, expires_at_ms
+               created_ip, last_ip, last_user_id, last_user_fio, created_at_ms, approved_at_ms, approved_by_fio,
+               last_seen_ms, cookie_renewed_at_ms, expires_at_ms
         FROM aggregator_trusted_devices
         WHERE expires_at_ms > ?
       `)
@@ -1118,6 +1125,7 @@ export class DeviceAccessGate {
         approvedByFio: typeof row.approved_by_fio === "string" ? row.approved_by_fio : null,
         lastSeenMs,
         lastPersistedSeenMs: lastSeenMs,
+        cookieRenewedAtMs: typeof row.cookie_renewed_at_ms === "number" ? row.cookie_renewed_at_ms : null,
         expiresAtMs: Number(row.expires_at_ms),
       };
       this.devicesByHash.set(record.tokenHash, record);
@@ -1200,6 +1208,27 @@ export class DeviceAccessGate {
     this.updateDeviceInfoStatement.run(nextInfo, nextLabel, hints.userAgent, device.id);
   }
 
+  private ensureApprovedDeviceCookie(
+    device: TrustedDeviceRecord,
+    rawToken: string,
+    response: ServerResponse | undefined,
+    now: number,
+  ): boolean {
+    if (!response || response.headersSent) return false;
+    const needsRefresh =
+      device.cookieRenewedAtMs === null
+      || (device.approvedAtMs !== null && device.cookieRenewedAtMs < device.approvedAtMs)
+      || device.expiresAtMs <= now + approvedDeviceLifetimeMs - deviceRenewIntervalMs;
+    if (!needsRefresh) return false;
+    device.expiresAtMs = now + approvedDeviceLifetimeMs;
+    device.cookieRenewedAtMs = now;
+    device.lastSeenMs = now;
+    device.lastPersistedSeenMs = now;
+    this.updateDeviceExpiryStatement.run(device.expiresAtMs, now, now, device.lastIp, device.id);
+    setDeviceCookie(response, rawToken, approvedDeviceLifetimeMs / 1000);
+    return true;
+  }
+
   getApprovedDevice(request: IncomingMessage, response?: ServerResponse): TrustedDeviceRecord | null {
     const now = this.now();
     const resolved = this.resolveCookieDevice(request, now);
@@ -1210,12 +1239,8 @@ export class DeviceAccessGate {
     const ipChanged = Boolean(ip && ip !== device.lastIp);
     device.lastSeenMs = now;
     if (ip) device.lastIp = ip;
-    if (response && !response.headersSent && device.expiresAtMs <= now + approvedDeviceLifetimeMs - deviceRenewIntervalMs) {
-      device.expiresAtMs = now + approvedDeviceLifetimeMs;
-      device.lastPersistedSeenMs = now;
-      this.updateDeviceExpiryStatement.run(device.expiresAtMs, now, device.lastIp, device.id);
-      setDeviceCookie(response, rawToken, approvedDeviceLifetimeMs / 1000);
-    } else if (ipChanged || now - device.lastPersistedSeenMs >= deviceSeenPersistIntervalMs) {
+    if (!this.ensureApprovedDeviceCookie(device, rawToken, response, now)
+      && (ipChanged || now - device.lastPersistedSeenMs >= deviceSeenPersistIntervalMs)) {
       device.lastPersistedSeenMs = now;
       this.updateDeviceSeenStatement.run(now, device.lastIp, device.id);
     }
@@ -1266,6 +1291,7 @@ export class DeviceAccessGate {
       device.approvedByFio = approvedByFio;
       device.lastSeenMs = now;
       device.lastPersistedSeenMs = now;
+      device.cookieRenewedAtMs = now;
       device.lastIp = ip;
       if (ua) device.userAgent = ua;
       device.expiresAtMs = now + approvedDeviceLifetimeMs;
@@ -1275,6 +1301,7 @@ export class DeviceAccessGate {
         serialized.json,
         now,
         approvedByFio,
+        now,
         device.expiresAtMs,
         device.id,
       );
@@ -1308,6 +1335,7 @@ export class DeviceAccessGate {
       approvedByFio,
       lastSeenMs: now,
       lastPersistedSeenMs: now,
+      cookieRenewedAtMs: now,
       expiresAtMs,
     };
     this.insertDeviceStatement.run(
@@ -1328,6 +1356,7 @@ export class DeviceAccessGate {
       device.approvedAtMs,
       device.approvedByFio,
       device.lastSeenMs,
+      device.cookieRenewedAtMs,
       device.expiresAtMs,
     );
     this.devicesByHash.set(device.tokenHash, device);
@@ -1440,6 +1469,7 @@ export class DeviceAccessGate {
       this.maybeRefreshDeviceHintsFromHeaders(resolved.device, request);
       response.setHeader("Cache-Control", "no-store");
       if (resolved.device.status === "approved") {
+        this.ensureApprovedDeviceCookie(resolved.device, resolved.rawToken, response, now);
         serveJson(response, 200, { status: "approved", deviceInfo: resolved.device.deviceInfo });
       } else {
         serveJson(response, 200, {
@@ -1465,6 +1495,7 @@ export class DeviceAccessGate {
       }
       this.maybeRefreshDeviceHintsFromHeaders(resolved.device, request);
       if (resolved.device.status === "approved") {
+        this.ensureApprovedDeviceCookie(resolved.device, resolved.rawToken, response, now);
         sendNoStoreRedirect(response, "/");
         return true;
       }
@@ -1588,6 +1619,7 @@ export class DeviceAccessGate {
       if (existing) {
         this.maybeRefreshDeviceHintsFromHeaders(existing.device, request);
         if (existing.device.status === "approved") {
+          this.ensureApprovedDeviceCookie(existing.device, existing.rawToken, response, now);
           sendNoStoreRedirect(response, "/");
           return true;
         }
@@ -1627,6 +1659,7 @@ export class DeviceAccessGate {
         approvedByFio: null,
         lastSeenMs: now,
         lastPersistedSeenMs: now,
+        cookieRenewedAtMs: null,
         expiresAtMs,
       };
       this.insertDeviceStatement.run(
@@ -1647,11 +1680,14 @@ export class DeviceAccessGate {
         null,
         null,
         pending.lastSeenMs,
+        null,
         pending.expiresAtMs,
       );
       this.devicesByHash.set(pending.tokenHash, pending);
       this.devicesById.set(pending.id, pending);
-      setDeviceCookie(response, rawCookieToken, pendingDeviceLifetimeMs / 1000);
+      // Keep the browser cookie long-lived; server-side expiresAtMs strictly enforces the 24h pending TTL.
+      // Once approved by an admin, the cookie will not prematurely expire in the browser before renewal.
+      setDeviceCookie(response, rawCookieToken, approvedDeviceLifetimeMs / 1000);
       this.recordEvent({
         userId: null,
         fio: "Новое устройство",
@@ -1968,6 +2004,7 @@ export class DeviceAccessGate {
     device.verificationCode = null;
     device.approvedAtMs = now;
     device.approvedByFio = adminFio;
+    device.cookieRenewedAtMs = null;
     device.expiresAtMs = now + approvedDeviceLifetimeMs;
     this.approveDeviceStatement.run(
       device.label,
@@ -1975,6 +2012,7 @@ export class DeviceAccessGate {
       serialized.json,
       now,
       adminFio,
+      null,
       device.expiresAtMs,
       device.id,
     );

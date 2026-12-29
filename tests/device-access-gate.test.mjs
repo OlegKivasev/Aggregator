@@ -52,7 +52,6 @@ async function withGateServer(options, check) {
   }
   const encryptionKey = options.encryptionKey ?? randomBytes(32);
 
-  let boundPort = 0;
   const createPair = async () => {
     const auth = new UserAuthService(dbPath, "Администратор", "admin-pass-123", () => nowMs, encryptionKey);
     const server = createAggregatorServer({
@@ -62,9 +61,9 @@ async function withGateServer(options, check) {
     });
     await new Promise((res, rej) => {
       server.once("error", rej);
-      server.listen(boundPort, "127.0.0.1", res);
+      server.listen(0, "127.0.0.1", res);
     });
-    boundPort = server.address().port;
+    const boundPort = server.address().port;
     return {
       auth,
       server,
@@ -353,5 +352,109 @@ test("stealth device gate hides routes behind 404, supports multi-user computers
       body: JSON.stringify({ fio: "Петров Пётр", password: "petr-password" }),
     });
     assert.equal(petrStillAllowed.status, 200);
+  });
+});
+
+function getDeviceSetCookieHeader(response) {
+  const getSetCookie = response.headers.getSetCookie?.bind(response.headers);
+  const rawList = getSetCookie ? getSetCookie() : [response.headers.get("set-cookie")].filter(Boolean);
+  return rawList.find((item) => item.startsWith("aggregator_device=")) ?? null;
+}
+
+test("approved request-link devices receive a 400-day cookie refresh immediately after approval and survive past 24 hours", async () => {
+  const expectedMaxAge = 400 * 24 * 60 * 60;
+  await withGateServer({}, async (ctx) => {
+    const adminJar = new Map();
+    const loginRes = await fetch(`${ctx.baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fio: "Администратор", password: "admin-pass-123" }),
+    });
+    assert.equal(loginRes.status, 200);
+    mergeCookies(adminJar, loginRes);
+
+    const enableRes = await fetch(`${ctx.baseUrl}/api/users/devices/config`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: cookieHeader(adminJar) },
+      body: JSON.stringify({ enabled: true }),
+    });
+    assert.equal(enableRes.status, 200);
+    mergeCookies(adminJar, enableRes);
+    const { config } = await enableRes.json();
+
+    // 1. Pending device that is NEVER approved still expires strictly after 24 hours server-side.
+    const unapprovedJar = new Map();
+    const unapprovedOpen = await fetch(`${ctx.baseUrl}/access/${config.requestToken}`, { redirect: "manual" });
+    assert.equal(unapprovedOpen.status, 302);
+    const unapprovedSetCookie = getDeviceSetCookieHeader(unapprovedOpen);
+    assert.ok(unapprovedSetCookie?.includes(`Max-Age=${expectedMaxAge}`));
+    mergeCookies(unapprovedJar, unapprovedOpen);
+
+    // 2. Second device opens request link, admin approves it 1 hour later.
+    const workerJar = new Map();
+    const workerOpen = await fetch(`${ctx.baseUrl}/access/${config.requestToken}`, { redirect: "manual" });
+    assert.equal(workerOpen.status, 302);
+    mergeCookies(workerJar, workerOpen);
+
+    ctx.advanceMs(60 * 60 * 1000); // +1 hour
+
+    const pendingSnap = await (await fetch(`${ctx.baseUrl}/api/users/devices`, {
+      headers: { Cookie: cookieHeader(adminJar) },
+    })).json();
+    // Find specifically the second device via status check.
+    const statusBeforeApprove = await (await fetch(`${ctx.baseUrl}/api/device-access/status`, {
+      headers: { Cookie: cookieHeader(workerJar) },
+    })).json();
+    const targetPending = pendingSnap.pendingDevices.find((d) => d.verificationCode === statusBeforeApprove.verificationCode);
+    assert.ok(targetPending);
+
+    const approveRes = await fetch(`${ctx.baseUrl}/api/users/devices/approve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookieHeader(adminJar) },
+      body: JSON.stringify({ id: targetPending.id, label: "ПК Менеджера" }),
+    });
+    assert.equal(approveRes.status, 200);
+
+    // First poll to /api/device-access/status after approval refreshes the cookie to 400 days!
+    const statusAfterApprove = await fetch(`${ctx.baseUrl}/api/device-access/status`, {
+      headers: { Cookie: cookieHeader(workerJar) },
+    });
+    assert.equal(statusAfterApprove.status, 200);
+    const refreshedHeader = getDeviceSetCookieHeader(statusAfterApprove);
+    assert.ok(refreshedHeader?.includes(`Max-Age=${expectedMaxAge}`), `Expected 400d Set-Cookie on approval, got: ${refreshedHeader}`);
+    mergeCookies(workerJar, statusAfterApprove);
+
+    // Subsequent immediate request does NOT redundantly re-send Set-Cookie.
+    const nextReq = await fetch(`${ctx.baseUrl}/`, {
+      headers: { Cookie: cookieHeader(workerJar) },
+    });
+    assert.equal(nextReq.status, 200);
+    assert.equal(getDeviceSetCookieHeader(nextReq), null);
+
+    // Advance +24 hours from start: unapproved device expires (404), approved device still works (200) and slides forward!
+    ctx.advanceMs(24 * 60 * 60 * 1000);
+    const expiredUnapproved = await fetch(`${ctx.baseUrl}/api/device-access/status`, {
+      headers: { Cookie: cookieHeader(unapprovedJar) },
+    });
+    assert.equal(expiredUnapproved.status, 404);
+
+    const workerAfter24h = await fetch(`${ctx.baseUrl}/`, {
+      headers: { Cookie: cookieHeader(workerJar) },
+    });
+    assert.equal(workerAfter24h.status, 200);
+    const slidingHeader = getDeviceSetCookieHeader(workerAfter24h);
+    assert.ok(slidingHeader?.includes(`Max-Age=${expectedMaxAge}`), "Expected 400d sliding renewal after 24h");
+
+    // 3. Legacy device approved before this fix (cookie_renewed_at_ms IS NULL in DB after restart)
+    // gets an automatic 400-day Set-Cookie on its very first request after server restart!
+    ctx.auth.database.prepare("UPDATE aggregator_trusted_devices SET cookie_renewed_at_ms = NULL WHERE id = ?").run(targetPending.id);
+    await ctx.restart();
+
+    const firstReqAfterUpgrade = await fetch(`${ctx.baseUrl}/`, {
+      headers: { Cookie: cookieHeader(workerJar) },
+    });
+    assert.equal(firstReqAfterUpgrade.status, 200);
+    const upgradedHeader = getDeviceSetCookieHeader(firstReqAfterUpgrade);
+    assert.ok(upgradedHeader?.includes(`Max-Age=${expectedMaxAge}`), "Expected immediate 400d cookie upgrade for legacy approved device");
   });
 });
