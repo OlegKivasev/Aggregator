@@ -1910,6 +1910,7 @@ export function bootstrapRmk(section) {
       if (!q) return [];
       const matchedIdSet = new Set(Array.isArray(ch.matchedProductIds) ? ch.matchedProductIds : []);
       const qNorm = q.toLocaleLowerCase("ru-RU").replaceAll("ё", "е");
+      const qWords = qNorm.split(/\s+/).filter(Boolean);
       const qCompact = compactArticleKey(q);
       const qVariants = new Set(allCompactArticleKeys(q));
       const matched = [];
@@ -1924,9 +1925,8 @@ export function bootstrapRmk(section) {
           matched.push(it);
           continue;
         }
-        const codeNorm = String(it.code || "").toLocaleLowerCase("ru-RU").replaceAll("ё", "е");
-        const nameNorm = String(it.name || "").toLocaleLowerCase("ru-RU").replaceAll("ё", "е");
-        if ((codeNorm && codeNorm.includes(qNorm)) || (nameNorm && nameNorm.includes(qNorm))) {
+        const haystack = `${it.name || ""} ${it.article || ""} ${it.code || ""}`.toLocaleLowerCase("ru-RU").replaceAll("ё", "е");
+        if (qWords.length > 0 && qWords.every((w) => haystack.includes(w))) {
           matched.push(it);
         }
       }
