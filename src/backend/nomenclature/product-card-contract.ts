@@ -68,7 +68,7 @@ function parseDetails(fields: Record<string, unknown>) {
 }
 
 function parseCard(value: unknown) {
-  const fields = objectFields(value, ["code", "type", "typeName", "name", "printName", "description", "noFractionalQuantity", "invalid",
+  const fields = objectFields(value, ["code", "type", "typeName", "name", "printName", "description", "noFractionalQuantity", "invalid", "normalizeServiceName",
     "article", "brand", "brandId", "category", "categoryId", "isOilCategory", "oilSpecs", "battery", "unit", "stock", "stockDetails",
     ...detailFields, "period", "prices", "oem", "applicability", "barcodes", "replacements", "canEditReplacements", "canEditProduct", "detailsPending", "priceTypes", "defaultPriceTypes"]);
   const stock = number(fields.stock, 0);
@@ -79,6 +79,7 @@ function parseCard(value: unknown) {
   if (fields.isOilCategory !== undefined && typeof fields.isOilCategory !== "boolean") return invalid();
   if (fields.noFractionalQuantity !== undefined && typeof fields.noFractionalQuantity !== "boolean") return invalid();
   if (fields.invalid !== undefined && typeof fields.invalid !== "boolean") return invalid();
+  if (fields.normalizeServiceName !== undefined && typeof fields.normalizeServiceName !== "boolean") return invalid();
   const oilSpecs = fields.oilSpecs === undefined ? undefined : parseOilSpecsResult(fields.oilSpecs, invalid);
   const battery = fields.battery === undefined || fields.battery === null ? undefined : parseBatteryProductSummary(fields.battery);
   const brandId = fields.brandId === undefined ? undefined : fields.brandId === null ? null : parseUuid(fields.brandId);
@@ -97,6 +98,7 @@ function parseCard(value: unknown) {
     ...(description === undefined ? {} : { description }),
     ...(fields.noFractionalQuantity === undefined ? {} : { noFractionalQuantity: fields.noFractionalQuantity }),
     ...(fields.invalid === undefined ? {} : { invalid: fields.invalid }),
+    ...(fields.normalizeServiceName === undefined ? {} : { normalizeServiceName: fields.normalizeServiceName }),
     article: label(fields.article, 100), brand: label(fields.brand, 150),
     ...(brandId === undefined ? {} : { brandId }),
     category: label(fields.category, 150),

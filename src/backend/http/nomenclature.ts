@@ -1469,6 +1469,7 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
             ...(input.description === undefined ? {} : { description: input.description }),
             ...(input.noFractionalQuantity === undefined ? {} : { noFractionalQuantity: input.noFractionalQuantity }),
             ...(input.invalid === undefined ? {} : { invalid: input.invalid }),
+            ...(input.normalizeServiceName === undefined ? {} : { normalizeServiceName: input.normalizeServiceName }),
             ...(input.oilSpecs === undefined ? {} : { oilSpecs: input.oilSpecs }),
             actionId: randomUUID(),
           }, controller.signal);
@@ -1491,6 +1492,7 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
               ...(result.description === undefined ? {} : { description: result.description }),
               ...(result.noFractionalQuantity === undefined ? {} : { noFractionalQuantity: result.noFractionalQuantity }),
               ...(result.invalid === undefined ? {} : { invalid: result.invalid }),
+              ...(result.normalizeServiceName === undefined ? {} : { normalizeServiceName: result.normalizeServiceName }),
               ...(result.isOilCategory === undefined ? {} : { isOilCategory: result.isOilCategory }),
               ...(result.oilSpecs === undefined ? {} : { oilSpecs: result.oilSpecs }),
               renamedReplacementsCount: result.renamedReplacementsCount,

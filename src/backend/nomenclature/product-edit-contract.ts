@@ -224,6 +224,7 @@ export type ProductEditRequest =
     description?: string;
     noFractionalQuantity?: boolean;
     invalid?: boolean;
+    normalizeServiceName?: boolean;
     oilSpecs?: OilSpecs;
     actionId: string;
   }
@@ -565,6 +566,7 @@ export type ProductEditResult =
     description?: string;
     noFractionalQuantity?: boolean;
     invalid?: boolean;
+    normalizeServiceName?: boolean;
     isOilCategory?: boolean;
     oilSpecs?: OilSpecs;
     renamedReplacementsCount?: number;
@@ -885,12 +887,13 @@ export function parseUpdateProductInput(productId: string, body: unknown): {
   description?: string;
   noFractionalQuantity?: boolean;
   invalid?: boolean;
+  normalizeServiceName?: boolean;
   oilSpecs?: OilSpecs;
 } {
   const normalizedId = parseUuid(productId);
   const fields = objectFields(body, [
     "name", "article", "brandId", "categoryId", "applyNameToReplacements",
-    "printName", "description", "noFractionalQuantity", "invalid", "oilSpecs",
+    "printName", "description", "noFractionalQuantity", "invalid", "normalizeServiceName", "oilSpecs",
   ]);
   if (typeof fields.name !== "string" || /[\u0000-\u001f\u007f-\u009f]/.test(fields.name)) {
     throw new NomenclatureError(400, "invalid_product_edit", "Укажите наименование товара длиной до 100 символов.");
@@ -943,6 +946,13 @@ export function parseUpdateProductInput(productId: string, body: unknown): {
     }
     invalidFlag = fields.invalid;
   }
+  let normalizeServiceName: boolean | undefined;
+  if (fields.normalizeServiceName !== undefined) {
+    if (typeof fields.normalizeServiceName !== "boolean") {
+      throw new NomenclatureError(400, "invalid_product_edit", "Некорректный флаг нормализации наименования услуги.");
+    }
+    normalizeServiceName = fields.normalizeServiceName;
+  }
   const oilSpecs = fields.oilSpecs === undefined ? undefined : parseOilSpecsInput(fields.oilSpecs);
   return {
     productId: normalizedId,
@@ -955,6 +965,7 @@ export function parseUpdateProductInput(productId: string, body: unknown): {
     ...(description === undefined ? {} : { description }),
     ...(noFractionalQuantity === undefined ? {} : { noFractionalQuantity }),
     ...(invalidFlag === undefined ? {} : { invalid: invalidFlag }),
+    ...(normalizeServiceName === undefined ? {} : { normalizeServiceName }),
     ...(oilSpecs === undefined ? {} : { oilSpecs }),
   };
 }
@@ -2070,7 +2081,7 @@ export function parseBulkOemApplyInput(value: unknown): {
 export function parseProductEditResult(value: unknown): ProductEditResult {
   const fields = objectFields(value, [
     "action", "items", "item", "id", "rules", "missingCount", "productId", "ok", "error", "name", "article", "brand", "brandId",
-    "category", "categoryId", "printName", "description", "noFractionalQuantity", "invalid",
+    "category", "categoryId", "printName", "description", "noFractionalQuantity", "invalid", "normalizeServiceName",
     "isOilCategory", "oilSpecs", "renamedReplacementsCount", "replacements", "stock", "stockDetails", "updatedCount",
     "categoryUpdatedCount", "matches", "unchangedCount", "failedCount", "errors",
     "previousName", "updatedProductsCount", "unchangedProductsCount",
@@ -2285,6 +2296,7 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
     if (fields.isOilCategory !== undefined && typeof fields.isOilCategory !== "boolean") return invalid();
     if (fields.noFractionalQuantity !== undefined && typeof fields.noFractionalQuantity !== "boolean") return invalid();
     if (fields.invalid !== undefined && typeof fields.invalid !== "boolean") return invalid();
+    if (fields.normalizeServiceName !== undefined && typeof fields.normalizeServiceName !== "boolean") return invalid();
     const printName = fields.printName === undefined ? undefined : text(fields.printName, 1000, true);
     let description: string | undefined;
     if (fields.description !== undefined) {
@@ -2308,6 +2320,7 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
       ...(description === undefined ? {} : { description }),
       ...(fields.noFractionalQuantity === undefined ? {} : { noFractionalQuantity: fields.noFractionalQuantity }),
       ...(fields.invalid === undefined ? {} : { invalid: fields.invalid }),
+      ...(fields.normalizeServiceName === undefined ? {} : { normalizeServiceName: fields.normalizeServiceName }),
       ...(fields.isOilCategory === undefined ? {} : { isOilCategory: fields.isOilCategory }),
       ...(oilSpecs === undefined ? {} : { oilSpecs }),
       renamedReplacementsCount: fields.renamedReplacementsCount as number,

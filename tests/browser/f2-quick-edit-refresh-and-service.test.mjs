@@ -38,6 +38,7 @@ test("F2 quick edit updates product and service immediately without form refresh
   let goodsName = "Фильтр масляный | MAHLE";
   let goodsArticle = "OC90";
   let serviceName = "Замена масла двигателя";
+  let serviceNormalize = true;
 
   let categoriesFetches = 0;
   let rulesFetches = 0;
@@ -125,6 +126,7 @@ test("F2 quick edit updates product and service immediately without form refresh
               };
             } else if (req.productId === serviceId) {
               serviceName = req.name;
+              if (typeof req.normalizeServiceName === "boolean") serviceNormalize = req.normalizeServiceName;
               body.productEdit = {
                 action: "update",
                 productId: serviceId,
@@ -135,6 +137,7 @@ test("F2 quick edit updates product and service immediately without form refresh
                 brandId: null,
                 category: "",
                 categoryId: null,
+                normalizeServiceName: serviceNormalize,
                 renamedReplacementsCount: 0,
                 replacements: [],
                 stock: 0,
@@ -152,6 +155,7 @@ test("F2 quick edit updates product and service immediately without form refresh
               type: isSrv ? "service" : "stock",
               typeName: isSrv ? "Услуга" : "Запас",
               name: isSrv ? serviceName : goodsName,
+              ...(isSrv ? { normalizeServiceName: serviceNormalize } : {}),
               article: isSrv ? "" : goodsArticle,
               brand: isSrv ? "" : "MAHLE",
               brandId: isSrv ? null : brandId,
@@ -302,6 +306,7 @@ test("F2 quick edit updates product and service immediately without form refresh
     assert.equal(await page.locator("#nqe-article").isVisible(), true);
     assert.equal(await page.locator("#nqe-brand").isVisible(), true);
     assert.equal(await page.locator("#nqe-category").isVisible(), true);
+    assert.equal(await page.locator("#nqe-normalize-service-name").isVisible(), false, "Service normalization checkbox must be hidden for product");
 
     await page.locator("#nqe-name").fill("Фильтр масляный ОБНОВЛЁННЫЙ | MAHLE");
     await page.locator("#nqe-article").fill("OC90-NEW");
@@ -365,10 +370,15 @@ test("F2 quick edit updates product and service immediately without form refresh
 
     assert.equal(await page.locator("#nomenclature-quick-edit-title").textContent(), "Быстрое изменение услуги");
     assert.equal(await page.locator("#nqe-name").isVisible(), true);
+    const normCb = page.locator("#nqe-normalize-service-name");
+    assert.equal(await normCb.isVisible(), true, "Normalization checkbox must be visible for service");
+    assert.equal(await normCb.isChecked(), true, "Normalization checkbox should match card.normalizeServiceName");
     assert.equal(await page.locator("#nqe-article").isVisible(), false, "Article must be hidden for service");
     assert.equal(await page.locator("#nqe-category").isVisible(), false, "Category must be hidden for service");
     assert.equal(await page.locator("#nqe-brand").isVisible(), false, "Brand must be hidden for service");
 
+    // Uncheck normalization so uppercase "ДВС" is preserved
+    await normCb.uncheck();
     await page.locator("#nqe-name").fill("Замена масла ДВС (полная)");
     await page.locator("#nqe-submit").click();
     await qDialog.waitFor({ state: "hidden", timeout: 10_000 });
@@ -377,6 +387,7 @@ test("F2 quick edit updates product and service immediately without form refresh
     assert.equal(rulesFetches, rulesBeforeService);
     assert.equal(lastPatchBody?.productId, serviceId);
     assert.equal(lastPatchBody?.name, "Замена масла ДВС (полная)");
+    assert.equal(lastPatchBody?.normalizeServiceName, false);
     assert.equal(lastPatchBody?.article, "");
     assert.equal(lastPatchBody?.brandId, null);
     assert.equal(lastPatchBody?.categoryId, null);
@@ -390,6 +401,26 @@ test("F2 quick edit updates product and service immediately without form refresh
       { timeout: 5_000 },
     );
     assert.equal(repairRefreshFetches, refreshBeforeOrderF2, "Service rename must update repair order immediately without form refresh");
+
+    // Re-open F2 on service: checkbox stays unchecked, then check it to normalize name
+    await orderServiceRow.hover();
+    await page.keyboard.press("F2");
+    await qDialog.waitFor({ state: "visible", timeout: 10_000 });
+    await page.waitForFunction(() => document.getElementById("nqe-normalize-service-name")?.checked === false, null, { timeout: 5_000 });
+    await normCb.check();
+    assert.equal(await page.locator("#nqe-name").inputValue(), "Замена масла двс (полная)");
+    await page.locator("#nqe-submit").click();
+    await qDialog.waitFor({ state: "hidden", timeout: 10_000 });
+    assert.equal(lastPatchBody?.normalizeServiceName, true);
+    assert.equal(lastPatchBody?.name, "Замена масла двс (полная)");
+    await page.waitForFunction(
+      ({ id }) => {
+        const row = document.querySelector(`.repair-order-table tbody tr[data-order-product-id="${id}"]`);
+        return row && row.textContent.includes("Замена масла двс (полная)");
+      },
+      { id: serviceId },
+      { timeout: 5_000 },
+    );
 
     assert.deepEqual(errors, [], `Unexpected page errors: ${errors.join("; ")}`);
 

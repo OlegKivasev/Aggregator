@@ -44,6 +44,12 @@ export function isServiceNomenclature(product) {
   return false;
 }
 
+function normalizeServiceNameText(value) {
+  const trimmed = String(value || "").replace(/\u00a0/g, " ").trim().toLocaleLowerCase("ru-RU");
+  if (!trimmed) return "";
+  return trimmed.charAt(0).toLocaleUpperCase("ru-RU") + trimmed.slice(1);
+}
+
 export function canQuickEditNomenclature() {
   const auth = window.aggregatorAuthState;
   if (auth?.enabled) {
@@ -74,6 +80,10 @@ function createQuickEditDialog() {
         <label class="nomenclature-quick-edit-field">
           <span>Наименование</span>
           <input type="text" id="nqe-name" maxlength="500" autocomplete="off" required />
+        </label>
+        <label class="nomenclature-quick-edit-checkbox" data-nqe-service-only hidden>
+          <input type="checkbox" id="nqe-normalize-service-name" />
+          <span>Нормализация наименования</span>
         </label>
         <div class="nomenclature-quick-edit-row" data-nqe-product-only>
           <label class="nomenclature-quick-edit-field">
@@ -108,8 +118,10 @@ function createQuickEditDialog() {
   const form = dialog.querySelector("#nomenclature-quick-edit-form");
   const titleEl = dialog.querySelector("#nomenclature-quick-edit-title");
   const productOnlyEls = [...dialog.querySelectorAll("[data-nqe-product-only]")];
+  const serviceOnlyEls = [...dialog.querySelectorAll("[data-nqe-service-only]")];
   const closeBtn = dialog.querySelector(".nomenclature-quick-edit-close");
   const nameInput = dialog.querySelector("#nqe-name");
+  const normalizeServiceCheckbox = dialog.querySelector("#nqe-normalize-service-name");
   const articleInput = dialog.querySelector("#nqe-article");
   const categoryHost = dialog.querySelector("#nqe-category-host");
   const categoryHint = dialog.querySelector("#nqe-category-hint");
@@ -140,6 +152,7 @@ function createQuickEditDialog() {
   let rulesLoaded = Boolean(cachedCategoryRules);
   let categoriesLoaded = Boolean(cachedCategories);
   let userEditedName = false;
+  let userToggledNormalize = false;
   let userPickedCategoryManually = false;
   let autoChangedCategoryName = "";
 
@@ -217,6 +230,9 @@ function createQuickEditDialog() {
     for (const el of productOnlyEls) {
       el.hidden = isServiceMode;
     }
+    for (const el of serviceOnlyEls) {
+      el.hidden = !isServiceMode;
+    }
     if (isServiceMode) {
       categoryCombo.close();
       categoryHint.textContent = "";
@@ -230,6 +246,7 @@ function createQuickEditDialog() {
   const setBusy = (busy) => {
     saving = busy;
     nameInput.disabled = busy;
+    normalizeServiceCheckbox.disabled = busy;
     articleInput.disabled = busy;
     categoryCombo.setDisabled(busy);
     brandInput.disabled = busy;
@@ -309,6 +326,14 @@ function createQuickEditDialog() {
     applyAutoCategoryByName();
   });
 
+  normalizeServiceCheckbox.addEventListener("change", () => {
+    userToggledNormalize = true;
+    if (isServiceMode && normalizeServiceCheckbox.checked) {
+      const normalized = normalizeServiceNameText(nameInput.value);
+      if (normalized) nameInput.value = normalized;
+    }
+  });
+
   brandInput.addEventListener("input", () => {
     window.clearTimeout(brandTimer);
     brandTimer = window.setTimeout(() => { void searchBrands(); }, 180);
@@ -353,13 +378,17 @@ function createQuickEditDialog() {
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (saving || !currentProductId) return;
-    const name = nameInput.value.trim();
+    let name = nameInput.value.trim();
     const article = articleInput.value.trim();
     if (!name) {
       statusEl.textContent = isServiceMode ? "Укажите наименование услуги." : "Укажите наименование товара.";
       statusEl.dataset.tone = "error";
       nameInput.focus();
       return;
+    }
+    if (isServiceMode && normalizeServiceCheckbox.checked) {
+      name = normalizeServiceNameText(name);
+      nameInput.value = name;
     }
     if (!isServiceMode && categoryCombo.getInputValue().trim() && !selectedCategoryId) {
       statusEl.textContent = "Выберите категорию из списка или очистите поле категории.";
@@ -387,6 +416,7 @@ function createQuickEditDialog() {
           article: loadedCard?.article ?? "",
           brandId: loadedCard?.brandId ?? null,
           categoryId: nextCategoryId,
+          normalizeServiceName: normalizeServiceCheckbox.checked,
           applyNameToReplacements: false,
         }
         : {
@@ -416,6 +446,7 @@ function createQuickEditDialog() {
         brand: payload?.brand ?? (isServiceMode ? (loadedCard?.brand ?? "") : selectedBrandName),
         categoryId: payload?.categoryId ?? nextCategoryId,
         category: payload?.category ?? nextCategoryName,
+        ...(isServiceMode ? { normalizeServiceName: payload?.normalizeServiceName ?? normalizeServiceCheckbox.checked } : {}),
         source: "quick-edit",
       };
       setBusy(false);
@@ -456,11 +487,13 @@ function createQuickEditDialog() {
       rulesLoaded = Boolean(cachedCategoryRules);
       categoriesLoaded = Boolean(cachedCategories);
       userEditedName = false;
+      userToggledNormalize = false;
       userPickedCategoryManually = false;
       autoChangedCategoryName = "";
       categoryHint.textContent = "";
 
       nameInput.value = product.name || "";
+      normalizeServiceCheckbox.checked = typeof product.normalizeServiceName === "boolean" ? product.normalizeServiceName : true;
       articleInput.value = initialIsService ? "" : (product.article || "");
       brandInput.value = selectedBrandName;
       brandClear.hidden = !selectedBrandId && !selectedBrandName;
@@ -500,6 +533,9 @@ function createQuickEditDialog() {
         if (isServiceMode) {
           if (card) {
             if (!userEditedName && nameInput.value === (product.name || "")) nameInput.value = card.name || nameInput.value;
+            if (!userToggledNormalize && typeof card.normalizeServiceName === "boolean") {
+              normalizeServiceCheckbox.checked = card.normalizeServiceName;
+            }
             statusEl.textContent = "";
           } else {
             statusEl.textContent = "Не удалось догрузить реквизиты услуги из 1С.";
