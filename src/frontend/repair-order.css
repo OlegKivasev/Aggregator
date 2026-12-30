@@ -2931,11 +2931,45 @@ tr.order-committed-row.is-cancelling {
 }
 
 tr.order-committed-row.is-cancelling td {
-  text-decoration: line-through;
+  position: relative;
   color: var(--dg-ink-muted, #6b7280);
 }
 
-tr.order-committed-row.is-cancelling td.doc-flag,
-tr.order-committed-row.is-cancelling td.order-inline-row__actions-cell {
+tr.order-committed-row.is-cancelling td a,
+tr.order-committed-row.is-cancelling td button:not(.dg-btn),
+tr.order-committed-row.is-cancelling td span {
+  color: var(--dg-ink-muted, #6b7280);
+}
+
+tr.order-committed-row.is-cancelling td:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  background: rgba(107, 114, 128, 0.72);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.dg-cancelled-row:not(.is-restoring) td {
+  position: relative;
+  color: var(--dg-ink-muted, #6b7280);
+}
+
+.dg-cancelled-row:not(.is-restoring) td:not(.dg-cancelled-row__actions)::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  background: rgba(107, 114, 128, 0.72);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.dg-cancelled-row__strike {
   text-decoration: none;
 }
