@@ -6384,6 +6384,28 @@ dialog.repair-order.repair-order--workspace-tab:not([open]) {
 .dg-ro-field--sm {
   min-width: 0;
 }
+.dg-ro-mileage-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.dg-ro-mileage-wrap .dg-input.is-mileage-attention {
+  border-color: #d97706;
+  background: #fffbeb;
+}
+.dg-ro-mileage-wrap .dg-input.is-mileage-invalid {
+  border-color: #dc2626;
+  background: #fef2f2;
+  box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.16);
+}
+.dg-ro-mileage-hint {
+  font-size: 10.5px;
+  line-height: 1.2;
+  font-weight: 600;
+  color: #dc2626;
+  white-space: nowrap;
+}
 .dg-ro-field--full {
   grid-column: 1 / -1;
 }

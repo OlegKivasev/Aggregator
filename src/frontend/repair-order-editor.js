@@ -196,6 +196,7 @@ export function createOrderEditorController({
   loadVatRates = null,
   onResetHeader,
   onRequestCancelRow = null,
+  validateBeforeSave = null,
   onSaved,
 }) {
   let grossProfitExcluded = excludeFromGrossProfit === true;
@@ -6070,6 +6071,14 @@ export function createOrderEditorController({
     const headerPatchCheck = getHeaderChanges();
     const isCancelling = typeof headerPatchCheck?.status === "string"
       && headerPatchCheck.status.trim().toLocaleLowerCase("ru-RU").includes("отмен");
+    const preSaveError = typeof validateBeforeSave === "function"
+      ? validateBeforeSave({ post, header: getHeaderChanges() })
+      : null;
+    if (preSaveError) {
+      saveError = preSaveError;
+      notifySaveBar();
+      return false;
+    }
     if (isAdmin && documentType === "workOrder" && post !== false && !isCancelling) {
       const undistributed = getUndistributedGoods();
       if (undistributed.length > 0) {

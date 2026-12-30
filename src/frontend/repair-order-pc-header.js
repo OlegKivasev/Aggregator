@@ -14,6 +14,12 @@ import {
   createUiKitSelect,
   createDocHeaderGroup,
 } from "./onec-ui-kit.js?v=dg-kit-29";
+import {
+  LEGAL_MILEAGE_ERROR_MESSAGE,
+  isInWorkStatus,
+  isLegalWorkOrder,
+  needsLegalMileageForStatusChange,
+} from "./repair-mileage-validation.js";
 
 const STATUS_TARGETS = ["В работе", "Готов к проверке", "Готов к отправке", "Обратить внимание"];
 const COMPLETE_SUCCESS_VAL = "__complete_success__";
@@ -330,6 +336,7 @@ export function buildPcOrderHeader({
   });
   if (buyerChanged || contractChanged) vinCtrl.input.disabled = true;
 
+  const mileageWrap = node("div", undefined, "dg-ro-mileage-wrap");
   const mileageInp = node("input", undefined, "dg-input dg-num-input");
   mileageInp.type = "number";
   mileageInp.min = "0";
@@ -337,13 +344,68 @@ export function buildPcOrderHeader({
   mileageInp.value = data.mileage != null ? String(data.mileage) : "";
   mileageInp.readOnly = !canEdit;
   mileageInp.dataset.roField = "mileage";
+  const mileageHint = node("div", "Укажите пробег > 1 км", "dg-ro-mileage-hint");
+  mileageHint.hidden = true;
+  mileageWrap.append(mileageInp, mileageHint);
+
+  const curStatus = card.status || "";
+  const docTypeForValidation = isWorkOrder ? "workOrder" : "order";
+  const isLegalForMileage = isLegalWorkOrder({ documentType: docTypeForValidation, card, data });
+  const getEffectiveMileage = () => {
+    const raw = mileageInp.value.trim();
+    if (raw !== "") {
+      const parsed = Number(raw);
+      if (Number.isFinite(parsed)) return parsed;
+    }
+    if (view.headerDraft?.patch && "mileage" in view.headerDraft.patch) {
+      return Number(view.headerDraft.patch.mileage);
+    }
+    return Number(data.mileage ?? 0);
+  };
+  const syncMileageVisualState = ({ forceError = false } = {}) => {
+    if (!isLegalForMileage || !isInWorkStatus(curStatus)) {
+      mileageInp.classList.remove("is-mileage-attention", "is-mileage-invalid");
+      mileageHint.hidden = true;
+      mileageInp.title = "";
+      return;
+    }
+    const effMileage = getEffectiveMileage();
+    const invalidMileage = !Number.isFinite(effMileage) || effMileage <= 1;
+    const effStatus = view.headerDraft?.patch?.status || curStatus;
+    const blockedNow = needsLegalMileageForStatusChange({
+      documentType: docTypeForValidation,
+      card,
+      data,
+      currentStatus: curStatus,
+      nextStatus: effStatus,
+      mileage: effMileage,
+    });
+    const showInvalid = invalidMileage && (forceError || blockedNow);
+    mileageInp.classList.toggle("is-mileage-invalid", showInvalid);
+    mileageInp.classList.toggle("is-mileage-attention", invalidMileage && !showInvalid);
+    mileageHint.hidden = !showInvalid;
+    mileageInp.title = invalidMileage ? LEGAL_MILEAGE_ERROR_MESSAGE : "";
+  };
+  const focusMileageError = () => {
+    syncMileageVisualState({ forceError: true });
+    mileageInp.scrollIntoView?.({ block: "nearest" });
+    if (!mileageInp.readOnly) {
+      mileageInp.focus();
+      mileageInp.select();
+    }
+  };
   if (canEdit) {
+    mileageInp.addEventListener("input", () => {
+      syncMileageVisualState();
+    });
     mileageInp.addEventListener("change", () => {
       const n = Math.max(0, Math.round(Number(mileageInp.value) || 0));
       mileageInp.value = String(n);
       patchField("mileage", n);
+      syncMileageVisualState();
     });
   }
+  syncMileageVisualState();
 
   const keySlotInp = node("input", undefined, "dg-input dg-num-input");
   keySlotInp.type = "number";
@@ -383,7 +445,6 @@ export function buildPcOrderHeader({
     });
   }
 
-  const curStatus = card.status || "";
   const isArchived = isTerminalStatus(curStatus);
   const statusLockedForUser = Boolean(!isFullAdmin && view?.statusLocked);
   const canCompleteViaOneC = Boolean(canOneCStatus && !statusLockedForUser);
@@ -540,6 +601,26 @@ export function buildPcOrderHeader({
           : (stateId === oneCCompletedStateId ? "success" : "");
         const matchedItem = oneCItems.find((item) => item.id === stateId
           && (!completionVariant || item.completionVariant === completionVariant));
+        const nextName = matchedItem?.name || (completionVariant === "cancelled" ? "Отменен" : "Завершен успешно");
+        if (needsLegalMileageForStatusChange({
+          documentType: docTypeForValidation,
+          card,
+          data,
+          currentStatus: curStatus,
+          nextStatus: nextName,
+          completionVariant,
+          mileage: getEffectiveMileage(),
+        })) {
+          statusCtrl.setValue(oneCCurrentVal);
+          focusMileageError();
+          await dgConfirmDialog({
+            title: "Не указан пробег",
+            text: LEGAL_MILEAGE_ERROR_MESSAGE,
+            confirmLabel: "Понятно",
+            alertOnly: true,
+          });
+          return;
+        }
         const ok = await applyOneCState({
           stateId,
           stateName: matchedItem?.name || "",
@@ -611,6 +692,18 @@ export function buildPcOrderHeader({
         // Завершение и смена состояния фиксируются как изменение шапки
         // и применяются с проверками при нажатии «Провести» / «Провести и закрыть».
         patchField("status", canonicalVal);
+        if (needsLegalMileageForStatusChange({
+          documentType: docTypeForValidation,
+          card,
+          data,
+          currentStatus: curStatus,
+          nextStatus: canonicalVal,
+          mileage: getEffectiveMileage(),
+        })) {
+          focusMileageError();
+        } else {
+          syncMileageVisualState();
+        }
       },
     });
     if (statusLockedForUser) {
@@ -646,7 +739,7 @@ export function buildPcOrderHeader({
     className: "dg-ro-group--vehicle",
     fields: [
       makeField("VIN", vinCtrl.row, "dg-field--span2"),
-      makeField("Пробег, км", mileageInp, "dg-ro-field--sm"),
+      makeField("Пробег, км", mileageWrap, "dg-ro-field--sm"),
       makeField("Ячейка ключей", keySlotInp, "dg-ro-field--sm"),
     ],
   });
@@ -795,6 +888,8 @@ export function buildPcOrderHeader({
 
   return {
     el: wrap,
+    focusMileageError,
+    syncMileageVisualState,
     destroy() {
       destroyed = true;
       activeListCloser?.();

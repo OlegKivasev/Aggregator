@@ -19,6 +19,7 @@ import {
   saveRepairOrderColumnStretch,
 } from "./repair-order-column-widths.js?v=ro-col-8";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
+import { LEGAL_MILEAGE_ERROR_MESSAGE, needsLegalMileageForStatusChange } from "./repair-mileage-validation.js";
 import {
   node as dgNode,
   svgIcon,
@@ -1888,6 +1889,22 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     statusConfirmYes.onclick = async () => {
       if (current !== view || saving || !pendingTarget) return;
       const target = pendingTarget;
+      if (needsLegalMileageForStatusChange({
+        documentType: view.documentType,
+        card: view.card,
+        data: view.data,
+        currentStatus: view.card?.status,
+        nextStatus: target,
+        mileage: view.headerDraft?.patch && "mileage" in view.headerDraft.patch
+          ? view.headerDraft.patch.mileage
+          : view.data?.mileage,
+      })) {
+        pendingTarget = null;
+        paint(view.card);
+        statusFeedback.textContent = LEGAL_MILEAGE_ERROR_MESSAGE;
+        statusFeedback.dataset.tone = "error";
+        return;
+      }
       saving = true;
       paint(view.card);
       statusFeedback.textContent = "Сохраняем статус в 1С…";
@@ -4356,6 +4373,22 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       isPcClickToEdit: () => isPcTab(),
       loadVatRates: () => loadVatRatesOnce(view),
       getHeaderChanges: () => view.headerDraft?.patch,
+      validateBeforeSave: ({ header }) => {
+        if (!header?.status) return null;
+        const effMileage = "mileage" in header ? header.mileage : view.data?.mileage;
+        if (needsLegalMileageForStatusChange({
+          documentType: view.documentType,
+          card: view.card,
+          data: view.data,
+          currentStatus: view.card?.status,
+          nextStatus: header.status,
+          mileage: effMileage,
+        })) {
+          activePcHeaderCtrl?.focusMileageError?.();
+          return LEGAL_MILEAGE_ERROR_MESSAGE;
+        }
+        return null;
+      },
       getWorkCardMarkupEnabled: () => {
         if (view.documentType !== "workOrder") return false;
         const isLegal = Boolean(view.card?.counterpartyName || view.data?.isLegalEntity === true || view.card?.isLegalEntity === true);

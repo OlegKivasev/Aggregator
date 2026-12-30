@@ -660,6 +660,19 @@ export async function serveRepairs(
         throw new RepairRefreshError(409, "Для работы с заказами укажите пользователя 1С в настройках.");
       }
       const body = parseAdminApplyBody(await readJsonBody(request, 128 * 1024));
+      if (body.header?.status !== undefined && body.header.mileage !== undefined) {
+        const cachedStatus = repository.statusOf(documentId) ?? "";
+        const nextStatus = String(body.header.status || "").trim();
+        const isFromInWork = /^в\s+работе$/iu.test(cachedStatus.trim());
+        const isTargetInWork = /^в\s+работе$/iu.test(nextStatus);
+        const isTargetCancelled = /^отмен[её]н/iu.test(nextStatus);
+        if (repository.isLegalEntity(documentId) && isFromInWork && !isTargetInWork && !isTargetCancelled && body.header.mileage <= 1) {
+          throw new RepairRefreshError(
+            400,
+            "Для заказ-наряда юридического лица укажите корректный пробег (больше 1 км) перед переводом из статуса «В работе».",
+          );
+        }
+      }
       if (!orderPerms.isAdmin) {
         if (body.header) {
           if (!orderPerms.canEditOrderHeader) {
