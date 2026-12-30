@@ -1483,14 +1483,19 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     if (!effectivePayStatus && paidVal != null && totalVal != null && totalVal > 0) {
       effectivePayStatus = paidVal >= totalVal - 0.005 ? "paid" : (paidVal > 0 ? "partially_paid" : "payment_required");
     }
+    const isOverpaid = (effectivePayStatus === "paid" || effectivePayStatus === "overpaid")
+      && paidVal != null && totalVal != null && paidVal > totalVal + 0.005;
+    if (isOverpaid) effectivePayStatus = "overpaid";
     let paymentPill = null;
-    if (!isCancelled && (effectivePayStatus === "paid" || effectivePayStatus === "partially_paid" || effectivePayStatus === "payment_required")) {
-      const pillLabel = effectivePayStatus === "paid"
-        ? "Оплачен"
-        : effectivePayStatus === "partially_paid"
-          ? "Частично оплачен"
-          : "Не оплачен";
-      const pillTone = effectivePayStatus === "paid"
+    if (!isCancelled && (effectivePayStatus === "overpaid" || effectivePayStatus === "paid" || effectivePayStatus === "partially_paid" || effectivePayStatus === "payment_required")) {
+      const pillLabel = effectivePayStatus === "overpaid"
+        ? "Переплата"
+        : effectivePayStatus === "paid"
+          ? "Оплачен"
+          : effectivePayStatus === "partially_paid"
+            ? "Частично оплачен"
+            : "Не оплачен";
+      const pillTone = (effectivePayStatus === "paid" || effectivePayStatus === "overpaid")
         ? "is-paid"
         : effectivePayStatus === "partially_paid"
           ? "is-partial"
