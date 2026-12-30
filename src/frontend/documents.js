@@ -2338,6 +2338,9 @@ export function bootstrapReceipts(section) {
             operationKind: "customerReturn",
             operationName: prepared.document?.operationName || "Возврат от покупателя",
             editable: true,
+            rows: Array.isArray(prepared.document?.rows)
+              ? prepared.document.rows.map((r) => ({ ...r, maxReturnQty: Number(r.quantity) || 0 }))
+              : [],
           },
         });
         document.dispatchEvent(new CustomEvent("dw-open-function", {
@@ -6163,6 +6166,14 @@ export function bootstrapReceipts(section) {
         message.textContent = "Проверьте количество, цену и скидку в товарах и услугах.";
         message.dataset.tone = "error";
         return;
+      }
+      if (isCustomerReturn) {
+        const exceeded = model.rows.find((r) => typeof r.maxReturnQty === "number" && r.maxReturnQty > 0 && Number(r.quantity) > r.maxReturnQty + 0.0001);
+        if (exceeded) {
+          message.textContent = `Нельзя вернуть «${exceeded.name}» в количестве ${exceeded.quantity}: в заказе-основании доступно ${exceeded.maxReturnQty}.`;
+          message.dataset.tone = "error";
+          return;
+        }
       }
       if (action !== "Записать" && !rows.length) {
         message.textContent = "Добавьте товары или услуги.";

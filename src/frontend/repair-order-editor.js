@@ -195,6 +195,7 @@ export function createOrderEditorController({
   getWorkCardMarkupEnabled = null,
   loadVatRates = null,
   onResetHeader,
+  onRequestCancelRow = null,
   onSaved,
 }) {
   let grossProfitExcluded = excludeFromGrossProfit === true;
@@ -5464,6 +5465,11 @@ export function createOrderEditorController({
         cb.onchange = () => {
           if (cb.checked) {
             const origQty = isWorkRow ? (Number(row.multiplier || row.hours || 1) || 1) : (Number(row.quantity) || 1);
+            if (!isWorkRow && origQty > 1 && typeof onRequestCancelRow === "function") {
+              cb.checked = false;
+              void onRequestCancelRow(panelItemType, row, fullIndex);
+              return;
+            }
             clearFeedback();
             closeActiveCellEditor(false);
             stagedCommittedDeletions.delete(key);
@@ -5490,7 +5496,13 @@ export function createOrderEditorController({
             notify();
           }
         };
-        tr.append(buildCell(col, index, cb));
+        if (isCancelling && cancelInfo.quantity < cancelInfo.origQuantity) {
+          const wrap = el("span", undefined, "dg-cancel-flag-wrap");
+          wrap.append(cb, el("span", `${numberFmt.format(cancelInfo.quantity)}/${numberFmt.format(cancelInfo.origQuantity)}`, "dg-cancel-partial-badge"));
+          tr.append(buildCell(col, index, wrap));
+        } else {
+          tr.append(buildCell(col, index, cb));
+        }
       } else if (col.key === "noWriteOff" || col.key === "noAccounting") {
         tr.append(buildCell(col, index, flagControl(col, { ...row, ...patch }, isDeleting, value => {
           ensureCommittedPatch(panelItemType, row, fullIndex, key)[col.key] = value;

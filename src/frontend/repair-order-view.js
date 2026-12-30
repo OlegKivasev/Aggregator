@@ -4288,6 +4288,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       orderPermissions: view.orderPermissions,
       initialDrafts: drafts,
       getBatterySerials: () => view.batteryBanner,
+      onRequestCancelRow: (panelItemType, row, fullIndex) => promptCancelOrderRow(view, panelItemType, row, fullIndex),
       getCommittedRows: () => ({
         goods: view.data?.goods ?? [],
         work: view.data?.work ?? [],

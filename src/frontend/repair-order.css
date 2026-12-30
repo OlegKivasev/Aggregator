@@ -2930,27 +2930,41 @@ tr.order-committed-row.is-cancelling {
   background: var(--mt-warn-bg, #fff9eb);
 }
 
-tr.order-committed-row.is-cancelling td {
+tr.order-committed-row.is-cancelling > th,
+tr.order-committed-row.is-cancelling > td {
   position: relative;
   color: var(--dg-ink-muted, #6b7280);
 }
 
-tr.order-committed-row.is-cancelling td a,
-tr.order-committed-row.is-cancelling td button:not(.dg-btn),
-tr.order-committed-row.is-cancelling td span {
+tr.order-committed-row.is-cancelling > th a,
+tr.order-committed-row.is-cancelling > th button:not(.dg-btn),
+tr.order-committed-row.is-cancelling > th span,
+tr.order-committed-row.is-cancelling > td a,
+tr.order-committed-row.is-cancelling > td button:not(.dg-btn),
+tr.order-committed-row.is-cancelling > td span {
   color: var(--dg-ink-muted, #6b7280);
 }
 
-tr.order-committed-row.is-cancelling td:not(:last-child)::after {
+tr.order-committed-row.is-cancelling > th::after,
+tr.order-committed-row.is-cancelling > td::after {
   content: "";
   position: absolute;
   left: 0;
   right: 0;
   top: 50%;
   height: 1px;
-  background: rgba(107, 114, 128, 0.72);
+  background: rgba(107, 114, 128, 0.78);
   pointer-events: none;
-  z-index: 2;
+  z-index: 4;
+}
+
+.dg-cancel-partial-badge {
+  display: inline-block;
+  margin-left: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--mt-warn-ink, #7a4f00);
+  white-space: nowrap;
 }
 
 .dg-cancelled-row:not(.is-restoring) td {
