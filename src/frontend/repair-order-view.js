@@ -3487,25 +3487,45 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     );
   };
 
+  const roundCashTotal = (amount) => {
+    const val = Number(amount) || 0;
+    if (val <= 0) return 0;
+    const step = val <= 200 ? 10 : 50;
+    return Math.max(10, step * Math.floor(val / step + 0.5));
+  };
+
   const computeDisplayFinancials = (view) => {
-    const { card, data, editor } = view;
+    const { card, data, editor, documentType } = view;
     if (editor?.isAdmin && (editor.hasItemChanges() || editor.isHeaderVatChanged?.())) {
       const live = editor.computeLiveTotals();
       const origTotal = Number(data.total) || 0;
       const delta = live.grandTotal - origTotal;
       const shiftMoney = (val) => (val == null ? val : Math.max(0, Math.round((val + delta) * 100) / 100));
+      const isLegal = documentType === "order" || Boolean(card.counterpartyName) || card.isLegalEntity === true;
+      const shouldRoundCash = !isLegal && live.goodsTotal > 0;
+      const rawCashTotal = shiftMoney(data.cashTotal);
+      const nextCashTotal = rawCashTotal == null
+        ? rawCashTotal
+        : (shouldRoundCash ? roundCashTotal(rawCashTotal) : rawCashTotal);
+      const rawCardTotal = shiftMoney(data.cardTotal);
+      const nextCardTotal = rawCardTotal != null && nextCashTotal != null && !isLegal
+        ? Math.max(rawCardTotal, nextCashTotal)
+        : rawCardTotal;
+      const nextTotal = data.cashPayment && shouldRoundCash
+        ? roundCashTotal(live.grandTotal)
+        : live.grandTotal;
       const paid = data.paidAmount ?? (card.amountDue > 0 ? origTotal - card.amountDue : undefined);
       const liveCard = {
         ...card,
         amountDue: paid !== undefined
-          ? Math.max(0, Math.round(live.grandTotal * 100) - Math.round(paid * 100)) / 100
+          ? Math.max(0, Math.round(nextTotal * 100) - Math.round(paid * 100)) / 100
           : card.amountDue,
       };
       const liveData = {
         ...data,
-        total: live.grandTotal,
-        cashTotal: shiftMoney(data.cashTotal),
-        cardTotal: shiftMoney(data.cardTotal),
+        total: nextTotal,
+        cashTotal: data.cashPayment ? nextTotal : nextCashTotal,
+        cardTotal: !data.cashPayment ? (nextCardTotal ?? nextTotal) : nextCardTotal,
         discountAmount: live.discountAmount,
         discountPercent: live.discountPercent,
       };
