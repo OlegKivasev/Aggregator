@@ -2328,16 +2328,8 @@ export function bootstrapReceipts(section) {
     },
     async openCustomerReturnFromOrder(baseDocumentId) {
       if (!baseDocumentId) return;
-      document.dispatchEvent(new CustomEvent("dw-open-function", { detail: { key: "receipts" } }));
-      if (section.hidden) {
-        document.getElementById("receipts-function-tab")?.click();
-      }
-      status.textContent = "Подготовка возврата от покупателя в 1С…";
-      status.dataset.tone = "loading";
       try {
         const prepared = await api(false, { operation: "returnPrepare", baseDocumentId });
-        status.textContent = "";
-        delete status.dataset.tone;
         edit({
           documentId: "",
           version: "",
@@ -2348,9 +2340,13 @@ export function bootstrapReceipts(section) {
             editable: true,
           },
         });
+        document.dispatchEvent(new CustomEvent("dw-open-function", {
+          detail: { key: "receipts", skipSectionRefresh: true },
+        }));
+        if (section.hidden) {
+          document.getElementById("receipts-function-tab")?.click();
+        }
       } catch (error) {
-        status.textContent = error.message || "Не удалось подготовить возврат от покупателя.";
-        status.dataset.tone = "error";
         await dgConfirmDialog({
           title: "Возврат от покупателя",
           text: error.message || "Не удалось подготовить возврат от покупателя.",
