@@ -469,29 +469,43 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         : []),
     );
 
-    const tableWrap = dgNode("div", undefined, "dg-cancelled-section__table-wrap");
-    const table = dgNode("table", undefined, "dg-cancelled-table");
+    const tableWrap = dgNode("div", undefined, "repair-order-table-host dg-scroll dg-doc-scroll dg-cancelled-section__table-wrap");
+    const table = dgNode("table", undefined, "repair-order-table dg-table dg-table--editor dg-cancelled-table");
     const thead = dgNode("thead");
     const headTr = dgNode("tr");
-    for (const h of ["Номенклатура / Работа", "Артикул", "Кол-во", "Цена", "Сумма", "Причина отмены", ""]) {
-      headTr.append(dgNode("th", h));
+    const cols = [
+      { label: "№", cls: "repair-order-numeric dg-ro-line-col" },
+      { label: "Наименование", cls: "" },
+      { label: "Артикул", cls: "" },
+      { label: "Кол-во", cls: "repair-order-numeric" },
+      { label: "Цена", cls: "repair-order-numeric" },
+      { label: "Сумма", cls: "repair-order-numeric" },
+      { label: "Причина отмены", cls: "" },
+      { label: "", cls: "dg-cancelled-row__actions" },
+    ];
+    for (const c of cols) {
+      headTr.append(dgNode("th", c.label, c.cls));
     }
     thead.append(headTr);
     const tbody = dgNode("tbody");
 
+    let rowIdx = 0;
     const buildRow = ({ name, article, quantity, price, total, isWork, reasonName, pending, restoring, onAction, actionLabel }) => {
+      rowIdx += 1;
       const tr = dgNode("tr", undefined, `dg-cancelled-row${pending ? " is-pending" : ""}${restoring ? " is-restoring" : ""}`);
-      const nameTd = dgNode("td", undefined, "dg-cancelled-row__name");
-      nameTd.append(
-        dgNode("span", name || missing, "dg-cancelled-row__strike"),
+      const numTd = dgNode("td", String(rowIdx), "repair-order-numeric dg-ro-line-col");
+      const nameTh = dgNode("th", undefined, "dg-cancelled-row__name");
+      nameTh.scope = "row";
+      nameTh.append(
+        dgNode("span", name || missing),
         ...(isWork ? [dgNode("span", "Работа", "dg-cancelled-row__tag")] : []),
         ...(pending ? [dgNode("span", "Не сохранено", "dg-cancelled-row__tag dg-cancelled-row__tag--pending")] : []),
         ...(restoring ? [dgNode("span", "Вернётся в заказ", "dg-cancelled-row__tag dg-cancelled-row__tag--restore")] : []),
       );
-      const artTd = dgNode("td", article || "", "dg-cancelled-row__strike");
-      const qtyTd = dgNode("td", number.format(quantity || 0), "dg-cancelled-row__num dg-cancelled-row__strike");
-      const priceTd = dgNode("td", money.format(price || 0), "dg-cancelled-row__num dg-cancelled-row__strike");
-      const totalTd = dgNode("td", money.format(total || 0), "dg-cancelled-row__num dg-cancelled-row__strike");
+      const artTd = dgNode("td", article || "");
+      const qtyTd = dgNode("td", number.format(quantity || 0), "repair-order-numeric");
+      const priceTd = dgNode("td", tableMoney.format(price || 0), "repair-order-numeric");
+      const totalTd = dgNode("td", tableMoney.format(total || 0), "repair-order-numeric");
       const reasonTd = dgNode("td", reasonName || "—", "dg-cancelled-row__reason");
       const actTd = dgNode("td", undefined, "dg-cancelled-row__actions");
       if (onAction && actionLabel) {
@@ -500,7 +514,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         btn.onclick = onAction;
         actTd.append(btn);
       }
-      tr.append(nameTd, artTd, qtyTd, priceTd, totalTd, reasonTd, actTd);
+      tr.append(numTd, nameTh, artTd, qtyTd, priceTd, totalTd, reasonTd, actTd);
       return tr;
     };
 

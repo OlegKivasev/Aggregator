@@ -2839,34 +2839,10 @@ html.desktop-workspace .repair-order-table.has-custom-col-widths .repair-order-l
 .dg-cancelled-table {
   width: 100%;
   min-width: 0;
-  border-collapse: collapse;
-  font-size: 12.5px;
 }
 
-.dg-cancelled-table th {
-  text-align: left;
-  padding: 6px 8px;
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--dg-ink-muted, #5c6672);
-  background: var(--dg-surface, #f1f4f8);
-  border-bottom: 1px solid var(--dg-line, #dde5ee);
-  white-space: nowrap;
-}
-
-.dg-cancelled-table td {
-  padding: 6px 8px;
-  border-bottom: 1px solid var(--dg-line, #edf2f7);
-  vertical-align: middle;
-}
-
-.dg-cancelled-row__strike {
-  text-decoration: line-through;
-  color: var(--dg-ink-muted, #6b7280);
-}
-
-.dg-cancelled-row.is-restoring .dg-cancelled-row__strike {
-  text-decoration: none;
+.dg-cancelled-row.is-restoring th,
+.dg-cancelled-row.is-restoring td {
   color: var(--dg-primary, var(--accent, #165b49));
 }
 
@@ -2874,10 +2850,10 @@ html.desktop-workspace .repair-order-table.has-custom-col-widths .repair-order-l
   background: var(--mt-warn-bg, #fff9eb);
 }
 
-.dg-cancelled-row__num {
+.dg-cancelled-row__actions {
   text-align: right;
   white-space: nowrap;
-  font-variant-numeric: tabular-nums;
+  width: 1%;
 }
 
 .dg-cancelled-row__tag {
@@ -2965,25 +2941,4 @@ tr.order-committed-row.is-cancelling > td::after {
   font-weight: 600;
   color: var(--mt-warn-ink, #7a4f00);
   white-space: nowrap;
-}
-
-.dg-cancelled-row:not(.is-restoring) td {
-  position: relative;
-  color: var(--dg-ink-muted, #6b7280);
-}
-
-.dg-cancelled-row:not(.is-restoring) td:not(.dg-cancelled-row__actions)::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 50%;
-  height: 1px;
-  background: rgba(107, 114, 128, 0.72);
-  pointer-events: none;
-  z-index: 2;
-}
-
-.dg-cancelled-row__strike {
-  text-decoration: none;
 }
