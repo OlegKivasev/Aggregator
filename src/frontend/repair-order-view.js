@@ -2302,7 +2302,24 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
           label: "Переименовать / редактировать товар",
           icon: ICONS.pencil,
           kbd: "F2",
-          run: () => openQuickEditProductDialog({ id: row.productId, name: row.name, article: row.article || "" }),
+          run: () => openQuickEditProductDialog({
+            id: row.productId,
+            name: row.name,
+            article: row.article || "",
+            isService: false,
+          }),
+        });
+      }
+      if (panelItemType === "work" && row.productId && canQuickEditNomenclature()) {
+        items.push({
+          label: "Переименовать услугу",
+          icon: ICONS.pencil,
+          kbd: "F2",
+          run: () => openQuickEditProductDialog({
+            id: row.productId,
+            name: row.name,
+            isService: true,
+          }),
         });
       }
       if (panelItemType === "goods" && row.article && !current.data?.hideArticles && productPricing?.available()) {
@@ -4989,30 +5006,78 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     const suspended = suspendedOrders.get(docId);
     if (suspended) suspended.stale = true;
   });
+  const applyNomenclatureUpdateToView = (view, updated) => {
+    if (!view || !updated?.id) return false;
+    let changed = false;
+    const isService = Boolean(updated.isService);
+    const patchRowList = (list, isWorkList) => {
+      if (!Array.isArray(list)) return;
+      for (const row of list) {
+        if (row?.productId !== updated.id) continue;
+        if (typeof updated.name === "string" && updated.name && row.name !== updated.name) {
+          row.name = updated.name;
+          changed = true;
+        }
+        if (!isWorkList && !isService && typeof updated.article === "string" && row.article !== updated.article) {
+          row.article = updated.article;
+          changed = true;
+        }
+      }
+    };
+    if (view.data) {
+      patchRowList(view.data.goods, false);
+      patchRowList(view.data.work, true);
+      patchRowList(view.data.cancelledGoods, false);
+      patchRowList(view.data.undistributed, false);
+    }
+    if (view.editor?.applyNomenclatureUpdate?.(updated)) {
+      changed = true;
+    }
+    if (changed && current === view && dialog.open && !dialog.closest("[hidden]")) {
+      paintBody(view);
+    }
+    return changed;
+  };
+  document.addEventListener("aggregator-nomenclature-updated", (event) => {
+    const updated = event?.detail;
+    if (!updated?.id) return;
+    if (current) applyNomenclatureUpdateToView(current, updated);
+    for (const view of suspendedOrders.values()) {
+      applyNomenclatureUpdateToView(view, updated);
+    }
+  });
   document.addEventListener("keydown", (event) => {
-    if (!dialog.open || !current?.editor?.canEdit) return;
+    if (!dialog.open || !current) return;
     if (dialog.closest("[hidden]")) return;
     if (event.ctrlKey || event.metaKey || event.altKey) return;
+
+    if (event.key === "F2" && canQuickEditNomenclature()) {
+      const activeEl = document.activeElement;
+      if (activeEl && activeEl.matches('input, textarea, select, [contenteditable="true"]')) return;
+      const targetRow = dialog.querySelector(".repair-order-table tbody tr.order-committed-row:hover")
+        || dialog.querySelector(".repair-order-table tbody tr.order-inline-row:hover")
+        || dialog.querySelector(".repair-order-table tbody tr.order-committed-row.is-selected");
+      const productId = targetRow?.dataset?.orderProductId;
+      if (productId) {
+        event.preventDefault();
+        event.stopPropagation();
+        const isWorkRow = targetRow.dataset.orderItemType === "work";
+        openQuickEditProductDialog({
+          id: productId,
+          name: targetRow.dataset.orderProductName || "",
+          article: isWorkRow ? "" : (targetRow.dataset.orderProductArticle || ""),
+          isService: isWorkRow,
+        });
+      }
+      return;
+    }
+
+    if (!current.editor?.canEdit) return;
 
     if (event.key === "Escape") {
       if (current.closeUndistCellEditor?.() || current.editor.exitRowEdit()) {
         event.preventDefault();
         event.stopPropagation();
-      }
-      return;
-    }
-
-    if (event.key === "F2" && canQuickEditNomenclature()) {
-      const hoveredRow = dialog.querySelector(".repair-order-table tbody tr.order-committed-row:hover");
-      const productId = hoveredRow?.dataset?.orderProductId;
-      if (productId) {
-        event.preventDefault();
-        event.stopPropagation();
-        openQuickEditProductDialog({
-          id: productId,
-          name: hoveredRow.dataset.orderProductName || "",
-          article: hoveredRow.dataset.orderProductArticle || "",
-        });
       }
       return;
     }

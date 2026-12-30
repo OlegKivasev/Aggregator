@@ -1376,18 +1376,31 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
               },
             });
           }
-          if (activeLinesTab !== "works" && rowObj.productId && canQuickEditNomenclature()) {
+          if (rowObj.productId && canQuickEditNomenclature()) {
+            const isWorkRow = activeLinesTab === "works";
             ctxItems.push({
-              label: "Переименовать / редактировать товар",
+              label: isWorkRow ? "Переименовать услугу" : "Переименовать / редактировать товар",
               icon: ICONS.pencil,
               kbd: "F2",
               run: () => openQuickEditProductDialog(
-                { id: rowObj.productId, name: rowObj.product || "", article: rowObj.article || "" },
+                {
+                  id: rowObj.productId,
+                  name: rowObj.product || "",
+                  article: isWorkRow ? "" : (rowObj.article || ""),
+                  isService: isWorkRow,
+                },
                 {
                   onUpdated(updated) {
                     if (!updated) return;
-                    if (updated.name) rowObj.product = updated.name;
-                    if (updated.article !== undefined) rowObj.article = updated.article;
+                    for (const list of [state.goods, state.works]) {
+                      if (!Array.isArray(list)) continue;
+                      const isWorksList = list === state.works;
+                      for (const r of list) {
+                        if (r?.productId !== updated.id) continue;
+                        if (updated.name) r.product = updated.name;
+                        if (!isWorksList && !updated.isService && updated.article !== undefined) r.article = updated.article;
+                      }
+                    }
                     renderRows();
                   },
                 },

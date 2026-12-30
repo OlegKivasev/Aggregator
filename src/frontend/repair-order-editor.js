@@ -2320,6 +2320,7 @@ export function createOrderEditorController({
       tr.setAttribute("role", "row");
       tr.dataset.inlineNewId = row.localId;
       tr.dataset.existsInBase = String(row.existsInBase);
+      tr.dataset.orderItemType = panelItemType;
       if (row.productId) tr.dataset.orderProductId = row.productId;
 
       if (row.editingSearch) {
@@ -4896,6 +4897,7 @@ export function createOrderEditorController({
     const tr = el("tr", undefined, "order-committed-row");
     tr.setAttribute("role", "row");
     tr.dataset.committedRowKey = key;
+    tr.dataset.orderItemType = panelItemType;
     const effRowProductId = (patch?.changedProduct && patch?.productId) ? patch.productId : row.productId;
     if (effRowProductId) tr.dataset.orderProductId = effRowProductId;
     if (row.name) tr.dataset.orderProductName = row.name;
@@ -7011,6 +7013,60 @@ export function createOrderEditorController({
         taxSettings = { ...taxSettings, ...nextTax };
         if (!silent) notify();
       }
+    },
+    applyNomenclatureUpdate: (updated) => {
+      if (!updated?.id) return false;
+      let changed = false;
+      const isService = Boolean(updated.isService);
+      for (const row of stagedNewRows) {
+        if (row.productId === updated.id) {
+          if (typeof updated.name === "string" && updated.name && row.name !== updated.name) {
+            row.name = updated.name;
+            changed = true;
+          }
+          if (!isService && row.itemType !== "work" && typeof updated.article === "string" && row.article !== updated.article) {
+            row.article = updated.article;
+            changed = true;
+          }
+        }
+      }
+      for (const patch of stagedCommittedUpdates.values()) {
+        if (patch.productId === updated.id) {
+          if (typeof updated.name === "string" && updated.name && patch.name !== updated.name) {
+            patch.name = updated.name;
+            changed = true;
+          }
+          if (!isService && patch.itemType !== "work" && typeof updated.article === "string" && patch.article !== updated.article) {
+            patch.article = updated.article;
+            changed = true;
+          }
+        }
+      }
+      for (const del of stagedCommittedDeletions.values()) {
+        if (del.productId === updated.id) {
+          if (typeof updated.name === "string" && updated.name && del.name !== updated.name) {
+            del.name = updated.name;
+            changed = true;
+          }
+          if (!isService && del.itemType !== "work" && typeof updated.article === "string" && del.article !== updated.article) {
+            del.article = updated.article;
+            changed = true;
+          }
+        }
+      }
+      for (const cancel of stagedCommittedCancellations.values()) {
+        if (cancel.productId === updated.id) {
+          if (typeof updated.name === "string" && updated.name && cancel.name !== updated.name) {
+            cancel.name = updated.name;
+            changed = true;
+          }
+          if (!isService && typeof updated.article === "string" && cancel.article !== updated.article) {
+            cancel.article = updated.article;
+            changed = true;
+          }
+        }
+      }
+      return changed;
     },
     exitRowEdit,
     destroy,

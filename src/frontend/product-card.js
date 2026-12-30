@@ -481,6 +481,20 @@ function createView() {
   document.addEventListener("aggregator-cart-changed", () => {
     if (current) syncCartBadge(current);
   });
+  document.addEventListener("aggregator-nomenclature-updated", (event) => {
+    const updated = event?.detail;
+    if (!updated?.id) return;
+    const applyToPage = (page, isActive) => {
+      if (!page?.product || page.product.id !== updated.id) return;
+      if (typeof updated.name === "string" && updated.name) page.product.name = updated.name;
+      if (!updated.isService && typeof updated.article === "string") page.product.article = updated.article;
+      if (isActive && dialog.open && !dialog.closest("[hidden]") && !hasAnyDraft(page)) {
+        void load(page);
+      }
+    };
+    if (current) applyToPage(current, true);
+    for (const page of suspendedPages.values()) applyToPage(page, false);
+  });
   const syncHeaderUtility = (page) => {
     syncCartBadge(page);
     const usePcMain = Boolean(page && page.pcView && page.activeView === "main" && document.documentElement.classList.contains("desktop-workspace"));

@@ -636,6 +636,25 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
       return true;
     },
   });
+  const updateProduct = (updated) => {
+    if (!updated?.id) return false;
+    const current = productsById.get(updated.id);
+    if (!current) return false;
+    if (typeof updated.name === "string" && updated.name) current.name = updated.name;
+    if (typeof updated.article === "string") current.article = updated.article;
+    if (typeof updated.brand === "string") current.brand = updated.brand;
+    if (updated.brandId !== undefined) current.brandId = updated.brandId;
+    if (typeof updated.category === "string") current.category = updated.category;
+    if (updated.categoryId !== undefined) current.categoryId = updated.categoryId;
+    for (let i = 0; i < chunks.length; i += 1) {
+      if (chunks[i].products.some((p) => p.id === updated.id)) {
+        rendered.delete(i);
+        break;
+      }
+    }
+    render(true);
+    return true;
+  };
   return {
     reset(price = false, query = "", salesCount = false, purchaseRecommendation = false, oilKeys = null, receiptsCount = false) {
       incomingPopover.close(); showPrice = price; showReceiptsCount = receiptsCount; showSalesCount = salesCount; showPurchaseRecommendation = purchaseRecommendation;
@@ -712,6 +731,7 @@ export function createStockTable(rows, before, after, selectionChanged = () => {
       paintSelection();
     },
     applyIncomingDelta,
+    updateProduct,
     sync() { render(); },
     navigate,
   };

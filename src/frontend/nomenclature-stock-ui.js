@@ -901,14 +901,7 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
     const targetProduct = selectedProducts[0] || (hoveredRow ? renderer.getProductById(hoveredRow.dataset.productId) : null);
     if (!targetProduct) return;
     event.preventDefault();
-    openQuickEditProductDialog(targetProduct, {
-      onUpdated() {
-        if (active && loaded) {
-          query = normalize(input.value);
-          restart();
-        }
-      },
-    });
+    openQuickEditProductDialog(targetProduct);
   });
   for (const button of menu.querySelectorAll("[data-nomenclature-mode]")) button.addEventListener("click", () => {
     const next = button.dataset.nomenclatureMode;
@@ -1047,7 +1040,17 @@ export function bootstrapNomenclatureStock({ productPricing } = {}) {
     query = normalize(input.value);
     restart({ preserveScrollTop: currentTop });
   };
-  document.addEventListener("aggregator-replacements-changed", () => {
+  document.addEventListener("aggregator-nomenclature-updated", (event) => {
+    const updated = event?.detail;
+    if (!updated?.id) return;
+    renderer.updateProduct?.(updated);
+  });
+  document.addEventListener("aggregator-replacements-changed", (event) => {
+    const detail = event?.detail;
+    if (detail?.source === "quick-edit") {
+      const hasCategoryFilter = Boolean(navigation.selected?.category);
+      if (!hasCategoryFilter) return;
+    }
     if (active && loaded && !document.hidden) {
       reloadPreservingScroll();
     } else if (!active) {

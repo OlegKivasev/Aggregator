@@ -34,6 +34,16 @@ async function loadCategoryRules(signal) {
   return cachedCategoryRules;
 }
 
+const SERVICE_NOMENCLATURE_TYPES = new Set(["service", "work", "operation", "workKind"]);
+
+export function isServiceNomenclature(product) {
+  if (!product || typeof product !== "object") return false;
+  if (product.isService === true || product.service === true) return true;
+  if (product.itemType === "work" || product.itemType === "service") return true;
+  if (typeof product.type === "string" && SERVICE_NOMENCLATURE_TYPES.has(product.type)) return true;
+  return false;
+}
+
 export function canQuickEditNomenclature() {
   const auth = window.aggregatorAuthState;
   if (auth?.enabled) {
@@ -65,7 +75,7 @@ function createQuickEditDialog() {
           <span>Наименование</span>
           <input type="text" id="nqe-name" maxlength="500" autocomplete="off" required />
         </label>
-        <div class="nomenclature-quick-edit-row">
+        <div class="nomenclature-quick-edit-row" data-nqe-product-only>
           <label class="nomenclature-quick-edit-field">
             <span>Артикул</span>
             <input type="text" id="nqe-article" maxlength="100" autocomplete="off" />
@@ -76,7 +86,7 @@ function createQuickEditDialog() {
             <p class="nomenclature-quick-edit-hint" id="nqe-category-hint"></p>
           </div>
         </div>
-        <div class="nomenclature-quick-edit-field">
+        <div class="nomenclature-quick-edit-field" data-nqe-product-only>
           <span>Бренд</span>
           <div class="nomenclature-quick-edit-brand-row">
             <input type="search" id="nqe-brand" maxlength="150" placeholder="Начните вводить бренд…" autocomplete="off" />
@@ -96,6 +106,8 @@ function createQuickEditDialog() {
   document.body.append(dialog);
 
   const form = dialog.querySelector("#nomenclature-quick-edit-form");
+  const titleEl = dialog.querySelector("#nomenclature-quick-edit-title");
+  const productOnlyEls = [...dialog.querySelectorAll("[data-nqe-product-only]")];
   const closeBtn = dialog.querySelector(".nomenclature-quick-edit-close");
   const nameInput = dialog.querySelector("#nqe-name");
   const articleInput = dialog.querySelector("#nqe-article");
@@ -111,7 +123,10 @@ function createQuickEditDialog() {
   const showToast = createCartToast(document.body);
 
   let currentProductId = "";
+  let currentItemType = "";
   let currentOnUpdated = null;
+  let loadedCard = null;
+  let isServiceMode = false;
   let selectedBrandId = null;
   let selectedBrandName = "";
   let selectedCategoryId = "";
@@ -153,6 +168,7 @@ function createQuickEditDialog() {
   categoryHost.append(categoryCombo.el);
 
   const applyAutoCategoryByName = ({ force = false } = {}) => {
+    if (isServiceMode) return null;
     if (!force && userPickedCategoryManually) return null;
     if (!activeCategoryRules.length) return null;
     const matched = matchCategoryByName(nameInput.value, activeCategoryRules);
@@ -193,6 +209,23 @@ function createQuickEditDialog() {
     },
   });
   brandList.after(brandCreator.triggerButton, brandCreator.panel);
+
+  const applyServiceMode = (nextIsService) => {
+    isServiceMode = Boolean(nextIsService);
+    dialog.dataset.itemKind = isServiceMode ? "service" : "product";
+    titleEl.textContent = isServiceMode ? "Быстрое изменение услуги" : "Быстрое изменение номенклатуры";
+    for (const el of productOnlyEls) {
+      el.hidden = isServiceMode;
+    }
+    if (isServiceMode) {
+      categoryCombo.close();
+      categoryHint.textContent = "";
+      autoChangedCategoryName = "";
+      brandList.replaceChildren();
+      brandStatus.textContent = "";
+      brandCreator.reset();
+    }
+  };
 
   const setBusy = (busy) => {
     saving = busy;
@@ -323,12 +356,12 @@ function createQuickEditDialog() {
     const name = nameInput.value.trim();
     const article = articleInput.value.trim();
     if (!name) {
-      statusEl.textContent = "Укажите наименование товара.";
+      statusEl.textContent = isServiceMode ? "Укажите наименование услуги." : "Укажите наименование товара.";
       statusEl.dataset.tone = "error";
       nameInput.focus();
       return;
     }
-    if (categoryCombo.getInputValue().trim() && !selectedCategoryId) {
+    if (!isServiceMode && categoryCombo.getInputValue().trim() && !selectedCategoryId) {
       statusEl.textContent = "Выберите категорию из списка или очистите поле категории.";
       statusEl.dataset.tone = "error";
       categoryCombo.input.focus();
@@ -336,50 +369,68 @@ function createQuickEditDialog() {
     }
     loadController?.abort();
     setBusy(true);
-    statusEl.textContent = "Проверяем категорию и сохраняем в 1С…";
+    statusEl.textContent = isServiceMode ? "Сохраняем услугу в 1С…" : "Проверяем категорию и сохраняем в 1С…";
     delete statusEl.dataset.tone;
     try {
-      if (!userPickedCategoryManually) {
+      if (!isServiceMode && !userPickedCategoryManually) {
         if (!rulesLoaded) {
           activeCategoryRules = await loadCategoryRules(AbortSignal.timeout(10_000)).catch(() => cachedCategoryRules || []);
           rulesLoaded = true;
         }
         applyAutoCategoryByName({ force: true });
       }
-      const nextCategoryId = selectedCategoryId || null;
-      const nextCategoryName = selectedCategoryId ? selectedCategoryName : "";
-      const res = await fetch(`/api/nomenclature/products/${encodeURIComponent(currentProductId)}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      const nextCategoryId = isServiceMode ? (loadedCard?.categoryId ?? null) : (selectedCategoryId || null);
+      const nextCategoryName = isServiceMode ? (loadedCard?.category ?? "") : (selectedCategoryId ? selectedCategoryName : "");
+      const requestBody = isServiceMode
+        ? {
+          name,
+          article: loadedCard?.article ?? "",
+          brandId: loadedCard?.brandId ?? null,
+          categoryId: nextCategoryId,
+          applyNameToReplacements: false,
+        }
+        : {
           name,
           article,
           brandId: selectedBrandId,
           categoryId: nextCategoryId,
           applyNameToReplacements: false,
-        }),
+        };
+      const res = await fetch(`/api/nomenclature/products/${encodeURIComponent(currentProductId)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(requestBody),
         signal: AbortSignal.timeout(35_000),
       });
       const payload = await res.json().catch(() => null);
       if (!res.ok) {
         throw new Error(typeof payload?.message === "string" ? payload.message : "Не удалось сохранить изменения в 1С.");
       }
+      const updated = {
+        id: currentProductId,
+        type: currentItemType || (isServiceMode ? "service" : "stock"),
+        isService: isServiceMode,
+        name: payload?.name ?? name,
+        article: payload?.article ?? requestBody.article,
+        brandId: payload?.brandId ?? requestBody.brandId,
+        brand: payload?.brand ?? (isServiceMode ? (loadedCard?.brand ?? "") : selectedBrandName),
+        categoryId: payload?.categoryId ?? nextCategoryId,
+        category: payload?.category ?? nextCategoryName,
+        source: "quick-edit",
+      };
       setBusy(false);
       if (dialog.open) dialog.close();
       showToast(
-        autoChangedCategoryName ? `Номенклатура сохранена (категория: ${autoChangedCategoryName})` : "Номенклатура сохранена",
+        isServiceMode
+          ? "Услуга сохранена"
+          : autoChangedCategoryName
+            ? `Номенклатура сохранена (категория: ${autoChangedCategoryName})`
+            : "Номенклатура сохранена",
         false,
       );
-      currentOnUpdated?.({
-        id: currentProductId,
-        name: payload?.name ?? name,
-        article: payload?.article ?? article,
-        brandId: payload?.brandId ?? selectedBrandId,
-        brand: payload?.brand ?? selectedBrandName,
-        categoryId: payload?.categoryId ?? nextCategoryId,
-        category: payload?.category ?? nextCategoryName,
-      });
-      document.dispatchEvent(new CustomEvent("aggregator-replacements-changed"));
+      currentOnUpdated?.(updated);
+      document.dispatchEvent(new CustomEvent("aggregator-nomenclature-updated", { detail: updated }));
+      document.dispatchEvent(new CustomEvent("aggregator-replacements-changed", { detail: updated }));
     } catch (error) {
       setBusy(false);
       statusEl.textContent = error instanceof Error ? error.message : "Не удалось сохранить изменения в 1С.";
@@ -394,10 +445,13 @@ function createQuickEditDialog() {
       brandController?.abort();
       window.clearTimeout(brandTimer);
 
+      const initialIsService = isServiceNomenclature(product);
       currentProductId = product.id;
+      currentItemType = typeof product.type === "string" ? product.type : (initialIsService ? "service" : "");
       currentOnUpdated = onUpdated || null;
-      selectedBrandId = product.brandId || null;
-      selectedBrandName = product.brand || "";
+      loadedCard = null;
+      selectedBrandId = initialIsService ? null : (product.brandId || null);
+      selectedBrandName = initialIsService ? "" : (product.brand || "");
       activeCategoryRules = cachedCategoryRules || [];
       rulesLoaded = Boolean(cachedCategoryRules);
       categoriesLoaded = Boolean(cachedCategories);
@@ -407,13 +461,14 @@ function createQuickEditDialog() {
       categoryHint.textContent = "";
 
       nameInput.value = product.name || "";
-      articleInput.value = product.article || "";
+      articleInput.value = initialIsService ? "" : (product.article || "");
       brandInput.value = selectedBrandName;
       brandClear.hidden = !selectedBrandId && !selectedBrandName;
       brandList.replaceChildren();
       brandCreator.reset();
       brandStatus.textContent = selectedBrandName ? `Текущий бренд: ${selectedBrandName}` : "";
-      paintCategories(cachedCategories || [], product.categoryId || "", product.category || "");
+      paintCategories(cachedCategories || [], initialIsService ? "" : (product.categoryId || ""), initialIsService ? "" : (product.category || ""));
+      applyServiceMode(initialIsService);
       statusEl.textContent = "Загружаем реквизиты из 1С…";
       delete statusEl.dataset.tone;
       setBusy(false);
@@ -432,14 +487,38 @@ function createQuickEditDialog() {
         fetch(`/api/nomenclature/products/${encodeURIComponent(product.id)}`, { cache: "no-store", signal })
           .then((r) => r.json().then((data) => ({ ok: r.ok, data })))
           .catch(() => ({ ok: false, data: null })),
-        loadCategories(signal).catch(() => cachedCategories || []),
-        loadCategoryRules(signal).catch(() => cachedCategoryRules || []),
-      ]).then(([cardRes, categories, rules]) => {
+        initialIsService ? Promise.resolve(cachedCategories || []) : loadCategories(signal).catch(() => cachedCategories || []),
+        initialIsService ? Promise.resolve(cachedCategoryRules || []) : loadCategoryRules(signal).catch(() => cachedCategoryRules || []),
+      ]).then(async ([cardRes, categories, rules]) => {
         if (ctrl.signal.aborted || !dialog.open) return;
-        categoriesLoaded = Boolean(cachedCategories);
-        activeCategoryRules = Array.isArray(rules) ? rules : [];
-        rulesLoaded = Boolean(cachedCategoryRules);
         const card = cardRes.ok ? cardRes.data : null;
+        loadedCard = card;
+        if (card?.type) {
+          currentItemType = card.type;
+          applyServiceMode(isServiceNomenclature({ type: card.type }));
+        }
+        if (isServiceMode) {
+          if (card) {
+            if (!userEditedName && nameInput.value === (product.name || "")) nameInput.value = card.name || nameInput.value;
+            statusEl.textContent = "";
+          } else {
+            statusEl.textContent = "Не удалось догрузить реквизиты услуги из 1С.";
+            statusEl.dataset.tone = "error";
+          }
+          return;
+        }
+        let resolvedCategories = categories;
+        let resolvedRules = rules;
+        if (initialIsService && (!cachedCategories || !cachedCategoryRules)) {
+          [resolvedCategories, resolvedRules] = await Promise.all([
+            loadCategories(signal).catch(() => cachedCategories || []),
+            loadCategoryRules(signal).catch(() => cachedCategoryRules || []),
+          ]);
+          if (ctrl.signal.aborted || !dialog.open) return;
+        }
+        categoriesLoaded = Boolean(cachedCategories);
+        activeCategoryRules = Array.isArray(resolvedRules) ? resolvedRules : [];
+        rulesLoaded = Boolean(cachedCategoryRules);
         if (card) {
           // Only overwrite name/article if user hasn't started typing yet
           if (!userEditedName && nameInput.value === (product.name || "")) nameInput.value = card.name || nameInput.value;
@@ -451,7 +530,7 @@ function createQuickEditDialog() {
           brandStatus.textContent = selectedBrandName ? `Текущий бренд: ${selectedBrandName}` : "Бренд не указан";
           const preferredCatId = userPickedCategoryManually ? selectedCategoryId : (card.categoryId || "");
           const preferredCatName = userPickedCategoryManually ? selectedCategoryName : (card.category || "");
-          paintCategories(categories, preferredCatId, preferredCatName);
+          paintCategories(resolvedCategories, preferredCatId, preferredCatName);
           if (userEditedName && !userPickedCategoryManually) {
             applyAutoCategoryByName();
           }
@@ -459,7 +538,7 @@ function createQuickEditDialog() {
         } else {
           const preferredCatId = userPickedCategoryManually ? selectedCategoryId : (product.categoryId || "");
           const preferredCatName = userPickedCategoryManually ? selectedCategoryName : (product.category || "");
-          paintCategories(categories, preferredCatId, preferredCatName);
+          paintCategories(resolvedCategories, preferredCatId, preferredCatName);
           if (userEditedName && !userPickedCategoryManually) {
             applyAutoCategoryByName();
           }
