@@ -449,7 +449,8 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
 
   const renderCancelledRowsSection = (view, data, editor) => {
     if (!cancelledHost) return;
-    const savedCancelled = Array.isArray(data?.cancelledItems) ? data.cancelledItems : [];
+    const savedCancelled = (Array.isArray(data?.cancelledItems) ? data.cancelledItems : [])
+      .filter((item) => !editor?.isCancelledRestoring?.(item.lineNumber));
     const stagedCancelled = editor?.getStagedCancellations?.() || [];
     const totalCount = savedCancelled.length + stagedCancelled.length;
     if (totalCount === 0) {

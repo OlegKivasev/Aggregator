@@ -3755,6 +3755,53 @@ export function createOrderEditorController({
       }
     }
 
+    // 3. Staged restored rows from ОтмененныеЗапасы (moved up into active table immediately on «Вернуть в заказ»)
+    for (const item of stagedCancelledRestores.values()) {
+      const itemType = item.isWork ? "work" : "goods";
+      if (documentType !== "order" && itemType !== panelItemType) continue;
+      if (needle && !`${item.name || ""} ${item.article || ""}`.toLocaleLowerCase("ru-RU").includes(needle)) continue;
+      const tr = el("tr", undefined, "order-inline-row is-restored-cancelled");
+      tr.setAttribute("role", "row");
+      const qtyVal = Number(item.quantity) || 1;
+      const priceVal = Number(item.price) || 0;
+      const totalVal = Math.round(priceVal * qtyVal * (item.isWork && item.multiplier > 0 ? item.multiplier : 1) * 100) / 100;
+      columnSpecs.forEach((col, index) => {
+        if (col.key === "line") {
+          tr.append(buildCell(col, index, "+"));
+        } else if (col.key === "name") {
+          const wrap = el("span", undefined, "dg-restored-name");
+          wrap.append(el("span", item.name || "—"), el("span", "Возвращён", "dg-cancelled-row__tag dg-cancelled-row__tag--restore"));
+          tr.append(buildCell(col, index, wrap));
+        } else if (col.key === "article") {
+          tr.append(buildCell(col, index, item.article || ""));
+        } else if (col.key === "quantity" || col.key === "multiplier") {
+          tr.append(buildCell(col, index, numberFmt.format(item.isWork && col.key === "multiplier" ? (item.multiplier || 1) : qtyVal)));
+        } else if (col.key === "price") {
+          tr.append(buildCell(col, index, tableMoneyFmt.format(priceVal)));
+        } else if (col.key === "sum" || col.key === "total") {
+          tr.append(buildCell(col, index, tableMoneyFmt.format(totalVal)));
+        } else if (col.key === "performer") {
+          tr.append(buildCell(col, index, item.performer || ""));
+        } else if (col.key === "cancelled") {
+          const cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.checked = false;
+          cb.setAttribute("aria-label", "Отменён");
+          cb.title = "Вернуть обратно в отменённые";
+          cb.onclick = (event) => event.stopPropagation();
+          cb.onchange = () => {
+            clearFeedback();
+            stagedCancelledRestores.delete(item.lineNumber);
+            notify();
+          };
+          tr.append(buildCell(col, index, cb));
+        } else {
+          tr.append(buildCell(col, index, ""));
+        }
+      });
+      frag.append(tr);
+    }
+
     return frag;
   };
 
@@ -4328,6 +4375,12 @@ export function createOrderEditorController({
       discountableCount += 1;
     }
 
+    for (const item of stagedCancelledRestores.values()) {
+      if (item.isWork && documentType !== "order") continue;
+      const lineTotal = Math.round((Number(item.price) || 0) * (Number(item.quantity) || 0) * 100) / 100;
+      goodsNetTotal = Math.round((goodsNetTotal + lineTotal) * 100) / 100;
+    }
+
     const totalDiscountPercent = discountableGross > 0
       ? Math.round((totalDiscountAmount / discountableGross) * 10000) / 100
       : 0;
@@ -4360,6 +4413,12 @@ export function createOrderEditorController({
         const newRate = resolveRowVat(row).rate;
         workNetTotal = Math.round((workNetTotal + grossTotal(Math.round(row.quantity * row.price * 100) / 100, newRate)) * 100) / 100;
       }
+    }
+    for (const item of stagedCancelledRestores.values()) {
+      if (!item.isWork || documentType === "order") continue;
+      const mult = (Number(item.quantity) || 1) * (Number(item.multiplier) > 0 ? Number(item.multiplier) : 1);
+      const lineTotal = Math.round((Number(item.price) || 0) * mult * 100) / 100;
+      workNetTotal = Math.round((workNetTotal + lineTotal) * 100) / 100;
     }
     return {
       goodsTotal: goodsSummary.goodsNetTotal,

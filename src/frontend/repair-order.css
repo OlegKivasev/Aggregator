@@ -2942,3 +2942,7 @@ tr.order-committed-row.is-cancelling > td::after {
   color: var(--mt-warn-ink, #7a4f00);
   white-space: nowrap;
 }
+
+tr.order-inline-row.is-restored-cancelled {
+  background: #f0fdf4;
+}
