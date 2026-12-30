@@ -2034,6 +2034,9 @@ export function exitDesktopRelatedDocHost() {
 export function openNewReceiptFromDraft(receiptDraft) {
   return desktopReceiptsBridge?.openReceiptFromDraft?.(receiptDraft);
 }
+export function openCustomerReturnFromOrder(baseDocumentId, options = {}) {
+  return desktopReceiptsBridge?.openCustomerReturnFromOrder?.(baseDocumentId, options);
+}
 export function openReceiptDocument(receiptId) {
   return desktopReceiptsBridge?.openReceiptById?.(receiptId);
 }
@@ -2322,6 +2325,39 @@ export function bootstrapReceipts(section) {
           rows: normalizedRows,
         },
       });
+    },
+    async openCustomerReturnFromOrder(baseDocumentId) {
+      if (!baseDocumentId) return;
+      document.dispatchEvent(new CustomEvent("dw-open-function", { detail: { key: "receipts" } }));
+      if (section.hidden) {
+        document.getElementById("receipts-function-tab")?.click();
+      }
+      status.textContent = "Подготовка возврата от покупателя в 1С…";
+      status.dataset.tone = "loading";
+      try {
+        const prepared = await api(false, { operation: "returnPrepare", baseDocumentId });
+        status.textContent = "";
+        delete status.dataset.tone;
+        edit({
+          documentId: "",
+          version: "",
+          document: {
+            ...prepared.document,
+            operationKind: "customerReturn",
+            operationName: prepared.document?.operationName || "Возврат от покупателя",
+            editable: true,
+          },
+        });
+      } catch (error) {
+        status.textContent = error.message || "Не удалось подготовить возврат от покупателя.";
+        status.dataset.tone = "error";
+        await dgConfirmDialog({
+          title: "Возврат от покупателя",
+          text: error.message || "Не удалось подготовить возврат от покупателя.",
+          confirmLabel: "Понятно",
+          alertOnly: true,
+        });
+      }
     },
     openReceiptById(receiptId) {
       if (!receiptId) return;
@@ -3545,13 +3581,24 @@ export function bootstrapReceipts(section) {
       else void closeTab(targetKey, false);
     };
 
-    const docHeading = node("h3", saved.documentId ? `Приходная накладная № ${model.number}` : "Новая приходная накладная", "dg-doc-title");
+    const isCustomerReturn = model.operationKind === "customerReturn"
+      || /возврат от покупателя/iu.test(model.operationName || "");
+    const docHeading = node(
+      "h3",
+      saved.documentId
+        ? `${isCustomerReturn ? "Возврат от покупателя" : "Приходная накладная"} № ${model.number}`
+        : (isCustomerReturn ? "Новый возврат от покупателя" : "Новая приходная накладная"),
+      "dg-doc-title",
+    );
     const statusPill = node(
       "span",
       saved.documentId ? (model.posted ? "Проведена" : "Не проведена") : "Новый документ",
       saved.documentId ? (model.posted ? "dg-pill dg-pill--posted" : "dg-pill dg-pill--draft") : "dg-pill dg-pill--new",
     );
     cmdLeft.append(backBtn, docHeading, statusPill);
+    if (isCustomerReturn && model.baseOrderTitle) {
+      cmdLeft.append(node("span", `Основание: ${model.baseOrderTitle}`, "dg-pill dg-pill--draft"));
+    }
     if (!model.editable) {
       cmdLeft.append(node("span", "Только просмотр", "dg-pill dg-pill--readonly"));
     }
@@ -6135,7 +6182,7 @@ export function bootstrapReceipts(section) {
           return;
         }
       }
-      if (action !== "Записать") {
+      if (!isCustomerReturn && action !== "Записать") {
         const hasFiles = await checkHasReceiptFiles();
         if (!hasFiles) {
           const scanned = await dgConfirmDialog({
@@ -6151,7 +6198,8 @@ export function bootstrapReceipts(section) {
       message.textContent = "Сохранение в 1С…";
       message.dataset.tone = "loading";
       try {
-        const result = await api(true, { operation: "save", documentId: saved.documentId || "", version: saved.version || "",
+        const result = await api(!isCustomerReturn, { operation: "save", documentId: saved.documentId || "", version: saved.version || "",
+          ...(isCustomerReturn ? { operationKind: "customerReturn", ...(model.baseOrderId ? { baseOrderId: model.baseOrderId } : {}) } : {}),
           date, partyId, contractId, organizationId, warehouseId, supplierOrderId, customerOrderId, incomingNumber, incomingDate, comment, upd,
           vat: Boolean(model.vat), vatIncluded: Boolean(model.vatIncluded),
           rows,
@@ -6188,6 +6236,8 @@ export function bootstrapReceipts(section) {
             detail: { source: "receipt", documentId: result.documentId },
           }));
         }
+        const hasReturnCancelLines = isCustomerReturn && action !== "Записать"
+          && Array.isArray(result.returnCancelLines) && result.returnCancelLines.length > 0 && result.baseOrderId;
         if (action === "Провести и закрыть") {
           await closeTab(targetKey, true);
           if (orderSyncSuffix) {
@@ -6197,6 +6247,17 @@ export function bootstrapReceipts(section) {
         } else {
           lockHandedOff = true;
           edit(result, (result.document.posted ? "Проведено в 1С" : "Записано в 1С") + orderSyncSuffix, targetKey, lockSession);
+        }
+        if (hasReturnCancelLines) {
+          window.dispatchEvent(new CustomEvent("aggregator-customer-return-posted", {
+            detail: {
+              baseOrderId: result.baseOrderId,
+              baseOrderKind: result.baseOrderKind || "workOrder",
+              returnCancelLines: result.returnCancelLines,
+              receiptId: result.documentId,
+              receiptNumber: result.document?.number || "",
+            },
+          }));
         }
       } catch (error) {
         form.inert = false;

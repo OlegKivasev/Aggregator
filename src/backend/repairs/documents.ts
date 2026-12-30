@@ -152,7 +152,10 @@ export function documentInput(body: unknown, purchasing: boolean) {
       offset: num(d.offset, 0, 1000000), warehouse: str(d.warehouse), organization: str(d.organization), posted: str(d.posted),
       ...(d.tail === undefined ? {} : { tail: flag(d.tail) }) };
   }
-  if (purchasing && operation === "get") return { operation, documentId: parseUuid(fields("documentId").documentId) };
+  if (operation === "get") return { operation, documentId: parseUuid(fields("documentId").documentId) };
+  if (operation === "returnPrepare") {
+    return { operation, baseDocumentId: parseUuid(fields("baseDocumentId").baseDocumentId) };
+  }
   if (purchasing && operation === "receiptFiles") return { operation, documentId: parseUuid(fields("documentId").documentId) };
   if (purchasing && (operation === "receiptFileDownload" || operation === "receiptFileDelete")) {
     const d = fields("documentId", "fileId");
@@ -293,12 +296,15 @@ export function documentInput(body: unknown, purchasing: boolean) {
     const documentIds = [...new Set(rawIds.map((entry) => parseUuid(entry)))];
     return { operation, command: command as "post" | "unpost" | "toggleDeletionMark", documentIds };
   }
-  if (purchasing && operation === "save" || !purchasing && operation === "create") {
-    const d = purchasing ? objectFields(body, ["operation", ...header, "supplierOrderId", "customerOrderId", "incomingNumber", "incomingDate", "comment", "upd", "vat", "vatIncluded", "rows", "batterySerials", "documentId", "version", "post"])
+  const isCustomerReturnSave = !purchasing && operation === "save"
+    && body && typeof body === "object" && (body as { operationKind?: unknown }).operationKind === "customerReturn";
+  if ((purchasing && operation === "save") || isCustomerReturnSave || (!purchasing && operation === "create")) {
+    const isReceiptSave = operation === "save";
+    const d = isReceiptSave ? objectFields(body, ["operation", ...header, "operationKind", "baseOrderId", "supplierOrderId", "customerOrderId", "incomingNumber", "incomingDate", "comment", "upd", "vat", "vatIncluded", "rows", "batterySerials", "documentId", "version", "post"])
       : objectFields(body, ["operation", ...header, "workOrder", "responsibleId", "kindId", "mechanic", "phone", "mileage", "comment", "goods", "works", "post"]);
     const common = { operation, date: date(d.date, true), partyId: parseUuid(d.partyId), contractId: parseUuid(d.contractId),
       organizationId: parseUuid(d.organizationId), warehouseId: parseUuid(d.warehouseId) };
-    if (!purchasing) {
+    if (!isReceiptSave) {
       const parseOrderRows = (raw: unknown) => {
         if (raw === undefined || raw === null) return [];
         return entries(raw, 500).map((entry) => {
@@ -328,9 +334,16 @@ export function documentInput(body: unknown, purchasing: boolean) {
     }
     const documentId = optId(d.documentId);
     const receipt = receiptInput(d);
+    const operationKind = d.operationKind === undefined ? undefined : str(d.operationKind, 30, true);
+    if (operationKind !== undefined && operationKind !== "supplierReceipt" && operationKind !== "customerReturn") fail();
+    const baseOrderId = d.baseOrderId === undefined ? undefined : optId(d.baseOrderId);
     if (!documentId && receipt.rows.some(row => row.line)) fail();
     if (d.post && !receipt.rows.length) fail("Добавьте товары или услуги.");
-    return { ...common, ...receipt, documentId, version: str(d.version, 100, !!documentId), post: flag(d.post) };
+    return {
+      ...common, ...receipt, documentId, version: str(d.version, 100, !!documentId), post: flag(d.post),
+      ...(operationKind ? { operationKind: operationKind as "supplierReceipt" | "customerReturn" } : {}),
+      ...(baseOrderId ? { baseOrderId } : {}),
+    };
   }
   return fail();
 }
@@ -358,7 +371,7 @@ export function documentResult(value: unknown) {
     "needsModeChoice", "shopCount", "orderCount", "totalCount", "baseReceiptId", "baseReceiptTitle",
     "priceDocId", "priceDoc", "cells",
     "paymentDoc", "accountBalanceText", "accountBalance", "partyBalanceText", "partyBalance",
-    "file", "fileId",
+    "file", "fileId", "returnCancelLines", "baseOrderId", "baseOrderKind",
   ]);
   const operation = str(data.operation, 25, true);
   const base = { view: "documents" as const, operation };
@@ -491,6 +504,7 @@ export function documentResult(value: unknown) {
       "cashFlowItemId", "cashFlowItem", "sum", "comment",
       "incomingNumber", "incomingDate", "paymentPurpose",
       "baseDocumentId", "baseDocumentKind", "baseDocumentTitle", "rows",
+      "customerAdvance", "advanceDeducted",
     ]);
     const kind = str(pd.kind, 20, true);
     if (kind !== "cashReceipt" && kind !== "bankReceipt") fail();
@@ -553,6 +567,8 @@ export function documentResult(value: unknown) {
         baseDocumentKind: str(pd.baseDocumentKind ?? "", 30),
         baseDocumentTitle: str(pd.baseDocumentTitle ?? "", 500),
         rows,
+        ...(pd.customerAdvance === undefined ? {} : { customerAdvance: num(pd.customerAdvance, 0, 1e12) }),
+        ...(pd.advanceDeducted === undefined ? {} : { advanceDeducted: num(pd.advanceDeducted, 0, 1e12) }),
       },
     };
   }
@@ -630,15 +646,17 @@ export function documentResult(value: unknown) {
       };
     })();
     return { ...base, hasMore: flag(data.hasMore), ...(defs ? { defaults: defs } : {}), items: entries(data.items, 50).map(entry => {
-      const x = objectFields(entry, ["id","date","number","incomingNumber","party","warehouse","organization","total","posted","deletionMark","pricesSet","needsPrices"]);
+      const x = objectFields(entry, ["id","date","number","incomingNumber","party","warehouse","organization","total","posted","deletionMark","pricesSet","needsPrices","operationKind","operationName"]);
       return { id: parseUuid(x.id), date: date(x.date, true), number: str(x.number), incomingNumber: str(x.incomingNumber),
         party: str(x.party, 500), warehouse: str(x.warehouse), organization: str(x.organization), total: num(x.total,-1e12),
         posted: flag(x.posted), deletionMark: x.deletionMark === undefined ? false : flag(x.deletionMark),
         pricesSet: x.pricesSet === undefined ? true : flag(x.pricesSet),
-        ...(x.needsPrices === undefined ? {} : { needsPrices: flag(x.needsPrices) }) };
+        ...(x.needsPrices === undefined ? {} : { needsPrices: flag(x.needsPrices) }),
+        ...(x.operationKind === undefined ? {} : { operationKind: str(x.operationKind, 30) }),
+        ...(x.operationName === undefined ? {} : { operationName: str(x.operationName, 120) }) };
     }) };
   }
-  const documentId = parseUuid(data.documentId);
+  const documentId = operation === "returnPrepare" ? optId(data.documentId ?? "") : parseUuid(data.documentId);
   if (operation === "create") return { ...base, documentId };
   if (operation === "setState") {
     let card: RepairCard | undefined;
@@ -654,8 +672,10 @@ export function documentResult(value: unknown) {
       ...(card ? { card } : {}),
     };
   }
-  if (operation !== "get" && operation !== "save") fail();
-  const doc = objectFields(data.document, [...receiptFields, "number", "posted", "operationName", "party", "contract", "organization",
+  if (operation !== "get" && operation !== "save" && operation !== "returnPrepare") fail();
+  const doc = objectFields(data.document, [...receiptFields, "number", "posted", "operationName", "operationKind",
+    "baseOrderId", "baseOrderTitle", "baseOrderKind",
+    "party", "contract", "organization",
     "warehouse", "supplierOrder", "customerOrder", "total", "vat", "vatIncluded", "vatRates", "editable",
     "pricesSet", "needsPrices", "priceDocId", "priceDocNumber", "priceDocDate", "priceDocPosted", "batterySerials", "files"]);
   const rows = entries(doc.rows, 1000).map(entry => {
@@ -669,7 +689,7 @@ export function documentResult(value: unknown) {
     const stockTotal = (stockOrig ?? 0) + (stockRepl ?? 0);
     const stockDetails = x.stockDetails === undefined ? undefined : parseStockDetails(x.stockDetails, stockTotal, () => fail("Некорректная расшифровка остатка строки."));
     return {
-      name: str(x.name,500), article: str(x.article), line: num(x.line,1), productId: optId(x.productId),
+      name: str(x.name,500), article: str(x.article), line: num(x.line, operation === "returnPrepare" ? 0 : 1), productId: optId(x.productId),
       service: flag(x.service), quantity: num(x.quantity,-1e9), price: num(x.price,-1e12), discount: num(x.discount,-1e6),
       ...(x.sum === undefined ? {} : { sum: num(x.sum,-1e12) }),
       total: num(x.total,-1e12), tax: num(x.tax,-1e12), rate: num(x.rate),
@@ -693,21 +713,38 @@ export function documentResult(value: unknown) {
   const files = doc.files === undefined ? undefined : entries(doc.files, 200).map(parseReceiptFileEntry);
   for (const key of ["partyId","contractId","organizationId","warehouseId","supplierOrderId"]) optId(doc[key]);
   if (doc.customerOrderId !== undefined) optId(doc.customerOrderId);
+  if (doc.baseOrderId !== undefined) optId(doc.baseOrderId);
   if (doc.priceDocId !== undefined) optId(doc.priceDocId);
   for (const key of ["posted","upd","vat","vatIncluded","editable"]) flag(doc[key]);
   if (doc.pricesSet !== undefined) flag(doc.pricesSet);
   if (doc.needsPrices !== undefined) flag(doc.needsPrices);
   if (doc.priceDocPosted !== undefined) flag(doc.priceDocPosted);
   for (const key of ["number","incomingNumber","incomingDate","comment","operationName","party","contract","organization","warehouse","supplierOrder"]) str(doc[key],5000);
+  if (doc.operationKind !== undefined) str(doc.operationKind, 30);
+  if (doc.baseOrderTitle !== undefined) str(doc.baseOrderTitle, 500);
+  if (doc.baseOrderKind !== undefined) str(doc.baseOrderKind, 30);
   if (doc.customerOrder !== undefined) str(doc.customerOrder, 500);
   if (doc.priceDocNumber !== undefined) str(doc.priceDocNumber, 100);
   if (doc.priceDocDate !== undefined && doc.priceDocDate !== "") date(doc.priceDocDate, true);
+  const returnCancelLines = data.returnCancelLines === undefined ? undefined : entries(data.returnCancelLines, 1000).map((entry) => {
+    const x = objectFields(entry, ["productId", "name", "article", "price", "quantity"]);
+    return {
+      productId: parseUuid(x.productId),
+      name: str(x.name, 500),
+      article: str(x.article, 200),
+      price: num(x.price, 0, 1e12),
+      quantity: num(x.quantity, 0.001, 1e9),
+    };
+  });
   return {
     ...base,
     documentId,
-    version: str(data.version, 100, true),
+    version: str(data.version ?? "", 100, operation !== "returnPrepare"),
     document: { ...doc, date: date(doc.date, true), total: num(doc.total, -1e12), ...(vatRates ? { vatRates } : {}), ...(batterySerials ? { batterySerials } : {}), ...(files ? { files } : {}), rows },
     ...(data.customerOrderUpdated === undefined ? {} : { customerOrderUpdated: flag(data.customerOrderUpdated) }),
     ...(data.customerOrderAddedCount === undefined ? {} : { customerOrderAddedCount: num(data.customerOrderAddedCount, 0, 10000) }),
+    ...(returnCancelLines === undefined ? {} : { returnCancelLines }),
+    ...(data.baseOrderId === undefined ? {} : { baseOrderId: optId(data.baseOrderId) }),
+    ...(data.baseOrderKind === undefined ? {} : { baseOrderKind: str(data.baseOrderKind, 30) }),
   };
 }

@@ -159,7 +159,19 @@ export interface AdminLinkDraftInput {
   productId: string;
 }
 
-const headerFields = ["customerId", "contractId", "organizationId", "warehouseId", "responsibleId", "kindId", "certificates", "applied", "priceTypeId"] as const;
+export interface AdminCancelItemInput {
+  itemType: OrderItemType;
+  rowId?: string;
+  lineNumber?: number;
+  quantity?: number;
+  reasonId?: string;
+}
+
+export interface AdminRestoreCancelledItemInput {
+  lineNumber: number;
+}
+
+const headerFields = ["customerId", "contractId", "organizationId", "warehouseId", "responsibleId", "kindId", "certificates", "applied", "priceTypeId", "cancelReasonId"] as const;
 type HeaderField = typeof headerFields[number];
 
 export function parseHeaderLookup(documentId: string, params: URLSearchParams) {
@@ -295,6 +307,8 @@ export type OrderEditRequest =
     addItems?: AdminDirectItemInput[];
     updateItems?: AdminUpdateItemInput[];
     deleteItems?: AdminDeleteItemInput[];
+    cancelItems?: AdminCancelItemInput[];
+    restoreCancelledItems?: AdminRestoreCancelledItemInput[];
     approveDrafts?: AdminApproveDraftInput[];
     rejectDraftIds?: string[];
     linkDrafts?: AdminLinkDraftInput[];
@@ -965,28 +979,34 @@ export function parseAdminApplyBody(body: unknown): {
   addItems: AdminDirectItemInput[];
   updateItems: AdminUpdateItemInput[];
   deleteItems: AdminDeleteItemInput[];
+  cancelItems: AdminCancelItemInput[];
+  restoreCancelledItems: AdminRestoreCancelledItemInput[];
   approveDrafts: AdminApproveDraftInput[];
   rejectDraftIds: string[];
   linkDrafts: AdminLinkDraftInput[];
   batterySerials?: BatterySerialSlotInput[];
 } {
-  const data = objectFields(body, ["header", "post", "addItems", "updateItems", "deleteItems", "approveDrafts", "rejectDraftIds", "linkDrafts", "batterySerials"]);
+  const data = objectFields(body, ["header", "post", "addItems", "updateItems", "deleteItems", "cancelItems", "restoreCancelledItems", "approveDrafts", "rejectDraftIds", "linkDrafts", "batterySerials"]);
   if (data.post !== undefined && typeof data.post !== "boolean") invalid();
   const post = data.post as boolean | undefined;
   const batterySerials = data.batterySerials === undefined ? undefined : parseBatterySerialSlotsInput(data.batterySerials);
   const addRaw = data.addItems ?? [];
   const updateRaw = data.updateItems ?? [];
   const deleteRaw = data.deleteItems ?? [];
+  const cancelRaw = data.cancelItems ?? [];
+  const restoreRaw = data.restoreCancelledItems ?? [];
   const approveRaw = data.approveDrafts ?? [];
   const rejectRaw = data.rejectDraftIds ?? [];
   const linkRaw = data.linkDrafts ?? [];
   if (!Array.isArray(addRaw) || !Array.isArray(updateRaw) || !Array.isArray(deleteRaw)
+    || !Array.isArray(cancelRaw) || !Array.isArray(restoreRaw)
     || !Array.isArray(approveRaw) || !Array.isArray(rejectRaw) || !Array.isArray(linkRaw)) invalid();
   const header = data.header === undefined ? undefined : parseHeaderChanges(data.header);
-  if (post !== true && !header && batterySerials === undefined && addRaw.length + updateRaw.length + deleteRaw.length + approveRaw.length + rejectRaw.length + linkRaw.length === 0) {
+  if (post !== true && !header && batterySerials === undefined && addRaw.length + updateRaw.length + deleteRaw.length + cancelRaw.length + restoreRaw.length + approveRaw.length + rejectRaw.length + linkRaw.length === 0) {
     invalid("Нет изменений для сохранения.");
   }
   if (addRaw.length > 100 || updateRaw.length > 100 || deleteRaw.length > 100
+    || cancelRaw.length > 100 || restoreRaw.length > 100
     || approveRaw.length > 100 || rejectRaw.length > 100 || linkRaw.length > 100) {
     invalid("Слишком много изменений за одно сохранение (максимум 100).");
   }
@@ -1064,6 +1084,28 @@ export function parseAdminApplyBody(body: unknown): {
       ...(lineNumber && lineNumber >= 1 ? { lineNumber } : {}),
     };
   });
+  const cancelItems: AdminCancelItemInput[] = cancelRaw.map((entry) => {
+    const row = objectFields(entry, ["itemType", "rowId", "lineNumber", "quantity", "reasonId"]);
+    const rowId = optionalUuid(row.rowId);
+    const lineNumber = row.lineNumber === undefined || row.lineNumber === null ? undefined : intCount(row.lineNumber, 100_000);
+    if (!rowId && (!lineNumber || lineNumber < 1)) {
+      invalid("Для отмены строки укажите её идентификатор или номер.");
+    }
+    const reasonId = row.reasonId === undefined ? undefined : optionalUuid(row.reasonId);
+    return {
+      itemType: parseItemType(row.itemType),
+      ...(rowId ? { rowId } : {}),
+      ...(lineNumber && lineNumber >= 1 ? { lineNumber } : {}),
+      ...(row.quantity !== undefined && row.quantity !== null ? { quantity: num(row.quantity, 0.001, 1_000_000) } : {}),
+      ...(reasonId ? { reasonId } : {}),
+    };
+  });
+  const restoreCancelledItems: AdminRestoreCancelledItemInput[] = restoreRaw.map((entry) => {
+    const row = objectFields(entry, ["lineNumber"]);
+    const lineNumber = intCount(row.lineNumber, 100_000);
+    if (lineNumber < 1) invalid("Укажите номер отменённой строки.");
+    return { lineNumber };
+  });
   const approveDrafts: AdminApproveDraftInput[] = approveRaw.map((entry) => {
     const row = objectFields(entry, ["draftId", "productId", "quantity", "price", "performerId", "noWriteOff", "noAccounting"]);
     const productId = optionalUuid(row.productId);
@@ -1089,7 +1131,7 @@ export function parseAdminApplyBody(body: unknown): {
     ...(header ? { header } : {}),
     ...(post === undefined ? {} : { post }),
     ...(batterySerials === undefined ? {} : { batterySerials }),
-    addItems, updateItems, deleteItems, approveDrafts, rejectDraftIds, linkDrafts,
+    addItems, updateItems, deleteItems, cancelItems, restoreCancelledItems, approveDrafts, rejectDraftIds, linkDrafts,
   };
 }
 

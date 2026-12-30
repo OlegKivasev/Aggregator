@@ -64,6 +64,12 @@ export async function serveDocuments(request: IncomingMessage, response: ServerR
         if (job.operation === "paymentSave") {
           return orderPerms.canCreatePayments;
         }
+        if (job.operation === "returnPrepare" || job.operation === "get") {
+          return orderPerms.canEditOrders;
+        }
+        if (job.operation === "save" && "operationKind" in job && job.operationKind === "customerReturn") {
+          return orderPerms.canEditOrders;
+        }
         if (job.operation === "relatedAction") {
           return orderPerms.canEditOrders;
         }
