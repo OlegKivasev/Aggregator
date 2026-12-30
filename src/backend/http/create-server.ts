@@ -199,6 +199,9 @@ function requiredPermission(url: URL, method = "GET"): UserPermission | "admin" 
   if (pathname.startsWith("/api/sales/")) return "sales";
   if (pathname.startsWith("/api/document-locks")) return null;
   if (pathname === "/api/batteries" || pathname.startsWith("/api/batteries/")) return null;
+  if (pathname === "/api/customers/vehicle-parts-init"
+    || pathname === "/api/customers/vehicle-parts-sales"
+    || pathname === "/api/customers/vehicle-options") return null;
   if (pathname === "/api/customers" || pathname.startsWith("/api/customers/")) return "customers";
   if (pathname.startsWith("/api/")) return "markup";
   return null;
@@ -596,11 +599,19 @@ export function createAggregatorServer({
       return;
     }
     if (url.pathname === "/api/customers" || url.pathname.startsWith("/api/customers/")) {
+      const isVehiclePartsEndpoint = url.pathname === "/api/customers/vehicle-parts-init"
+        || url.pathname === "/api/customers/vehicle-parts-sales"
+        || url.pathname === "/api/customers/vehicle-options";
       await serveCustomers(request, response, url, nomenclature,
         () => {
           if (!auth?.enabled) return true;
           const current = readCurrentUser?.();
-          return Boolean(current && (current.isAdmin || current.permissions.includes("customers")));
+          if (!current) return false;
+          if (current.isAdmin || current.permissions.includes("customers")) return true;
+          if (isVehiclePartsEndpoint && (current.permissions.includes("repairs") || current.permissions.includes("nomenclature"))) {
+            return true;
+          }
+          return false;
         },
         () => {
           if (!auth?.enabled) return true;

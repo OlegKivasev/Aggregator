@@ -302,6 +302,7 @@ const applyAccess = (user, options = {}) => {
   const rmkTab = document.querySelector("#rmk-function-tab");
   const batteriesTab = document.querySelector("#batteries-function-tab");
   const customersTab = document.querySelector("#customers-function-tab");
+  const vehiclePartsTab = document.querySelector("#vehicle-parts-function-tab");
   const personnelTab = document.querySelector("#personnel-function-tab");
   const markupSection = document.querySelector("#markup-function");
   const applicabilitySection = document.querySelector("#applicability-function");
@@ -333,6 +334,8 @@ const applyAccess = (user, options = {}) => {
   if (cartTab) cartTab.hidden = true;
   if (historyTab) historyTab.hidden = true;
   if (customersTab) customersTab.hidden = !canCustomers;
+  const canVehicleParts = Boolean(canCustomers || canRepairs || canNomenclature);
+  if (vehiclePartsTab) vehiclePartsTab.hidden = !canVehicleParts;
   if (personnelTab) personnelTab.hidden = !canPersonnel;
   if (markupSection) markupSection.hidden = !canMarkup;
   if (applicabilitySection) applicabilitySection.hidden = !canApplicability;
@@ -345,6 +348,8 @@ const applyAccess = (user, options = {}) => {
   const cartSection = document.querySelector("#cart-function");
   const historySection = document.querySelector("#history-function");
   if (customersSection) customersSection.hidden = !canCustomers;
+  const vehiclePartsSection = document.querySelector("#vehicle-parts-function");
+  if (vehiclePartsSection && !canVehicleParts) vehiclePartsSection.hidden = true;
   if (personnelSection) personnelSection.hidden = !canPersonnel;
   document.querySelectorAll("[data-admin-only]").forEach((element) => { element.hidden = !user?.isAdmin; });
   const pricingAccess = getPricingAccess(user);

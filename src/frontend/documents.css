@@ -10836,3 +10836,187 @@ dialog.dg-repl-picker-dialog::backdrop {
   width: 13px;
   height: 13px;
 }
+
+/* ============================================================================
+   Vehicle Parts Sales History (Проданные запчасти по авто)
+   ============================================================================ */
+.vp-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+  min-height: 0;
+  padding: 10px 12px 12px;
+  box-sizing: border-box;
+}
+.vp-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.vp-header__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.vp-header__icon {
+  color: var(--accent, #2563eb);
+  flex: 0 0 auto;
+}
+.vp-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink, #1e293b);
+}
+.vp-summary {
+  font-size: 12.5px;
+  color: #64748b;
+  font-weight: 500;
+}
+.vp-filters {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  background: var(--dg-surface-subtle, #f8fafc);
+  border: 1px solid var(--dg-border, #dce3ec);
+  border-radius: 6px;
+}
+.vp-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.vp-field__label {
+  font-size: 11px;
+  font-weight: 600;
+  color: #475569;
+  margin: 0;
+}
+.vp-field--brand {
+  flex: 1 1 170px;
+  max-width: 230px;
+}
+.vp-field--model {
+  flex: 1 1 170px;
+  max-width: 230px;
+}
+.vp-field--query {
+  flex: 2 1 210px;
+  min-width: 180px;
+}
+.vp-field--price {
+  flex: 0 1 175px;
+  min-width: 145px;
+}
+.vp-field--period {
+  flex: 0 1 140px;
+  min-width: 125px;
+}
+.vp-query-input {
+  height: 30px;
+  padding: 0 8px;
+}
+.vp-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.vp-search-btn {
+  height: 30px;
+  padding: 0 14px;
+  font-size: 13px;
+}
+.vp-status {
+  font-size: 12.5px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: #f1f5f9;
+  color: #334155;
+}
+.vp-status[data-tone="error"] {
+  background: #fef2f2;
+  color: #b42318;
+  border: 1px solid #fecaca;
+}
+.vp-scroll {
+  flex: 1 1 auto;
+  min-height: min(340px, 46dvh);
+}
+.vp-empty-cell {
+  text-align: center;
+  padding: 28px 16px !important;
+  color: #64748b;
+  font-size: 13px;
+}
+.vp-vehicle-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.vp-vehicle-cell__main {
+  font-weight: 600;
+  color: var(--ink, #1e293b);
+}
+.vp-vehicle-cell__sub {
+  font-size: 11.5px;
+  color: #64748b;
+}
+.vp-doc-link {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.vp-product-link {
+  text-align: left;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.vp-product-link:hover {
+  color: var(--accent, #2563eb);
+  text-decoration: underline;
+}
+.vp-footer {
+  display: flex;
+  justify-content: center;
+  padding-top: 2px;
+}
+.vp-load-more {
+  min-width: 180px;
+}
+@media (max-width: 880px) {
+  html:not(.desktop-workspace) .vp-shell {
+    padding: 8px;
+  }
+  html:not(.desktop-workspace) .vp-field--brand,
+  html:not(.desktop-workspace) .vp-field--model,
+  html:not(.desktop-workspace) .vp-field--query,
+  html:not(.desktop-workspace) .vp-field--price,
+  html:not(.desktop-workspace) .vp-field--period {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+  html:not(.desktop-workspace) .vp-query-input,
+  html:not(.desktop-workspace) .vp-filters input {
+    font-size: 16px;
+    min-height: 40px;
+  }
+  html:not(.desktop-workspace) .vp-actions {
+    width: 100%;
+    margin-left: 0;
+  }
+  html:not(.desktop-workspace) .vp-search-btn {
+    flex: 1 1 auto;
+    min-height: 40px;
+  }
+}

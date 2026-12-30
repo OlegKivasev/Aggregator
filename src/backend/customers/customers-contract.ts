@@ -1,5 +1,6 @@
 import { NomenclatureError, objectFields, parseUuid } from "../nomenclature/contract.ts";
 import { validCalendarDate } from "../nomenclature/incoming-contract.ts";
+import { parseStockDetails, type StockDetails } from "../nomenclature/stock-details.ts";
 import type { RepairGoodsColumnSettings, RepairVisibility } from "../auth/user-position-store.ts";
 import { repairProductForUser } from "../repairs/repair-details.ts";
 
@@ -113,6 +114,20 @@ export type CustomersRequest =
   }
   | {
     view: "formOptions";
+  }
+  | {
+    view: "vehiclePartsInit";
+  }
+  | {
+    view: "vehiclePartsSales";
+    brandId: string;
+    modelId?: string;
+    query?: string;
+    priceTypeId?: string;
+    dateFrom?: string;
+    dateTo?: string;
+    offset?: number;
+    limit?: number;
   };
 
 export interface MatchedContractSummary {
@@ -441,6 +456,57 @@ export interface CustomerFormOptionsResult {
   organizationOptions: VehicleOptionItem[];
 }
 
+export interface VehiclePartsBrandOption {
+  id: string;
+  name: string;
+  synonyms: string;
+}
+
+export interface VehiclePartsInitResult {
+  view: "vehiclePartsInit";
+  brands: VehiclePartsBrandOption[];
+  priceTypes: VehicleOptionItem[];
+  defaultPriceTypeId: string;
+}
+
+export interface VehiclePartsSaleItem {
+  date: string;
+  documentId: string;
+  documentNumber: string;
+  documentType: "workOrder" | "order";
+  documentStatus: string;
+  mileage: number;
+  customerId: string;
+  customerName: string;
+  isLegalEntity: boolean;
+  contractId: string;
+  contractName: string;
+  vehicleBrand: string;
+  vehicleModel: string;
+  plate: string;
+  vin: string;
+  productId: string;
+  name: string;
+  article: string;
+  quantity: number;
+  salePrice: number;
+  saleTotal: number;
+  currentPrice: number | null;
+  stock: number;
+  stockDetails: StockDetails;
+}
+
+export interface VehiclePartsSalesResult {
+  view: "vehiclePartsSales";
+  brandId: string;
+  modelId: string;
+  priceTypeId: string;
+  priceTypeName: string;
+  hasMore: boolean;
+  items: VehiclePartsSaleItem[];
+  hideArticles?: true;
+}
+
 export type CustomersResult =
   | CustomersListResult
   | CustomersCardResult
@@ -452,7 +518,9 @@ export type CustomersResult =
   | CustomerSaveResult
   | CustomerSaveContractResult
   | VehicleOptionsResult
-  | CustomerFormOptionsResult;
+  | CustomerFormOptionsResult
+  | VehiclePartsInitResult
+  | VehiclePartsSalesResult;
 
 function invalid(message = "Некорректные данные покупателей из 1С."): never {
   throw new NomenclatureError(400, "invalid_customers", message);
@@ -1078,6 +1146,72 @@ export function parseCustomersResult(value: unknown): CustomersResult {
       organizationOptions: data.organizationOptions.map(parseOpt),
     };
   }
+  if (view === "vehiclePartsInit") {
+    const data = objectFields(value, ["view", "brands", "priceTypes", "defaultPriceTypeId"]);
+    if (!Array.isArray(data.brands) || data.brands.length > 2000) invalid();
+    if (!Array.isArray(data.priceTypes) || data.priceTypes.length > 500) invalid();
+    return {
+      view: "vehiclePartsInit",
+      brands: data.brands.map((entry) => {
+        const obj = objectFields(entry, ["id", "name", "synonyms"]);
+        return { id: parseUuid(obj.id), name: text(obj.name, 200), synonyms: text(obj.synonyms, 300) };
+      }),
+      priceTypes: data.priceTypes.map((entry) => {
+        const obj = objectFields(entry, ["id", "name"]);
+        return { id: parseUuid(obj.id), name: text(obj.name, 150) };
+      }),
+      defaultPriceTypeId: optionalUuid(data.defaultPriceTypeId),
+    };
+  }
+  if (view === "vehiclePartsSales") {
+    const data = objectFields(value, ["view", "brandId", "modelId", "priceTypeId", "priceTypeName", "hasMore", "items"]);
+    if (!Array.isArray(data.items) || data.items.length > 200) invalid();
+    return {
+      view: "vehiclePartsSales",
+      brandId: parseUuid(data.brandId),
+      modelId: optionalUuid(data.modelId),
+      priceTypeId: optionalUuid(data.priceTypeId),
+      priceTypeName: text(data.priceTypeName, 150),
+      hasMore: bool(data.hasMore),
+      items: data.items.map((entry) => {
+        const obj = objectFields(entry, [
+          "date", "documentId", "documentNumber", "documentType", "documentStatus", "mileage",
+          "customerId", "customerName", "isLegalEntity", "contractId", "contractName",
+          "vehicleBrand", "vehicleModel", "plate", "vin",
+          "productId", "name", "article", "quantity", "salePrice", "saleTotal", "currentPrice", "stock", "stockDetails",
+        ]);
+        const docType = obj.documentType === "workOrder" || obj.documentType === "order" ? obj.documentType : invalid();
+        const stock = num(obj.stock);
+        const currentPrice = obj.currentPrice === null || obj.currentPrice === undefined ? null : num(obj.currentPrice);
+        return {
+          date: text(obj.date, 40),
+          documentId: parseUuid(obj.documentId),
+          documentNumber: text(obj.documentNumber, 50),
+          documentType: docType,
+          documentStatus: text(obj.documentStatus, 100),
+          mileage: num(obj.mileage),
+          customerId: optionalUuid(obj.customerId),
+          customerName: text(obj.customerName, 300),
+          isLegalEntity: bool(obj.isLegalEntity),
+          contractId: optionalUuid(obj.contractId),
+          contractName: text(obj.contractName, 300),
+          vehicleBrand: text(obj.vehicleBrand, 200),
+          vehicleModel: text(obj.vehicleModel, 200),
+          plate: text(obj.plate, 50),
+          vin: text(obj.vin, 100),
+          productId: optionalUuid(obj.productId),
+          name: text(obj.name, 500),
+          article: text(obj.article, 100),
+          quantity: num(obj.quantity),
+          salePrice: num(obj.salePrice),
+          saleTotal: num(obj.saleTotal),
+          currentPrice,
+          stock,
+          stockDetails: parseStockDetails(obj.stockDetails, stock, invalid),
+        };
+      }),
+    };
+  }
   invalid();
 }
 
@@ -1099,6 +1233,18 @@ export function customersHistoryForUser(result: CustomersHistoryResult, visibili
     ...result,
     ...(visibility.hideArticle ? { hideArticles: true as const } : {}),
     goods: result.goods.map((row) => repairProductForUser(row, visibility)),
+  };
+}
+
+export function vehiclePartsSalesForUser(
+  result: VehiclePartsSalesResult,
+  visibility?: RepairVisibility,
+): VehiclePartsSalesResult {
+  if (!visibility || (!visibility.hideArticle && !visibility.hideBrand)) return result;
+  return {
+    ...result,
+    ...(visibility.hideArticle ? { hideArticles: true as const } : {}),
+    items: result.items.map((row) => repairProductForUser(row, visibility)),
   };
 }
 

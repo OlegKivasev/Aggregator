@@ -11,6 +11,7 @@ import { bootstrapSupplierOrders } from "./supplier-orders-ui.js?v=partial-impor
 import { bootstrapPersonnel } from "./personnel-ui.js?v=personnel-3";
 import { bootstrapSales } from "./sales-certificates-ui.js?v=certs-2";
 import { bootstrapCustomers } from "./customers-ui.js?v=customers-10";
+import { bootstrapVehicleParts } from "./vehicle-parts-ui.js";
 import { bootstrapDesktopWorkspace } from "./desktop-workspace.js?v=dw-rmk-pin-1";
 import { moveApplicabilityGroupRelative, moveApplicabilityTabIntoGroup, moveApplicabilityTabOutOfGroup, moveApplicabilityTabRelative, nextApplicabilityGroupNumber, normalizeApplicabilityGroupName, restoreApplicabilityGroups } from "./applicability-tab-groups.js";
 
@@ -30,7 +31,10 @@ const productPricing = {
 };
 const customersFunction = document.querySelector("#customers-function");
 const customersTab = document.querySelector("#customers-function-tab");
+const vehiclePartsFunction = document.querySelector("#vehicle-parts-function");
+const vehiclePartsTab = document.querySelector("#vehicle-parts-function-tab");
 let customersUi;
+let vehiclePartsUi;
 const repairsUi = bootstrapRepairs({
   onActiveEmpty: () => document.querySelector(".function-tab:not([hidden])")?.click(),
   productPricing,
@@ -48,6 +52,10 @@ customersUi = bootstrapCustomers(customersFunction, {
     if (ctx?.type === "archiveOrder") repairsUi.openArchiveById(ctx.documentId, ctx.documentType);
     else if (ctx?.documentId) repairsUi.openRepairById(ctx.documentId);
   },
+});
+vehiclePartsUi = bootstrapVehicleParts(vehiclePartsFunction, {
+  productPricing,
+  onActivate: () => setActiveFunction("vehicle-parts"),
 });
 const nomenclatureFunction = document.querySelector("#nomenclature-function");
 const nomenclatureTab = document.querySelector("#nomenclature-function-tab");
@@ -274,7 +282,7 @@ let desktopWorkspace = null;
 
 const setActiveFunction = (name, options = {}) => {
   const user = window.aggregatorAuthState?.user;
-  const permissionFor = { markup: "markup", applicability: "applicability", repairs: "repairs", nomenclature: "nomenclature", purchasing: "purchasing", receipts: "purchasing", inventory: "admin", brands: "admin", sales: "sales", rmk: "sales", batteries: "nomenclature", cart: "markup", history: "markup", customers: "customers", personnel: "personnel" };
+  const permissionFor = { markup: "markup", applicability: "applicability", repairs: "repairs", nomenclature: "nomenclature", purchasing: "purchasing", receipts: "purchasing", inventory: "admin", brands: "admin", sales: "sales", rmk: "sales", batteries: "nomenclature", cart: "markup", history: "markup", customers: "customers", "vehicle-parts": ["customers", "repairs", "nomenclature"], personnel: "personnel" };
   const hasFnPerm = (key) => {
     const req = permissionFor[key];
     if (!req) return false;
@@ -295,6 +303,7 @@ const setActiveFunction = (name, options = {}) => {
     ...extraFunctions,
     ["sales", salesFunction, salesTab],
     ["customers", customersFunction, customersTab],
+    ["vehicle-parts", vehiclePartsFunction, vehiclePartsTab],
     ["personnel", personnelFunction, personnelTab],
   ]) {
     section.hidden = name !== key;
@@ -323,6 +332,7 @@ const setActiveFunction = (name, options = {}) => {
   personnelUi.setActive(name, options);
   salesUi.setActive(name, options);
   customersUi?.setActive(name === "customers", options);
+  vehiclePartsUi?.setActive(name === "vehicle-parts", options);
   document.dispatchEvent(new CustomEvent("aggregator-cart-tab-active", { detail: { active: name === "cart" } }));
   document.dispatchEvent(new CustomEvent("aggregator-history-tab-active", { detail: { active: name === "history" } }));
   desktopWorkspace?.onFunctionActivated(name);
@@ -1638,6 +1648,7 @@ purchasingTab.addEventListener("click", () => setActiveFunction("purchasing"));
 personnelTab.addEventListener("click", () => setActiveFunction("personnel"));
 salesTab.addEventListener("click", () => setActiveFunction("sales"));
 customersTab.addEventListener("click", () => setActiveFunction("customers"));
+vehiclePartsTab?.addEventListener("click", () => setActiveFunction("vehicle-parts"));
 newApplicabilityTabButton.addEventListener("click", addTab);
 listButton.addEventListener("click", () => openDocumentModal());
 multiListButton.addEventListener("click", openGroupDocument);
@@ -2212,6 +2223,7 @@ const syncVisibleFunctions = (names) => {
   personnelUi.setActive(visible.has("personnel") ? "personnel" : null);
   salesUi.setActive(visible.has("sales") ? "sales" : null);
   customersUi?.setActive(visible.has("customers"));
+  vehiclePartsUi?.setActive(visible.has("vehicle-parts"));
   document.dispatchEvent(new CustomEvent("aggregator-cart-tab-active", { detail: { active: visible.has("cart") } }));
   document.dispatchEvent(new CustomEvent("aggregator-history-tab-active", { detail: { active: visible.has("history") } }));
 };

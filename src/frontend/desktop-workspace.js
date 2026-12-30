@@ -231,6 +231,7 @@ const FUNCTION_META = {
   purchasing: { key: "purchasing", title: "Заказы поставщикам", tabButtonId: "purchasing-function-tab", sectionId: "purchasing-function", icon: "purchasing" },
   repairs: { key: "repairs", title: "Заказ-наряды", tabButtonId: "repairs-function-tab", sectionId: "repairs-function", icon: "works" },
   customers: { key: "customers", title: "Покупатели", tabButtonId: "customers-function-tab", sectionId: "customers-function", icon: "customers" },
+  "vehicle-parts": { key: "vehicle-parts", title: "Запчасти по авто", tabButtonId: "vehicle-parts-function-tab", sectionId: "vehicle-parts-function", icon: "search" },
   rmk: { key: "rmk", title: "РМК (Касса)", tabButtonId: "rmk-function-tab", sectionId: "rmk-function", icon: "rmk" },
   batteries: {
     key: "batteries",
@@ -390,6 +391,14 @@ const FORM_ITEMS = {
     icon: "customers",
     keywords: "покупатели клиенты контрагенты договоры история",
   },
+  "fn:vehicle-parts": {
+    id: "fn:vehicle-parts",
+    functionKey: "vehicle-parts",
+    title: "Проданные запчасти по авто",
+    description: "Поиск проданных и установленных запчастей по марке и модели автомобиля",
+    icon: "search",
+    keywords: "марка модель авто автомобиль история установок проданные запчасти подбор",
+  },
   "fn:rmk": {
     id: "fn:rmk",
     functionKey: "rmk",
@@ -437,7 +446,7 @@ const UNIFIED_SECTIONS = [
     columns: [
       {
         title: "Подбор запчастей",
-        items: ["fn:markup", "fn:applicability"],
+        items: ["fn:markup", "fn:applicability", "fn:vehicle-parts"],
       },
       {
         title: "Заказы у поставщиков",
@@ -497,7 +506,7 @@ const UNIFIED_SECTIONS = [
     columns: [
       {
         title: "Автосервис",
-        items: ["fn:repairs"],
+        items: ["fn:repairs", "fn:vehicle-parts"],
       },
       {
         title: "Клиенты",

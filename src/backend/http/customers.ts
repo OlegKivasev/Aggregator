@@ -11,9 +11,11 @@ import {
   parseLimitParam,
   parseOffsetParam,
   parseSearchQueryParam,
+  vehiclePartsSalesForUser,
   type CustomerClientKind,
   type CustomersRequest,
 } from "../customers/customers-contract.ts";
+import { validCalendarDate } from "../nomenclature/incoming-contract.ts";
 import { readJsonBody } from "./request-body.ts";
 import { serveJson } from "./responses.ts";
 
@@ -261,6 +263,46 @@ export async function serveCustomers(
         ...(brandId ? { brandId } : {}),
         ...(query ? { query } : {}),
       };
+    } else if (pathname === "/api/customers/vehicle-parts-init") {
+      if (url.search) throw new NomenclatureError(400, "invalid_customers", "Параметры URL не поддерживаются.");
+      job = { view: "vehiclePartsInit" };
+    } else if (pathname === "/api/customers/vehicle-parts-sales") {
+      const allowed = new Set(["brandId", "modelId", "query", "priceTypeId", "dateFrom", "dateTo", "offset", "limit"]);
+      for (const key of searchParams.keys()) {
+        if (!allowed.has(key)) throw new NomenclatureError(400, "invalid_customers", "Неизвестный параметр поиска по авто.");
+      }
+      const rawBrandId = searchParams.get("brandId")?.trim() ?? "";
+      if (!rawBrandId) throw new NomenclatureError(400, "invalid_customers", "Выберите марку автомобиля.");
+      const brandId = decodeId(rawBrandId, "марки");
+      const rawModelId = searchParams.get("modelId")?.trim() ?? "";
+      const modelId = rawModelId ? decodeId(rawModelId, "модели") : "";
+      const rawPriceTypeId = searchParams.get("priceTypeId")?.trim() ?? "";
+      const priceTypeId = rawPriceTypeId ? decodeId(rawPriceTypeId, "вида цен") : "";
+      const query = parseSearchQueryParam(searchParams.get("query"));
+      const dateFrom = searchParams.get("dateFrom")?.trim() ?? "";
+      const dateTo = searchParams.get("dateTo")?.trim() ?? "";
+      if (dateFrom && !validCalendarDate(dateFrom)) {
+        throw new NomenclatureError(400, "invalid_customers", "Некорректная дата начала периода.");
+      }
+      if (dateTo && !validCalendarDate(dateTo)) {
+        throw new NomenclatureError(400, "invalid_customers", "Некорректная дата окончания периода.");
+      }
+      if (dateFrom && dateTo && dateFrom > dateTo) {
+        throw new NomenclatureError(400, "invalid_customers", "Дата начала периода не может быть позже даты окончания.");
+      }
+      const offset = parseOffsetParam(searchParams.get("offset"), 10000);
+      const limit = parseLimitParam(searchParams.get("limit"), 100, 200);
+      job = {
+        view: "vehiclePartsSales",
+        brandId,
+        ...(modelId ? { modelId } : {}),
+        ...(query ? { query } : {}),
+        ...(priceTypeId ? { priceTypeId } : {}),
+        ...(dateFrom ? { dateFrom } : {}),
+        ...(dateTo ? { dateTo } : {}),
+        offset,
+        limit,
+      };
     } else if (customerDocumentRoute.test(pathname)) {
       const allowed = new Set(["type"]);
       for (const key of searchParams.keys()) {
@@ -320,9 +362,11 @@ export async function serveCustomers(
     const visibility = getVisibility();
     const projected = result.view === "history"
       ? customersHistoryForUser(result, visibility)
-      : result.view === "document"
-        ? customerDocumentForUser(result, visibility)
-        : result;
+      : result.view === "vehiclePartsSales"
+        ? vehiclePartsSalesForUser(result, visibility)
+        : result.view === "document"
+          ? customerDocumentForUser(result, visibility)
+          : result;
     serveJson(response, 200, { ...projected, canOpenProductCards: canOpenProductCards() });
   } catch (error) {
     if (response.destroyed) return;

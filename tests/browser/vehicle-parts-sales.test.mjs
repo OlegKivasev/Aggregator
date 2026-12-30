@@ -1,0 +1,256 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { test } from "node:test";
+import { chromium } from "playwright";
+import { UserAuthService } from "../../src/backend/auth/user-auth-service.ts";
+import { createAggregatorServer } from "../../src/backend/http/create-server.ts";
+
+const json = (value, headers = {}) => ({
+  headers: { "Content-Type": "application/json", ...headers },
+  body: JSON.stringify(value),
+});
+
+test("vehicle parts sales search filters by brand/model/query, switches price type, and displays stock + document links", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "vehicle-parts-browser-"));
+  const previous = process.env.GARAGE_DB_PATH;
+  process.env.GARAGE_DB_PATH = join(dir, "database.sqlite");
+  const auth = new UserAuthService(process.env.GARAGE_DB_PATH, "Администратор", "test-admin-password");
+  const server = createAggregatorServer({
+    application: { streamSearch: async () => {}, listSupplierSessions: () => [] },
+    publicDir: resolve("src/frontend"),
+    auth,
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+
+  const brandLada = randomUUID();
+  const modelVesta = randomUUID();
+  const modelGranta = randomUUID();
+  const retailPriceId = randomUUID();
+  const cashlessPriceId = randomUUID();
+  const docWorkOrderId = randomUUID();
+  const docOrderId = randomUUID();
+  const prodFilterId = randomUUID();
+  const prodPadsId = randomUUID();
+  const custId = randomUUID();
+
+  let initRequests = 0;
+  let modelRequests = 0;
+  const salesRequests = [];
+  let stopWorker = false;
+
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const loginRes = await fetch(`${origin}/api/auth/login`, {
+      method: "POST",
+      ...json({ fio: "Администратор", password: "test-admin-password" }),
+    });
+    assert.equal(loginRes.status, 200);
+    const adminCookie = loginRes.headers.get("set-cookie").split(";", 1)[0];
+
+    const keyRes = await fetch(`${origin}/api/nomenclature/connection`, {
+      method: "POST",
+      ...json({}, { Cookie: adminCookie }),
+    });
+    const { token } = await keyRes.json();
+    const nomWorkerHeader = { Authorization: `Bearer ${token}` };
+
+    await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=0&stock=45`, { headers: nomWorkerHeader });
+
+    const workerLoop = (async () => {
+      while (!stopWorker) {
+        const res = await fetch(`${origin}/api/integration/1c/nomenclature/requests?waitSeconds=1&stock=45`, { headers: nomWorkerHeader }).catch(() => null);
+        if (!res || !res.ok || stopWorker) break;
+        const { request: job } = await res.json();
+        if (!job) continue;
+
+        let body = { requestId: job.id, leaseId: job.leaseId, status: "completed", products: [], hasMore: false };
+
+        if (job.options?.customers) {
+          const req = job.options.customers;
+          if (req.view === "vehiclePartsInit") {
+            initRequests += 1;
+            body.customers = {
+              view: "vehiclePartsInit",
+              brands: [{ id: brandLada, name: "LADA", synonyms: "ВАЗ" }],
+              priceTypes: [
+                { id: retailPriceId, name: "Розничная" },
+                { id: cashlessPriceId, name: "Безналичная" },
+              ],
+              defaultPriceTypeId: retailPriceId,
+            };
+          } else if (req.view === "vehicleOptions") {
+            modelRequests += 1;
+            body.customers = {
+              view: "vehicleOptions",
+              items: [
+                { id: modelVesta, name: "Vesta" },
+                { id: modelGranta, name: "Granta" },
+              ],
+            };
+          } else if (req.view === "vehiclePartsSales") {
+            salesRequests.push(req);
+            const useCashless = req.priceTypeId === cashlessPriceId;
+            const allItems = [
+              {
+                date: "2026-12-28T14:20:00",
+                documentId: docWorkOrderId,
+                documentNumber: "НФНФ-002418",
+                documentType: "workOrder",
+                documentStatus: "Завершен успешно",
+                mileage: 84500,
+                customerId: custId,
+                customerName: "Иванов Иван",
+                isLegalEntity: false,
+                contractId: "",
+                contractName: "",
+                vehicleBrand: "LADA",
+                vehicleModel: "Vesta",
+                plate: "А123БВ163",
+                vin: "XTA00000000000001",
+                productId: prodFilterId,
+                name: "Фильтр масляный | MANN-FILTER",
+                article: "W914/2",
+                quantity: 1,
+                salePrice: 610,
+                saleTotal: 610,
+                currentPrice: useCashless ? 720 : 650,
+                stock: 12,
+                stockDetails: { original: 12, replacements: [] },
+              },
+              {
+                date: "2026-12-20T11:00:00",
+                documentId: docOrderId,
+                documentNumber: "НФНФ-002390",
+                documentType: "order",
+                documentStatus: "В работе",
+                mileage: 0,
+                customerId: custId,
+                customerName: "ООО АвтоТранс",
+                isLegalEntity: true,
+                contractId: "",
+                contractName: "LADA Granta К777ММ163",
+                vehicleBrand: "LADA",
+                vehicleModel: "Granta",
+                plate: "К777ММ163",
+                vin: "XTA00000000000002",
+                productId: prodPadsId,
+                name: "Колодки тормозные | TRW",
+                article: "GDB3332",
+                quantity: 2,
+                salePrice: 3100,
+                saleTotal: 6200,
+                currentPrice: useCashless ? 3600 : 3400,
+                stock: 0,
+                stockDetails: { original: 0, replacements: [] },
+              },
+            ];
+            let filtered = allItems;
+            if (req.modelId === modelVesta) filtered = filtered.filter((r) => r.vehicleModel === "Vesta");
+            if (req.query) {
+              const q = req.query.toLowerCase();
+              filtered = filtered.filter((r) => r.name.toLowerCase().includes(q) || r.article.toLowerCase().includes(q));
+            }
+            body.customers = {
+              view: "vehiclePartsSales",
+              brandId: req.brandId,
+              modelId: req.modelId || "",
+              priceTypeId: req.priceTypeId || retailPriceId,
+              priceTypeName: useCashless ? "Безналичная" : "Розничная",
+              hasMore: false,
+              items: filtered,
+            };
+          }
+        }
+
+        await fetch(`${origin}/api/integration/1c/nomenclature/stock-results`, {
+          method: "POST",
+          ...json(body, nomWorkerHeader),
+        }).catch(() => null);
+      }
+    })();
+
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await context.newPage();
+    page.setDefaultTimeout(8_000);
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+
+    await page.request.post(`${origin}/api/auth/login`, {
+      data: { fio: "Администратор", password: "test-admin-password" },
+    });
+    await page.route("**/*", (route) => (route.request().url().startsWith(origin) ? route.continue() : route.abort()));
+    await page.goto(origin, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => Boolean(window.aggregatorAuthState?.ready), null, { timeout: 8_000 });
+
+    // Open Vehicle Parts tab via desktop workspace
+    await page.evaluate(() => {
+      document.dispatchEvent(new CustomEvent("dw-open-function", { detail: { key: "vehicle-parts" } }));
+    });
+    await page.locator("#vp-brand-input").waitFor({ state: "visible", timeout: 8_000 });
+    await page.waitForFunction(() => !document.querySelector(".vp-status:not([hidden])"), null, { timeout: 8_000 });
+    assert.equal(initRequests, 1);
+
+    // Select brand LADA -> loads models & shows both Vesta (workOrder) and Granta (order)
+    await page.locator("#vp-brand-input").click();
+    await page.getByRole("option", { name: "LADA" }).first().click();
+
+    await page.waitForFunction(
+      () => {
+        const text = document.querySelector("#vehicle-parts-function tbody")?.textContent || "";
+        return text.includes("Фильтр масляный | MANN-FILTER") && text.includes("Колодки тормозные | TRW");
+      },
+      null,
+      { timeout: 8_000 },
+    );
+    assert.equal(modelRequests, 1);
+
+    // Verify both sale price (610) and current retail price (650) are shown
+    const firstRowText = await page.locator("#vehicle-parts-function tbody tr").first().textContent();
+    assert.match(firstRowText, /610/);
+    assert.match(firstRowText, /650/);
+    assert.match(firstRowText, /ЗН 2418/);
+
+    // Switch price type to "Безналичная" -> current price updates to 720
+    await page.locator(".vp-field--price button").first().click();
+    await page.getByRole("option", { name: "Безналичная" }).first().click();
+    await page.waitForFunction(
+      () => {
+        const thText = document.querySelector("#vehicle-parts-function thead")?.textContent || "";
+        const rowText = document.querySelector("#vehicle-parts-function tbody tr")?.textContent || "";
+        return thText.includes("Безналичная") && rowText.includes("720");
+      },
+      null,
+      { timeout: 8_000 },
+    );
+
+    // Filter by model Vesta -> only Vesta row remains
+    await page.locator("#vp-model-input").click();
+    await page.getByRole("option", { name: "Vesta" }).first().click();
+    await page.waitForFunction(
+      () => {
+        const rows = document.querySelectorAll("#vehicle-parts-function tbody tr[data-vp-key]");
+        return rows.length === 1 && rows[0].textContent.includes("Vesta");
+      },
+      null,
+      { timeout: 8_000 },
+    );
+
+    assert.deepEqual(errors, [], `Unexpected page errors: ${errors.join("; ")}`);
+
+    stopWorker = true;
+    await workerLoop;
+    await context.close();
+  } finally {
+    stopWorker = true;
+    await browser.close();
+    server.closeAllConnections?.();
+    await new Promise((done) => server.close(done));
+    if (previous === undefined) delete process.env.GARAGE_DB_PATH;
+    else process.env.GARAGE_DB_PATH = previous;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
