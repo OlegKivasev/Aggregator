@@ -2749,6 +2749,8 @@ export function createOrderEditorController({
           } else {
             tr.append(buildCell(col, index, numberFmt.format(row.quantity)));
           }
+        } else if (col.key === "cancelled") {
+          tr.append(buildCell(col, index, ""));
         } else if (col.key === "noWriteOff" || col.key === "noAccounting") {
           tr.append(buildCell(col, index, isWorkRow || !canEditField(col.key) ? "" :
             flagControl(col, row, row.editingSearch, value => row[col.key] = value)));
@@ -3551,6 +3553,8 @@ export function createOrderEditorController({
           } else {
             tr.append(buildCell(col, index, numberFmt.format(getDraftQty())));
           }
+        } else if (col.key === "cancelled") {
+          tr.append(buildCell(col, index, ""));
         } else if (col.key === "noWriteOff" || col.key === "noAccounting") {
           if (isWorkDraft) {
             tr.append(buildCell(col, index, ""));
@@ -4840,10 +4844,13 @@ export function createOrderEditorController({
     if (row.awaitingDelivery === true) tr.classList.add("repair-order-awaiting-delivery");
     const isEffTemporary = Boolean(patch?.temporary || ((row.temporary || row.isTemporary) && !(patch && patch.changedProduct)));
     const isEffNoAccounting = Boolean(patch ? patch.noAccounting : row.noAccounting);
+    const cancelInfo = stagedCommittedCancellations.get(key);
+    const isCancelling = Boolean(cancelInfo);
     const canEditCommittedPrice = canEditDirectPriceFor(panelItemType, isEffTemporary);
     const canEditCommittedTotal = canEditDirectTotalFor(panelItemType, isEffTemporary);
-    if (isEffTemporary && !isEffNoAccounting && !isDeleting) tr.classList.add("is-temporary");
+    if (isEffTemporary && !isEffNoAccounting && !isDeleting && !isCancelling) tr.classList.add("is-temporary");
     if (isDeleting) tr.classList.add("is-removing");
+    else if (isCancelling) tr.classList.add("is-cancelling");
     else if (isEditing) tr.classList.add("is-editing");
     else if (patch) tr.classList.add(isMechanic ? "is-mechanic-correction" : "is-edited");
     else if (serverCorr) tr.classList.add("is-mechanic-correction");
@@ -5442,6 +5449,48 @@ export function createOrderEditorController({
         } else {
           tr.append(buildCell(col, index, numberFmt.format(effQty)));
         }
+      } else if (col.key === "cancelled") {
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = isCancelling;
+        cb.disabled = isDeleting || !isAdmin || !canEdit;
+        cb.setAttribute("aria-label", "Отменён");
+        cb.title = isCancelling
+          ? (cancelInfo.quantity < cancelInfo.origQuantity
+            ? `Отменён (${numberFmt.format(cancelInfo.quantity)} из ${numberFmt.format(cancelInfo.origQuantity)})`
+            : "Отменён (нажмите, чтобы снять отмену)")
+          : "Отменить строку (Отменён)";
+        cb.onclick = (event) => event.stopPropagation();
+        cb.onchange = () => {
+          if (cb.checked) {
+            const origQty = isWorkRow ? (Number(row.multiplier || row.hours || 1) || 1) : (Number(row.quantity) || 1);
+            clearFeedback();
+            closeActiveCellEditor(false);
+            stagedCommittedDeletions.delete(key);
+            stagedCommittedCancellations.set(key, {
+              key,
+              itemType: panelItemType,
+              rowId: row.rowId || "",
+              lineNumber: row.lineNumber || (fullIndex + 1),
+              productId: row.productId || "",
+              name: row.name,
+              article: row.article || "",
+              quantity: origQty,
+              origQuantity: origQty,
+              price: Number(row.price) || 0,
+              reasonId: "",
+              reasonName: "",
+              fromReturn: false,
+            });
+            notify();
+          } else {
+            clearFeedback();
+            stagedCommittedCancellations.delete(key);
+            if (stagedCommittedCancellations.size === 0) returnCancelNotice = "";
+            notify();
+          }
+        };
+        tr.append(buildCell(col, index, cb));
       } else if (col.key === "noWriteOff" || col.key === "noAccounting") {
         tr.append(buildCell(col, index, flagControl(col, { ...row, ...patch }, isDeleting, value => {
           ensureCommittedPatch(panelItemType, row, fullIndex, key)[col.key] = value;

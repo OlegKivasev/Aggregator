@@ -2925,3 +2925,17 @@ html.desktop-workspace .repair-order-table.has-custom-col-widths .repair-order-l
   border-radius: 6px;
   padding: 5px 8px;
 }
+
+tr.order-committed-row.is-cancelling {
+  background: var(--mt-warn-bg, #fff9eb);
+}
+
+tr.order-committed-row.is-cancelling td {
+  text-decoration: line-through;
+  color: var(--dg-ink-muted, #6b7280);
+}
+
+tr.order-committed-row.is-cancelling td.doc-flag,
+tr.order-committed-row.is-cancelling td.order-inline-row__actions-cell {
+  text-decoration: none;
+}

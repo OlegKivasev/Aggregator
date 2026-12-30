@@ -2799,6 +2799,11 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         headerContent: compactHeader("Не учит.", "Не учитывать", true),
         className: "doc-flag", value: row => row.noAccounting ? "✓" : "—",
       }] : []),
+      ...(editor?.isAdmin && editor?.canEdit ? [{
+        key: "cancelled", label: "Отменён",
+        headerContent: compactHeader("Отм.", "Отменён", true),
+        className: "doc-flag", value: () => "—",
+      }] : []),
       ...(showGoodsCol("total") ? [{
         key: "sum",
         label: "Сумма",
@@ -3158,6 +3163,11 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         value: (row) => tableMoney.format(formatRowLineSum(row, effectiveVat, effectiveVatIncluded)),
         className: effectiveVat ? "repair-order-numeric" : "repair-order-line-total",
       },
+      ...(editor?.isAdmin && editor?.canEdit ? [{
+        key: "cancelled", label: "Отменён",
+        headerContent: compactHeader("Отм.", "Отменён", true),
+        className: "doc-flag", value: () => "—",
+      }] : []),
       {
         key: "vatRate",
         label: "% НДС",
@@ -5122,12 +5132,14 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     const lines = detail?.returnCancelLines;
     if (!baseOrderId || !Array.isArray(lines) || !lines.length) return;
     const receiptNumber = detail?.receiptNumber || "";
+    document.dispatchEvent(new CustomEvent("dw-open-function", { detail: { key: "repairs" } }));
     const existingView = current?.card?.documentId === baseOrderId
       ? current
       : suspendedOrders.get(baseOrderId);
     if (existingView && !existingView.lazyRestore && existingView.editor) {
-      restoreOrder(baseOrderId);
+      // Mark cancellations BEFORE restoreOrder so isDirty() is already true and focus-refresh does not wipe them.
       existingView.editor.applyReturnCancellations(lines, existingView.data?.goods || [], receiptNumber);
+      restoreOrder(baseOrderId);
       return;
     }
     pendingReturnCancellations.set(baseOrderId, { returnCancelLines: lines, receiptNumber });
