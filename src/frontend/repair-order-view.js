@@ -1241,24 +1241,19 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         }
       }
       const due = amounts.balance(mode);
-      const paid = typeof amounts.paid === "number" && Number.isFinite(amounts.paid) ? amounts.paid : 0;
+      const directPaid = typeof data.paidAmount === "number" && Number.isFinite(data.paidAmount) ? data.paidAmount : 0;
       const customerAdvance = !isArchivedStatus(card.status) && typeof data.customerAdvance === "number" && data.customerAdvance > 0
         ? data.customerAdvance
         : 0;
       const totalForMode = amounts.totals[mode] ?? data.total ?? 0;
-      // For work orders, 1C card.paidAmount already includes the free customer advance;
-      // avoid double-subtracting when card.paidAmount >= customerAdvance (or already equals total).
-      const advanceAlreadyIncluded = !isOrder && typeof card.paidAmount === "number"
-        && card.paidAmount > (typeof data.paidAmount === "number" ? data.paidAmount : 0) + 0.005;
-      const effectivePaid = advanceAlreadyIncluded
-        ? card.paidAmount
-        : Math.min(totalForMode, Math.round((paid + customerAdvance) * 100) / 100);
-      const effectiveDue = advanceAlreadyIncluded
-        ? due
-        : (due != null && customerAdvance > 0 ? Math.max(0, Math.round((due - customerAdvance) * 100) / 100) : due);
-      const showPaid = effectivePaid > 0;
+      const effectivePaid = Math.round((directPaid + customerAdvance) * 100) / 100;
+      const effectiveDue = customerAdvance > 0
+        ? Math.max(0, Math.round((totalForMode - effectivePaid) * 100) / 100)
+        : due;
+      const showDirectPaid = directPaid > 0;
       const showAdvance = customerAdvance > 0;
-      const showDue = effectiveDue != null && effectiveDue > 0 && (card.paymentStatus === "partially_paid" || effectivePaid > 0 || showAdvance);
+      const showDue = effectiveDue != null && (effectiveDue > 0 || (showAdvance && totalForMode > 0))
+        && (card.paymentStatus === "partially_paid" || effectivePaid > 0 || showAdvance);
       const showBreakdown = isLegal || mode === amounts.selected;
       const isOwnGoods = Boolean(view.ownGoodsScope);
       const breakdown = showBreakdown && !isOrder
@@ -1276,7 +1271,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       facts(totals, [
         ...breakdown,
         ...(reduction && !discountBar ? [["Ручная скидка", reduction, "repair-order-meta-item"]] : []),
-        ...(showPaid ? [["Оплачено", money.format(effectivePaid), "repair-order-paid-item"]] : []),
+        ...(showDirectPaid ? [["Оплачено", money.format(directPaid), "repair-order-paid-item"]] : []),
         ...(showAdvance ? [["Аванс покупателя", money.format(customerAdvance), "repair-order-advance-item"]] : []),
         ...(showDue ? [[dueLabel, dueText, "repair-order-due-item"]] : []),
         [isOwnGoods ? "Всего по З-Н" : "Всего", money.format(totalForMode), "repair-order-total-item"],
