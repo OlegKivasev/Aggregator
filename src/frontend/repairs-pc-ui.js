@@ -227,7 +227,9 @@ function normalizeActiveItem(raw, docKind) {
   const contract = isLegal ? (raw.vehicleName || "Основной договор") : "Основной договор";
   const totalFromOpts = typeof raw.total === "number"
     ? raw.total
-    : (raw.paymentOptions && raw.paymentStatus === "payment_required" ? raw.paymentOptions.cardAmountDue : null);
+    : (typeof raw.amountDue === "number" && raw.paymentStatus === "payment_required"
+      ? raw.amountDue
+      : (raw.paymentOptions && raw.paymentStatus === "payment_required" ? raw.paymentOptions.cardAmountDue : null));
   return {
     _docKind: "workOrder",
     _raw: raw,
@@ -1329,11 +1331,11 @@ export function createRepairsPcJournal({
           if (item.paymentStatus === "paid") {
             td.textContent = "Оплачен";
             td.classList.add("dg-text-paid");
-          } else if (item.paymentOptions) {
-            td.textContent = money.format(item.paymentOptions.cardAmountDue);
-            td.title = paymentTooltipOf(item);
           } else if (item.amountDue != null) {
             td.textContent = money.format(item.amountDue);
+            td.title = paymentTooltipOf(item);
+          } else if (item.paymentOptions) {
+            td.textContent = money.format(item.paymentOptions.cardAmountDue);
             td.title = paymentTooltipOf(item);
           } else {
             td.textContent = "—";

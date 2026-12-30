@@ -321,13 +321,18 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
     if (card.paymentStatus === "paid") {
       moneyTd.textContent = "Оплачен";
       moneyTd.classList.add("is-paid");
+    } else if (typeof card.amountDue === "number") {
+      moneyTd.textContent = amountFormat.format(card.amountDue);
+      if (card.paymentOptions) {
+        moneyTd.title = card.paymentOptions.cashAmountDue != null
+          ? `Картой: ${amountFormat.format(card.paymentOptions.cardAmountDue)} · Наличка: ${amountFormat.format(card.paymentOptions.cashAmountDue)}`
+          : `Картой: ${amountFormat.format(card.paymentOptions.cardAmountDue)}`;
+      }
     } else if (card.paymentOptions) {
       moneyTd.textContent = amountFormat.format(card.paymentOptions.cardAmountDue);
       moneyTd.title = card.paymentOptions.cashAmountDue != null
         ? `Картой: ${amountFormat.format(card.paymentOptions.cardAmountDue)} · Наличка: ${amountFormat.format(card.paymentOptions.cashAmountDue)}`
         : `Картой: ${amountFormat.format(card.paymentOptions.cardAmountDue)}`;
-    } else if (typeof card.amountDue === "number") {
-      moneyTd.textContent = amountFormat.format(card.amountDue);
     } else {
       moneyTd.textContent = "—";
     }
