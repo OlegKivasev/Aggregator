@@ -1,4 +1,4 @@
-import { stateButton, openRelatedDocsForDocument } from "./documents.js";
+import { stateButton, openRelatedDocsForDocument, openCustomerReturnFromOrder } from "./documents.js";
 import { startCashReceiptFromOrder, startBankReceiptFromOrder } from "./payment-documents-ui.js?v=pay-8";
 import { openRepairHeader, projectedHeader } from "./repair-header.js?v=dg-ro-2";
 import { buildPcOrderHeader } from "./repair-order-pc-header.js?v=dg-ro-7";
@@ -319,6 +319,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
           <div id="repair-order-work" role="tabpanel" aria-labelledby="repair-order-work-tab" hidden></div>
           <div id="repair-order-undistributed" role="tabpanel" aria-labelledby="repair-order-undistributed-tab" hidden></div>
           <p class="repair-order-empty" hidden>В заказ-наряде нет товаров и работ.</p>
+          <div class="dg-cancelled-host" hidden></div>
         </div>
       </div>
     </div>
@@ -352,7 +353,215 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
   const pcBanner = dialog.querySelector(".dg-ro-banner");
   const pcHeaderHost = dialog.querySelector(".dg-ro-header-host");
   const pcTabsHost = dialog.querySelector(".dg-ro-tabs-host");
+  const cancelledHost = dialog.querySelector(".dg-cancelled-host");
   const saveBar = dialog.querySelector(".order-save-bar");
+  const pendingReturnCancellations = new Map(); // orderId -> { returnCancelLines, receiptNumber }
+
+  const promptCancelOrderRow = async (view, panelItemType, row, fullIndex) => {
+    const ed = view?.editor;
+    if (!ed?.canEdit || !ed?.isAdmin) return;
+    const isGoods = panelItemType === "goods";
+    const origQty = isGoods ? (Number(row.quantity) || 1) : (Number(row.multiplier || row.hours || 1) || 1);
+    let reasons = [];
+    try {
+      const res = await fetch(`/api/repairs/${encodeURIComponent(view.card.documentId)}/header-options?field=cancelReasonId&query=`);
+      if (res.ok) {
+        const payload = await res.json().catch(() => null);
+        if (Array.isArray(payload?.items)) reasons = payload.items;
+      }
+    } catch { /* ignore */ }
+
+    const dlg = dgNode("dialog", undefined, "dg-confirm-dialog dg-cancel-row-dialog");
+    const box = dgNode("div", undefined, "dg-confirm-dialog__box");
+    const title = dgNode("h3", "Отменить строку заказа", "dg-confirm-dialog__title");
+    const desc = dgNode("p", `${row.name}${row.article ? ` (${row.article})` : ""}`, "dg-confirm-dialog__text");
+    const fieldsWrap = dgNode("div", undefined, "dg-cancel-row-fields");
+
+    let qtyInput = null;
+    if (isGoods && origQty > 1) {
+      const qtyField = dgNode("label", undefined, "dg-field");
+      qtyField.append(dgNode("span", `Количество к отмене (из ${number.format(origQty)})`, "dg-field__label"));
+      qtyInput = dgNode("input", undefined, "dg-input dg-num-input");
+      qtyInput.type = "number";
+      qtyInput.min = "0.001";
+      qtyInput.max = String(origQty);
+      qtyInput.step = "any";
+      qtyInput.value = String(origQty);
+      qtyField.append(qtyInput);
+      fieldsWrap.append(qtyField);
+    }
+
+    let selectedReasonId = "";
+    let selectedReasonName = "";
+    if (reasons.length > 0) {
+      const reasonField = dgNode("div", undefined, "dg-field");
+      reasonField.append(dgNode("span", "Причина отмены (необязательно)", "dg-field__label"));
+      const reasonSelect = createUiKitSelect({
+        ariaLabel: "Причина отмены",
+        value: "",
+        options: [
+          { value: "", label: "Без указания причины" },
+          ...reasons.map((r) => ({ value: r.id, label: r.name })),
+        ],
+        onChange: (val) => {
+          selectedReasonId = val || "";
+          selectedReasonName = reasons.find((r) => r.id === val)?.name || "";
+        },
+      });
+      reasonField.append(reasonSelect.el);
+      fieldsWrap.append(reasonField);
+    }
+
+    const actions = dgNode("div", undefined, "dg-confirm-dialog__actions");
+    const cancelBtn = dgNode("button", "Отмена", "dg-btn dg-btn--ghost");
+    cancelBtn.type = "button";
+    const okBtn = dgNode("button", "Отменить строку", "dg-btn dg-btn--danger");
+    okBtn.type = "button";
+
+    const closeDlg = () => {
+      try { dlg.close(); } catch { /* ignore */ }
+      dlg.remove();
+    };
+    cancelBtn.onclick = closeDlg;
+    okBtn.onclick = () => {
+      let qty = origQty;
+      if (qtyInput) {
+        const parsed = Number(String(qtyInput.value || "").replace(",", "."));
+        if (!Number.isFinite(parsed) || parsed <= 0 || parsed > origQty) {
+          qtyInput.focus();
+          return;
+        }
+        qty = parsed;
+      }
+      closeDlg();
+      ed.markCommittedCancellation(panelItemType, row, fullIndex, {
+        quantity: qty,
+        reasonId: selectedReasonId,
+        reasonName: selectedReasonName,
+      });
+    };
+    actions.append(cancelBtn, okBtn);
+    box.append(title, desc, ...(fieldsWrap.childNodes.length ? [fieldsWrap] : []), actions);
+    dlg.append(box);
+    document.body.append(dlg);
+    dlg.showModal();
+  };
+
+  const renderCancelledRowsSection = (view, data, editor) => {
+    if (!cancelledHost) return;
+    const savedCancelled = (Array.isArray(data?.cancelledItems) ? data.cancelledItems : [])
+      .filter((item) => !editor?.isCancelledRestoring?.(item.lineNumber));
+    const stagedCancelled = editor?.getStagedCancellations?.() || [];
+    const totalCount = savedCancelled.length + stagedCancelled.length;
+    if (totalCount === 0) {
+      cancelledHost.hidden = true;
+      cancelledHost.replaceChildren();
+      return;
+    }
+    cancelledHost.hidden = false;
+    const wasOpen = cancelledHost.querySelector("details")?.open;
+    const detailsEl = dgNode("details", undefined, "dg-cancelled-section");
+    detailsEl.open = stagedCancelled.length > 0 || Boolean(wasOpen);
+    const summaryEl = dgNode("summary", undefined, "dg-cancelled-section__summary");
+    summaryEl.append(
+      dgNode("span", `Отменённые строки (${totalCount})`, "dg-cancelled-section__title"),
+      ...(stagedCancelled.length > 0
+        ? [dgNode("span", `к сохранению: ${stagedCancelled.length}`, "dg-cancelled-section__badge")]
+        : []),
+    );
+
+    const tableWrap = dgNode("div", undefined, "repair-order-table-host dg-scroll dg-doc-scroll dg-cancelled-section__table-wrap");
+    const table = dgNode("table", undefined, "repair-order-table dg-table dg-table--editor dg-cancelled-table");
+    const thead = dgNode("thead");
+    const headTr = dgNode("tr");
+    const cols = [
+      { label: "№", cls: "repair-order-numeric dg-ro-line-col" },
+      { label: "Наименование", cls: "" },
+      { label: "Артикул", cls: "" },
+      { label: "Кол-во", cls: "repair-order-numeric" },
+      { label: "Цена", cls: "repair-order-numeric" },
+      { label: "Сумма", cls: "repair-order-numeric" },
+      { label: "Причина отмены", cls: "" },
+      { label: "", cls: "dg-cancelled-row__actions" },
+    ];
+    for (const c of cols) {
+      headTr.append(dgNode("th", c.label, c.cls));
+    }
+    thead.append(headTr);
+    const tbody = dgNode("tbody");
+
+    let rowIdx = 0;
+    const buildRow = ({ name, article, quantity, price, total, isWork, reasonName, pending, restoring, onAction, actionLabel }) => {
+      rowIdx += 1;
+      const tr = dgNode("tr", undefined, `dg-cancelled-row${pending ? " is-pending" : ""}${restoring ? " is-restoring" : ""}`);
+      const numTd = dgNode("td", String(rowIdx), "repair-order-numeric dg-ro-line-col");
+      const nameTh = dgNode("th", undefined, "dg-cancelled-row__name");
+      nameTh.scope = "row";
+      nameTh.append(
+        dgNode("span", name || missing),
+        ...(isWork ? [dgNode("span", "Работа", "dg-cancelled-row__tag")] : []),
+        ...(pending ? [dgNode("span", "Не сохранено", "dg-cancelled-row__tag dg-cancelled-row__tag--pending")] : []),
+        ...(restoring ? [dgNode("span", "Вернётся в заказ", "dg-cancelled-row__tag dg-cancelled-row__tag--restore")] : []),
+      );
+      const artTd = dgNode("td", article || "");
+      const qtyTd = dgNode("td", number.format(quantity || 0), "repair-order-numeric");
+      const priceTd = dgNode("td", tableMoney.format(price || 0), "repair-order-numeric");
+      const totalTd = dgNode("td", tableMoney.format(total || 0), "repair-order-numeric");
+      const reasonTd = dgNode("td", reasonName || "—", "dg-cancelled-row__reason");
+      const actTd = dgNode("td", undefined, "dg-cancelled-row__actions");
+      if (onAction && actionLabel) {
+        const btn = dgNode("button", actionLabel, "dg-btn dg-btn--ghost dg-btn--xs");
+        btn.type = "button";
+        btn.onclick = onAction;
+        actTd.append(btn);
+      }
+      tr.append(numTd, nameTh, artTd, qtyTd, priceTd, totalTd, reasonTd, actTd);
+      return tr;
+    };
+
+    for (const item of stagedCancelled) {
+      const rowTotal = Math.round((Number(item.price) || 0) * (Number(item.quantity) || 0) * 100) / 100;
+      tbody.append(buildRow({
+        name: item.name,
+        article: item.article,
+        quantity: item.quantity,
+        price: item.price,
+        total: rowTotal,
+        isWork: item.itemType === "work",
+        reasonName: item.reasonName || (item.fromReturn ? "Возврат от покупателя" : ""),
+        pending: true,
+        restoring: false,
+        actionLabel: "Не отменять",
+        onAction: () => editor?.unmarkCommittedCancellation?.(item.key),
+      }));
+    }
+
+    for (const item of savedCancelled) {
+      const restoring = Boolean(editor?.isCancelledRestoring?.(item.lineNumber));
+      tbody.append(buildRow({
+        name: item.name,
+        article: item.article,
+        quantity: item.quantity,
+        price: item.price,
+        total: item.total,
+        isWork: Boolean(item.isWork),
+        reasonName: item.reasonName,
+        pending: false,
+        restoring,
+        actionLabel: editor?.canEdit && editor?.isAdmin
+          ? (restoring ? "Оставить отменённой" : "Вернуть в заказ")
+          : "",
+        onAction: editor?.canEdit && editor?.isAdmin
+          ? () => editor.toggleRestoreCancelledRow(item)
+          : null,
+      }));
+    }
+
+    table.append(thead, tbody);
+    tableWrap.append(table);
+    detailsEl.append(summaryEl, tableWrap);
+    cancelledHost.replaceChildren(detailsEl);
+  };
   const pcRowCtx = createContextMenu();
   dialog.append(pcRowCtx.el);
   document.addEventListener("pointerdown", (e) => {
@@ -1032,9 +1241,19 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         }
       }
       const due = amounts.balance(mode);
-      const paid = typeof amounts.paid === "number" && Number.isFinite(amounts.paid) ? amounts.paid : 0;
-      const showPaid = paid > 0;
-      const showDue = due != null && due > 0 && (card.paymentStatus === "partially_paid" || paid > 0);
+      const directPaid = typeof data.paidAmount === "number" && Number.isFinite(data.paidAmount) ? data.paidAmount : 0;
+      const customerAdvance = !isArchivedStatus(card.status) && typeof data.customerAdvance === "number" && data.customerAdvance > 0
+        ? data.customerAdvance
+        : 0;
+      const totalForMode = amounts.totals[mode] ?? data.total ?? 0;
+      const effectivePaid = Math.round((directPaid + customerAdvance) * 100) / 100;
+      const effectiveDue = customerAdvance > 0
+        ? Math.max(0, Math.round((totalForMode - effectivePaid) * 100) / 100)
+        : due;
+      const showDirectPaid = directPaid > 0;
+      const showAdvance = customerAdvance > 0;
+      const showDue = effectiveDue != null && (effectiveDue > 0 || (showAdvance && totalForMode > 0))
+        && (card.paymentStatus === "partially_paid" || effectivePaid > 0 || showAdvance);
       const showBreakdown = isLegal || mode === amounts.selected;
       const isOwnGoods = Boolean(view.ownGoodsScope);
       const breakdown = showBreakdown && !isOrder
@@ -1043,13 +1262,19 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
           ...(data.work.length || workTotal > 0 ? [[isOwnGoods ? "Ваши работы" : "Работы", money.format(workTotal), "repair-order-subtotal-item"]] : []),
         ]
         : [];
-      const dueLabel = isLegal ? "Доплатить" : mode === "cash" ? "Доплатить наличными" : "Доплатить картой";
+      const dueLabel = showAdvance
+        ? (isLegal ? "К доплате (с авансом)" : mode === "cash" ? "К доплате наличными (с авансом)" : "К доплате картой (с авансом)")
+        : (isLegal ? "Доплатить" : mode === "cash" ? "Доплатить наличными" : "Доплатить картой");
+      const dueText = effectiveDue === 0 && showAdvance
+        ? `${money.format(0)} (покроется авансом)`
+        : money.format(effectiveDue);
       facts(totals, [
         ...breakdown,
         ...(reduction && !discountBar ? [["Ручная скидка", reduction, "repair-order-meta-item"]] : []),
-        ...(showPaid ? [["Оплачено", money.format(paid), "repair-order-paid-item"]] : []),
-        ...(showDue ? [[dueLabel, money.format(due), "repair-order-due-item"]] : []),
-        [isOwnGoods ? "Всего по З-Н" : "Всего", money.format(amounts.totals[mode] ?? data.total ?? 0), "repair-order-total-item"],
+        ...(showDirectPaid ? [["Оплачено", money.format(directPaid), "repair-order-paid-item"]] : []),
+        ...(showAdvance ? [["Аванс покупателя", money.format(customerAdvance), "repair-order-advance-item"]] : []),
+        ...(showDue ? [[dueLabel, dueText, "repair-order-due-item"]] : []),
+        [isOwnGoods ? "Всего по З-Н" : "Всего", money.format(totalForMode), "repair-order-total-item"],
       ]);
     };
     const hasDraftCash = Boolean(view.headerDraft?.patch && "cashPayment" in view.headerDraft.patch);
@@ -1253,14 +1478,19 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     if (!effectivePayStatus && paidVal != null && totalVal != null && totalVal > 0) {
       effectivePayStatus = paidVal >= totalVal - 0.005 ? "paid" : (paidVal > 0 ? "partially_paid" : "payment_required");
     }
+    const isOverpaid = (effectivePayStatus === "paid" || effectivePayStatus === "overpaid")
+      && paidVal != null && totalVal != null && paidVal > totalVal + 0.005;
+    if (isOverpaid) effectivePayStatus = "overpaid";
     let paymentPill = null;
-    if (!isCancelled && (effectivePayStatus === "paid" || effectivePayStatus === "partially_paid" || effectivePayStatus === "payment_required")) {
-      const pillLabel = effectivePayStatus === "paid"
-        ? "Оплачен"
-        : effectivePayStatus === "partially_paid"
-          ? "Частично оплачен"
-          : "Не оплачен";
-      const pillTone = effectivePayStatus === "paid"
+    if (!isCancelled && (effectivePayStatus === "overpaid" || effectivePayStatus === "paid" || effectivePayStatus === "partially_paid" || effectivePayStatus === "payment_required")) {
+      const pillLabel = effectivePayStatus === "overpaid"
+        ? "Переплата"
+        : effectivePayStatus === "paid"
+          ? "Оплачен"
+          : effectivePayStatus === "partially_paid"
+            ? "Частично оплачен"
+            : "Не оплачен";
+      const pillTone = (effectivePayStatus === "paid" || effectivePayStatus === "overpaid")
         ? "is-paid"
         : effectivePayStatus === "partially_paid"
           ? "is-partial"
@@ -1302,8 +1532,10 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       };
       if (payKind === "cashReceipt") {
         await startCashReceiptFromOrder(orderId, { onReturnToSource });
-      } else {
+      } else if (payKind === "bankReceipt") {
         await startBankReceiptFromOrder(orderId, { onReturnToSource });
+      } else if (payKind === "customerReturn") {
+        await openCustomerReturnFromOrder(orderId, { onReturnToSource });
       }
     };
 
@@ -1331,8 +1563,12 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       "M2 7h12",
       "M4.5 9.5h3",
     ]);
+    const returnItem = makeBaseMenuItem("customerReturn", "Возврат от покупателя", [
+      "M3 7.5h8.5a2.5 2.5 0 1 1 0 5H8",
+      "M6 4.5 3 7.5l3 3",
+    ]);
 
-    baseMenu.append(cashItem, bankItem);
+    baseMenu.append(cashItem, bankItem, returnItem);
     baseBtn.onclick = (e) => {
       e.stopPropagation();
       baseMenu.hidden = !baseMenu.hidden;
@@ -2012,6 +2248,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         }
       }
       const isDeleting = Boolean(ed?.isCommittedDeleting?.(key));
+      const isCancelling = Boolean(ed?.isCommittedCancelling?.(key));
       const hasPatch = Boolean(ed?.hasCommittedPatch?.(key));
       const items = [];
       if (ed?.canEdit && isDeleting) {
@@ -2019,6 +2256,13 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
           label: "Отменить удаление",
           icon: ICONS.refresh,
           run: () => ed.restoreCommittedDeletion?.(key),
+        });
+      }
+      if (ed?.isAdmin && isCancelling) {
+        items.push({
+          label: "Не отменять строку",
+          icon: ICONS.refresh,
+          run: () => ed.unmarkCommittedCancellation?.(key),
         });
       }
       if (ed?.canEdit && !isDeleting) {
@@ -2033,6 +2277,13 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
             label: "Отменить правки строки",
             icon: ICONS.refresh,
             run: () => ed.revertCommittedPatch?.(key),
+          });
+        }
+        if (ed?.isAdmin && !isCancelling) {
+          items.push({
+            label: "Отменить строку (Отменён)",
+            icon: ICONS.close,
+            run: () => { void promptCancelOrderRow(view, panelItemType, row, fullIndex); },
           });
         }
       }
@@ -2571,6 +2822,11 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         headerContent: compactHeader("Не учит.", "Не учитывать", true),
         className: "doc-flag", value: row => row.noAccounting ? "✓" : "—",
       }] : []),
+      ...(editor?.isAdmin && editor?.canEdit ? [{
+        key: "cancelled", label: "Отменён",
+        headerContent: compactHeader("Отм.", "Отменён", true),
+        className: "doc-flag", value: () => "—",
+      }] : []),
       ...(showGoodsCol("total") ? [{
         key: "sum",
         label: "Сумма",
@@ -2930,6 +3186,11 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         value: (row) => tableMoney.format(formatRowLineSum(row, effectiveVat, effectiveVatIncluded)),
         className: effectiveVat ? "repair-order-numeric" : "repair-order-line-total",
       },
+      ...(editor?.isAdmin && editor?.canEdit ? [{
+        key: "cancelled", label: "Отменён",
+        headerContent: compactHeader("Отм.", "Отменён", true),
+        className: "doc-flag", value: () => "—",
+      }] : []),
       {
         key: "vatRate",
         label: "% НДС",
@@ -3226,25 +3487,45 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     );
   };
 
+  const roundCashTotal = (amount) => {
+    const val = Number(amount) || 0;
+    if (val <= 0) return 0;
+    const step = val <= 200 ? 10 : 50;
+    return Math.max(10, step * Math.floor(val / step + 0.5));
+  };
+
   const computeDisplayFinancials = (view) => {
-    const { card, data, editor } = view;
+    const { card, data, editor, documentType } = view;
     if (editor?.isAdmin && (editor.hasItemChanges() || editor.isHeaderVatChanged?.())) {
       const live = editor.computeLiveTotals();
       const origTotal = Number(data.total) || 0;
       const delta = live.grandTotal - origTotal;
       const shiftMoney = (val) => (val == null ? val : Math.max(0, Math.round((val + delta) * 100) / 100));
+      const isLegal = documentType === "order" || Boolean(card.counterpartyName) || card.isLegalEntity === true;
+      const shouldRoundCash = !isLegal && live.goodsTotal > 0;
+      const rawCashTotal = shiftMoney(data.cashTotal);
+      const nextCashTotal = rawCashTotal == null
+        ? rawCashTotal
+        : (shouldRoundCash ? roundCashTotal(rawCashTotal) : rawCashTotal);
+      const rawCardTotal = shiftMoney(data.cardTotal);
+      const nextCardTotal = rawCardTotal != null && nextCashTotal != null && !isLegal
+        ? Math.max(rawCardTotal, nextCashTotal)
+        : rawCardTotal;
+      const nextTotal = data.cashPayment && shouldRoundCash
+        ? roundCashTotal(live.grandTotal)
+        : live.grandTotal;
       const paid = data.paidAmount ?? (card.amountDue > 0 ? origTotal - card.amountDue : undefined);
       const liveCard = {
         ...card,
         amountDue: paid !== undefined
-          ? Math.max(0, Math.round(live.grandTotal * 100) - Math.round(paid * 100)) / 100
+          ? Math.max(0, Math.round(nextTotal * 100) - Math.round(paid * 100)) / 100
           : card.amountDue,
       };
       const liveData = {
         ...data,
-        total: live.grandTotal,
-        cashTotal: shiftMoney(data.cashTotal),
-        cardTotal: shiftMoney(data.cardTotal),
+        total: nextTotal,
+        cashTotal: data.cashPayment ? nextTotal : nextCashTotal,
+        cardTotal: !data.cashPayment ? (nextCardTotal ?? nextTotal) : nextCardTotal,
         discountAmount: live.discountAmount,
         discountPercent: live.discountPercent,
       };
@@ -3865,6 +4146,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         : (hasGoods ? 0 : hasWork ? 1 : -1);
     showTab(desiredTab);
     if (pcMode) renderPcSectionTabs(view, fin, goodsDrafts, workDrafts, undistributed.length);
+    renderCancelledRowsSection(view, data, editor);
     renderPayment(view, fin);
     if (editor && !pcMode) {
       editor.renderSaveBar(saveBar);
@@ -4049,6 +4331,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       orderPermissions: view.orderPermissions,
       initialDrafts: drafts,
       getBatterySerials: () => view.batteryBanner,
+      onRequestCancelRow: (panelItemType, row, fullIndex) => promptCancelOrderRow(view, panelItemType, row, fullIndex),
       getCommittedRows: () => ({
         goods: view.data?.goods ?? [],
         work: view.data?.work ?? [],
@@ -4351,6 +4634,15 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         statusLock: payload.statusLock ?? null,
         drafts: payload.drafts ?? [],
       });
+      const queuedReturn = pendingReturnCancellations.get(orderCard.documentId);
+      if (queuedReturn && view.editor) {
+        pendingReturnCancellations.delete(orderCard.documentId);
+        view.editor.applyReturnCancellations(
+          queuedReturn.returnCancelLines,
+          view.data?.goods || [],
+          queuedReturn.receiptNumber || "",
+        );
+      }
     } catch (error) {
       if (!isViewAlive(view)) return;
       view.statusText = error.name === "TimeoutError" ? "1С не ответила вовремя." :
@@ -4393,6 +4685,10 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     pcBanner.hidden = true;
     pcHeaderHost.replaceChildren();
     pcHeaderHost.hidden = true;
+    if (cancelledHost) {
+      cancelledHost.replaceChildren();
+      cancelledHost.hidden = true;
+    }
     pcTabsHost.replaceChildren();
     pcTabsHost.hidden = true;
     panels.forEach((panel) => panel.replaceChildren());
@@ -4874,6 +5170,31 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       }
     },
   };
+  window.addEventListener("aggregator-customer-return-posted", (event) => {
+    const detail = event?.detail;
+    const baseOrderId = detail?.baseOrderId;
+    const lines = detail?.returnCancelLines;
+    if (!baseOrderId || !Array.isArray(lines) || !lines.length) return;
+    const receiptNumber = detail?.receiptNumber || "";
+    document.dispatchEvent(new CustomEvent("dw-open-function", { detail: { key: "repairs" } }));
+    const existingView = current?.card?.documentId === baseOrderId
+      ? current
+      : suspendedOrders.get(baseOrderId);
+    if (existingView && !existingView.lazyRestore && existingView.editor) {
+      // Mark cancellations BEFORE restoreOrder so isDirty() is already true and focus-refresh does not wipe them.
+      existingView.editor.applyReturnCancellations(lines, existingView.data?.goods || [], receiptNumber);
+      restoreOrder(baseOrderId);
+      return;
+    }
+    pendingReturnCancellations.set(baseOrderId, { returnCancelLines: lines, receiptNumber });
+    if (existingView) {
+      restoreOrder(baseOrderId);
+      return;
+    }
+    const docType = detail?.baseOrderKind === "customerOrder" ? "order" : "workOrder";
+    openDocument({ documentId: baseOrderId, number: "", status: "" }, null, docType, { directLoad: true });
+  });
+
   window.__aggregatorOrderDraftBridge = desktopOrderController;
 
   return {

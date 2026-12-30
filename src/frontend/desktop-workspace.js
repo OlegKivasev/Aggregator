@@ -4958,7 +4958,9 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   document.addEventListener("dw-open-function", (event) => {
     const key = event.detail?.key;
     if (activeMode && key && isFunctionAllowed(key)) {
-      focusFunctionTab(key);
+      focusFunctionTab(key, {
+        skipSectionRefresh: Boolean(event.detail?.skipSectionRefresh),
+      });
     }
   });
 

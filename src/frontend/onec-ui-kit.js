@@ -213,6 +213,21 @@ export function receiptStatusIcon(status) {
     check.setAttribute("stroke-linecap", "round");
     check.setAttribute("stroke-linejoin", "round");
     svg.append(circle, check);
+  } else if (s === "overpaid") {
+    // 1C overpaid icon: two overlapping green circles
+    const c1 = document.createElementNS(ns, "circle");
+    c1.setAttribute("cx", "5.5");
+    c1.setAttribute("cy", "8");
+    c1.setAttribute("r", "4.3");
+    c1.setAttribute("fill", "#15803d");
+    const c2 = document.createElementNS(ns, "circle");
+    c2.setAttribute("cx", "10.5");
+    c2.setAttribute("cy", "8");
+    c2.setAttribute("r", "4.3");
+    c2.setAttribute("fill", "#15803d");
+    c2.setAttribute("stroke", "#ffffff");
+    c2.setAttribute("stroke-width", "1.1");
+    svg.append(c1, c2);
   } else if (s === "partial") {
     const ring = document.createElementNS(ns, "circle");
     ring.setAttribute("cx", "8");
@@ -248,12 +263,13 @@ export function receiptStatusIcon(status) {
   return wrap;
 }
 
-/** 1C payment status circle indicator (paid / partially_paid / payment_required / cancelled / unknown). */
+/** 1C payment status circle indicator (paid / overpaid / partially_paid / payment_required / cancelled / unknown). */
 export function paymentStatusIcon(status, customTitle = "") {
   const s = status || "unknown";
-  const mapped = s === "paid" ? "full" : s === "partially_paid" ? "partial" : s === "payment_required" ? "none" : "empty";
+  const mapped = s === "overpaid" ? "overpaid" : s === "paid" ? "full" : s === "partially_paid" ? "partial" : s === "payment_required" ? "none" : "empty";
   const titles = {
     paid: "Оплачен",
+    overpaid: "Переплата",
     partially_paid: "Частично оплачен",
     payment_required: "Не оплачен",
     cancelled: "Отменён",

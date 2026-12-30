@@ -195,6 +195,7 @@ export function createOrderEditorController({
   getWorkCardMarkupEnabled = null,
   loadVatRates = null,
   onResetHeader,
+  onRequestCancelRow = null,
   onSaved,
 }) {
   let grossProfitExcluded = excludeFromGrossProfit === true;
@@ -384,10 +385,13 @@ export function createOrderEditorController({
   let openLinkPickerRowId = null;
   let openWorkCreateTarget = null; // null | { kind: 'newRow', localId } | { kind: 'draft', rowId }
 
-  // Committed row selection (Admin), inline editing & deletion (Admin permanent OR Mechanic draft correction), and paste prompt (Admin)
+  // Committed row selection (Admin), inline editing, deletion, cancellation & restore, and paste prompt (Admin)
   const selectedCommittedKeys = { goods: new Set(), work: new Set() };
   const stagedCommittedUpdates = new Map();
   const stagedCommittedDeletions = new Map();
+  const stagedCommittedCancellations = new Map(); // key -> { itemType, rowId, lineNumber, productId, name, article, quantity, origQuantity, price, reasonId, reasonName, fromReturn }
+  const stagedCancelledRestores = new Map(); // lineNumber -> cancelledRow
+  let returnCancelNotice = "";
   let editingCommittedKey = null;
   let pastePrompt = null; // null | { panelItemType, items, sourceNumber, loadingPrices, error }
 
@@ -502,6 +506,7 @@ export function createOrderEditorController({
     if (!canEdit) return false;
     if (getValidNewRows().length > 0) return true;
     if (stagedCommittedDeletions.size > 0 || activeCommittedUpdateCount() > 0) return true;
+    if (stagedCommittedCancellations.size > 0 || stagedCancelledRestores.size > 0) return true;
     if (isMechanic) {
       return stagedDraftUpdates.size > 0 || stagedDraftRemovals.size > 0;
     }
@@ -546,8 +551,13 @@ export function createOrderEditorController({
     if (validNew.length) parts.push(`добавить: ${validNew.length}`);
     if (updatedCount) parts.push(`изменить: ${updatedCount}`);
     if (deletedCount) parts.push(`удалить: ${deletedCount}`);
+    if (stagedCommittedCancellations.size) parts.push(`отменить: ${stagedCommittedCancellations.size}`);
+    if (stagedCancelledRestores.size) parts.push(`вернуть из отмены: ${stagedCancelledRestores.size}`);
     if (approveCount) parts.push(`подтвердить черновики: ${approveCount}`);
     if (rejectCount) parts.push(`отклонить: ${rejectCount}`);
+    if (returnCancelNotice) {
+      return `${returnCancelNotice}${parts.length ? ` (${parts.join(", ")})` : ""}`;
+    }
     if (linkCount) parts.push(`привязать к базе: ${linkCount}`);
     return `Изменения — ${parts.join(", ")}`;
   };
@@ -668,6 +678,9 @@ export function createOrderEditorController({
     selectedCommittedKeys.work.clear();
     stagedCommittedUpdates.clear();
     stagedCommittedDeletions.clear();
+    stagedCommittedCancellations.clear();
+    stagedCancelledRestores.clear();
+    returnCancelNotice = "";
     editingCommittedKey = null;
     pastePrompt = null;
     barcodeDuplicatesPrompt = null;
@@ -692,6 +705,9 @@ export function createOrderEditorController({
     selectedCommittedKeys.work.clear();
     stagedCommittedUpdates.clear();
     stagedCommittedDeletions.clear();
+    stagedCommittedCancellations.clear();
+    stagedCancelledRestores.clear();
+    returnCancelNotice = "";
     editingCommittedKey = null;
     pastePrompt = null;
     barcodeDuplicatesPrompt = null;
@@ -2734,6 +2750,8 @@ export function createOrderEditorController({
           } else {
             tr.append(buildCell(col, index, numberFmt.format(row.quantity)));
           }
+        } else if (col.key === "cancelled") {
+          tr.append(buildCell(col, index, ""));
         } else if (col.key === "noWriteOff" || col.key === "noAccounting") {
           tr.append(buildCell(col, index, isWorkRow || !canEditField(col.key) ? "" :
             flagControl(col, row, row.editingSearch, value => row[col.key] = value)));
@@ -3536,6 +3554,8 @@ export function createOrderEditorController({
           } else {
             tr.append(buildCell(col, index, numberFmt.format(getDraftQty())));
           }
+        } else if (col.key === "cancelled") {
+          tr.append(buildCell(col, index, ""));
         } else if (col.key === "noWriteOff" || col.key === "noAccounting") {
           if (isWorkDraft) {
             tr.append(buildCell(col, index, ""));
@@ -3733,6 +3753,53 @@ export function createOrderEditorController({
         subTr.append(subTd);
         frag.append(subTr);
       }
+    }
+
+    // 3. Staged restored rows from ОтмененныеЗапасы (moved up into active table immediately on «Вернуть в заказ»)
+    for (const item of stagedCancelledRestores.values()) {
+      const itemType = item.isWork ? "work" : "goods";
+      if (documentType !== "order" && itemType !== panelItemType) continue;
+      if (needle && !`${item.name || ""} ${item.article || ""}`.toLocaleLowerCase("ru-RU").includes(needle)) continue;
+      const tr = el("tr", undefined, "order-inline-row is-restored-cancelled");
+      tr.setAttribute("role", "row");
+      const qtyVal = Number(item.quantity) || 1;
+      const priceVal = Number(item.price) || 0;
+      const totalVal = Math.round(priceVal * qtyVal * (item.isWork && item.multiplier > 0 ? item.multiplier : 1) * 100) / 100;
+      columnSpecs.forEach((col, index) => {
+        if (col.key === "line") {
+          tr.append(buildCell(col, index, "+"));
+        } else if (col.key === "name") {
+          const wrap = el("span", undefined, "dg-restored-name");
+          wrap.append(el("span", item.name || "—"), el("span", "Возвращён", "dg-cancelled-row__tag dg-cancelled-row__tag--restore"));
+          tr.append(buildCell(col, index, wrap));
+        } else if (col.key === "article") {
+          tr.append(buildCell(col, index, item.article || ""));
+        } else if (col.key === "quantity" || col.key === "multiplier") {
+          tr.append(buildCell(col, index, numberFmt.format(item.isWork && col.key === "multiplier" ? (item.multiplier || 1) : qtyVal)));
+        } else if (col.key === "price") {
+          tr.append(buildCell(col, index, tableMoneyFmt.format(priceVal)));
+        } else if (col.key === "sum" || col.key === "total") {
+          tr.append(buildCell(col, index, tableMoneyFmt.format(totalVal)));
+        } else if (col.key === "performer") {
+          tr.append(buildCell(col, index, item.performer || ""));
+        } else if (col.key === "cancelled") {
+          const cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.checked = false;
+          cb.setAttribute("aria-label", "Отменён");
+          cb.title = "Вернуть обратно в отменённые";
+          cb.onclick = (event) => event.stopPropagation();
+          cb.onchange = () => {
+            clearFeedback();
+            stagedCancelledRestores.delete(item.lineNumber);
+            notify();
+          };
+          tr.append(buildCell(col, index, cb));
+        } else {
+          tr.append(buildCell(col, index, ""));
+        }
+      });
+      frag.append(tr);
     }
 
     return frag;
@@ -4261,19 +4328,22 @@ export function createOrderEditorController({
       const row = committedGoods[fullIndex];
       const key = committedRowKey("goods", row, fullIndex);
       if (stagedCommittedDeletions.has(key)) continue;
+      const cancelInfo = stagedCommittedCancellations.get(key);
       const patch = stagedCommittedUpdates.get(key);
       if (patch?.noAccounting ?? row.noAccounting) continue;
-      const qty = patch ? patch.quantity : (Number(row.quantity) || 0);
+      const rawQty = patch ? patch.quantity : (Number(row.quantity) || 0);
+      const qty = cancelInfo ? Math.max(0, Math.round((rawQty - cancelInfo.quantity) * 1000) / 1000) : rawQty;
+      if (qty <= 0) continue;
       const price = patch ? patch.price : (Number(row.price) || 0);
       const gross = Math.round(price * qty * 100) / 100;
       const discAmt = patch
         ? (patch.discountMode === "amount"
           ? Math.min(patch.discountAmount || 0, gross)
           : (patch.discountPercent > 0 ? Math.round(gross * patch.discountPercent) / 100 : Math.min(patch.discountAmount || 0, gross)))
-        : (Number(row.discountAmount) || 0);
+        : (cancelInfo && rawQty > 0 ? Math.round((Number(row.discountAmount) || 0) * (qty / rawQty) * 100) / 100 : (Number(row.discountAmount) || 0));
       const net = Math.max(0, Math.round((gross - discAmt) * 100) / 100);
       const effVat = resolveRowVat(row, patch);
-      const lineTotal = (patch || isHeaderVatChanged())
+      const lineTotal = (patch || cancelInfo || isHeaderVatChanged())
         ? grossTotal(net, effVat.rate)
         : Number(row.total ?? net);
       goodsNetTotal = Math.round((goodsNetTotal + lineTotal) * 100) / 100;
@@ -4305,6 +4375,12 @@ export function createOrderEditorController({
       discountableCount += 1;
     }
 
+    for (const item of stagedCancelledRestores.values()) {
+      if (item.isWork && documentType !== "order") continue;
+      const lineTotal = Math.round((Number(item.price) || 0) * (Number(item.quantity) || 0) * 100) / 100;
+      goodsNetTotal = Math.round((goodsNetTotal + lineTotal) * 100) / 100;
+    }
+
     const totalDiscountPercent = discountableGross > 0
       ? Math.round((totalDiscountAmount / discountableGross) * 10000) / 100
       : 0;
@@ -4319,7 +4395,7 @@ export function createOrderEditorController({
     for (let fullIndex = 0; fullIndex < committedWork.length; fullIndex += 1) {
       const row = committedWork[fullIndex];
       const key = committedRowKey("work", row, fullIndex);
-      if (stagedCommittedDeletions.has(key)) continue;
+      if (stagedCommittedDeletions.has(key) || stagedCommittedCancellations.has(key)) continue;
       const patch = stagedCommittedUpdates.get(key);
       if (patch || isHeaderVatChanged()) {
         const qtyVal = patch ? (patch.quantity > 0 ? patch.quantity : 1) : (row.multiplier > 0 ? row.multiplier : 1);
@@ -4337,6 +4413,12 @@ export function createOrderEditorController({
         const newRate = resolveRowVat(row).rate;
         workNetTotal = Math.round((workNetTotal + grossTotal(Math.round(row.quantity * row.price * 100) / 100, newRate)) * 100) / 100;
       }
+    }
+    for (const item of stagedCancelledRestores.values()) {
+      if (!item.isWork || documentType === "order") continue;
+      const mult = (Number(item.quantity) || 1) * (Number(item.multiplier) > 0 ? Number(item.multiplier) : 1);
+      const lineTotal = Math.round((Number(item.price) || 0) * mult * 100) / 100;
+      workNetTotal = Math.round((workNetTotal + lineTotal) * 100) / 100;
     }
     return {
       goodsTotal: goodsSummary.goodsNetTotal,
@@ -4822,10 +4904,13 @@ export function createOrderEditorController({
     if (row.awaitingDelivery === true) tr.classList.add("repair-order-awaiting-delivery");
     const isEffTemporary = Boolean(patch?.temporary || ((row.temporary || row.isTemporary) && !(patch && patch.changedProduct)));
     const isEffNoAccounting = Boolean(patch ? patch.noAccounting : row.noAccounting);
+    const cancelInfo = stagedCommittedCancellations.get(key);
+    const isCancelling = Boolean(cancelInfo);
     const canEditCommittedPrice = canEditDirectPriceFor(panelItemType, isEffTemporary);
     const canEditCommittedTotal = canEditDirectTotalFor(panelItemType, isEffTemporary);
-    if (isEffTemporary && !isEffNoAccounting && !isDeleting) tr.classList.add("is-temporary");
+    if (isEffTemporary && !isEffNoAccounting && !isDeleting && !isCancelling) tr.classList.add("is-temporary");
     if (isDeleting) tr.classList.add("is-removing");
+    else if (isCancelling) tr.classList.add("is-cancelling");
     else if (isEditing) tr.classList.add("is-editing");
     else if (patch) tr.classList.add(isMechanic ? "is-mechanic-correction" : "is-edited");
     else if (serverCorr) tr.classList.add("is-mechanic-correction");
@@ -5423,6 +5508,59 @@ export function createOrderEditorController({
           tr.append(buildCell(col, index, qtyInput));
         } else {
           tr.append(buildCell(col, index, numberFmt.format(effQty)));
+        }
+      } else if (col.key === "cancelled") {
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = isCancelling;
+        cb.disabled = isDeleting || !isAdmin || !canEdit;
+        cb.setAttribute("aria-label", "Отменён");
+        cb.title = isCancelling
+          ? (cancelInfo.quantity < cancelInfo.origQuantity
+            ? `Отменён (${numberFmt.format(cancelInfo.quantity)} из ${numberFmt.format(cancelInfo.origQuantity)})`
+            : "Отменён (нажмите, чтобы снять отмену)")
+          : "Отменить строку (Отменён)";
+        cb.onclick = (event) => event.stopPropagation();
+        cb.onchange = () => {
+          if (cb.checked) {
+            const origQty = isWorkRow ? (Number(row.multiplier || row.hours || 1) || 1) : (Number(row.quantity) || 1);
+            if (!isWorkRow && origQty > 1 && typeof onRequestCancelRow === "function") {
+              cb.checked = false;
+              void onRequestCancelRow(panelItemType, row, fullIndex);
+              return;
+            }
+            clearFeedback();
+            closeActiveCellEditor(false);
+            stagedCommittedDeletions.delete(key);
+            stagedCommittedCancellations.set(key, {
+              key,
+              itemType: panelItemType,
+              rowId: row.rowId || "",
+              lineNumber: row.lineNumber || (fullIndex + 1),
+              productId: row.productId || "",
+              name: row.name,
+              article: row.article || "",
+              quantity: origQty,
+              origQuantity: origQty,
+              price: Number(row.price) || 0,
+              reasonId: "",
+              reasonName: "",
+              fromReturn: false,
+            });
+            notify();
+          } else {
+            clearFeedback();
+            stagedCommittedCancellations.delete(key);
+            if (stagedCommittedCancellations.size === 0) returnCancelNotice = "";
+            notify();
+          }
+        };
+        if (isCancelling && cancelInfo.quantity < cancelInfo.origQuantity) {
+          const wrap = el("span", undefined, "dg-cancel-flag-wrap");
+          wrap.append(cb, el("span", `${numberFmt.format(cancelInfo.quantity)}/${numberFmt.format(cancelInfo.origQuantity)}`, "dg-cancel-partial-badge"));
+          tr.append(buildCell(col, index, wrap));
+        } else {
+          tr.append(buildCell(col, index, cb));
         }
       } else if (col.key === "noWriteOff" || col.key === "noAccounting") {
         tr.append(buildCell(col, index, flagControl(col, { ...row, ...patch }, isDeleting, value => {
@@ -6147,6 +6285,14 @@ export function createOrderEditorController({
             ...(item.lineNumber ? { lineNumber: item.lineNumber } : {}),
           })),
         ];
+        const cancelItems = [...stagedCommittedCancellations.values()].map((item) => ({
+          itemType: item.itemType,
+          ...(item.rowId ? { rowId: item.rowId } : {}),
+          ...(item.lineNumber ? { lineNumber: item.lineNumber } : {}),
+          ...(item.quantity > 0 && item.quantity < item.origQuantity ? { quantity: item.quantity } : {}),
+          ...(item.reasonId ? { reasonId: item.reasonId } : {}),
+        }));
+        const restoreCancelledItems = [...stagedCancelledRestores.keys()].map((lineNumber) => ({ lineNumber }));
         const approveDrafts = [];
         const rejectDraftIds = [];
         const linkDrafts = [];
@@ -6192,6 +6338,8 @@ export function createOrderEditorController({
             addItems,
             ...(updateItems.length ? { updateItems } : {}),
             ...(deleteItems.length ? { deleteItems } : {}),
+            ...(cancelItems.length ? { cancelItems } : {}),
+            ...(restoreCancelledItems.length ? { restoreCancelledItems } : {}),
             approveDrafts,
             rejectDraftIds,
             linkDrafts,
@@ -6672,6 +6820,106 @@ export function createOrderEditorController({
     },
     isCommittedDeleting: (key) => stagedCommittedDeletions.has(key),
     hasCommittedPatch: (key) => stagedCommittedUpdates.has(key),
+    isCommittedCancelling: (key) => stagedCommittedCancellations.has(key),
+    getCommittedCancelInfo: (key) => stagedCommittedCancellations.get(key) || null,
+    getStagedCancellations: () => [...stagedCommittedCancellations.values()],
+    isCancelledRestoring: (lineNumber) => stagedCancelledRestores.has(lineNumber),
+    toggleRestoreCancelledRow: (cancelledRow) => {
+      if (!canEdit || !isAdmin || !cancelledRow?.lineNumber) return;
+      clearFeedback();
+      if (stagedCancelledRestores.has(cancelledRow.lineNumber)) {
+        stagedCancelledRestores.delete(cancelledRow.lineNumber);
+      } else {
+        stagedCancelledRestores.set(cancelledRow.lineNumber, cancelledRow);
+      }
+      notify();
+    },
+    markCommittedCancellation: (panelItemType, row, fullIndex, options = {}) => {
+      if (!canEdit || !isAdmin) return;
+      const key = committedRowKey(panelItemType, row, fullIndex);
+      const isWorkRow = panelItemType === "work";
+      const origQty = isWorkRow ? (Number(row.multiplier || row.hours || 1) || 1) : (Number(row.quantity) || 1);
+      const reqQty = typeof options.quantity === "number" && options.quantity > 0 ? Math.min(origQty, options.quantity) : origQty;
+      clearFeedback();
+      closeActiveCellEditor(false);
+      if (editingCommittedKey === key) {
+        cleanupRowSearch(`committed-edit-${key}`);
+        cleanupRowUi(`committed-edit-${key}`);
+        editingCommittedKey = null;
+      }
+      stagedCommittedDeletions.delete(key);
+      stagedCommittedCancellations.set(key, {
+        key,
+        itemType: panelItemType,
+        rowId: row.rowId || "",
+        lineNumber: row.lineNumber || (fullIndex + 1),
+        productId: row.productId || "",
+        name: row.name,
+        article: row.article || "",
+        quantity: reqQty,
+        origQuantity: origQty,
+        price: Number(row.price) || 0,
+        reasonId: options.reasonId || "",
+        reasonName: options.reasonName || "",
+        fromReturn: Boolean(options.fromReturn),
+      });
+      notify();
+    },
+    unmarkCommittedCancellation: (key) => {
+      clearFeedback();
+      stagedCommittedCancellations.delete(key);
+      if (stagedCommittedCancellations.size === 0) returnCancelNotice = "";
+      notify();
+    },
+    applyReturnCancellations: (returnCancelLines, goodsRows, receiptNumber = "") => {
+      if (!canEdit || !isAdmin || !Array.isArray(returnCancelLines) || !returnCancelLines.length) return 0;
+      const rows = Array.isArray(goodsRows) ? goodsRows : (getCommittedRows()?.goods || []);
+      let matchedCount = 0;
+      clearFeedback();
+      closeActiveCellEditor(false);
+      for (const ret of returnCancelLines) {
+        let remaining = Number(ret.quantity) || 0;
+        if (remaining <= 0) continue;
+        for (let fullIndex = 0; fullIndex < rows.length && remaining > 0; fullIndex += 1) {
+          const row = rows[fullIndex];
+          const key = committedRowKey("goods", row, fullIndex);
+          if (stagedCommittedDeletions.has(key)) continue;
+          if (!row.productId || row.productId !== ret.productId) continue;
+          if (Math.abs((Number(row.price) || 0) - (Number(ret.price) || 0)) > 0.009) continue;
+          const origQty = Number(row.quantity) || 0;
+          const prevCancel = stagedCommittedCancellations.get(key);
+          const alreadyCancelled = prevCancel ? Number(prevCancel.quantity) || 0 : 0;
+          const available = Math.max(0, Math.round((origQty - alreadyCancelled) * 1000) / 1000);
+          if (available <= 0) continue;
+          const take = Math.min(remaining, available);
+          const nextCancelQty = Math.round((alreadyCancelled + take) * 1000) / 1000;
+          stagedCommittedCancellations.set(key, {
+            key,
+            itemType: "goods",
+            rowId: row.rowId || "",
+            lineNumber: row.lineNumber || (fullIndex + 1),
+            productId: row.productId || "",
+            name: row.name,
+            article: row.article || "",
+            quantity: nextCancelQty,
+            origQuantity: origQty,
+            price: Number(row.price) || 0,
+            reasonId: prevCancel?.reasonId || "",
+            reasonName: prevCancel?.reasonName || "Возврат от покупателя",
+            fromReturn: true,
+          });
+          remaining = Math.round((remaining - take) * 1000) / 1000;
+          matchedCount += 1;
+        }
+      }
+      if (matchedCount > 0) {
+        returnCancelNotice = receiptNumber
+          ? `Возврат № ${receiptNumber} проведён — строки отменены. Проверьте и нажмите «Провести»`
+          : "Возврат от покупателя проведён — строки отменены. Проверьте и нажмите «Провести»";
+        notify();
+      }
+      return matchedCount;
+    },
     restoreCommittedDeletion: (key) => {
       clearFeedback();
       stagedCommittedDeletions.delete(key);

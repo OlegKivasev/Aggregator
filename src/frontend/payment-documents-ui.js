@@ -732,12 +732,23 @@ function createPaymentTabController({ key, kind, initialPayload, onReturnToSourc
       });
     }
 
+    const advanceHint = Number(model.customerAdvance) > 0
+      ? node(
+          "div",
+          Number(model.advanceDeducted) > 0
+            ? `Учтён аванс покупателя: −${money.format(model.advanceDeducted)} (всего аванса: ${money.format(model.customerAdvance)})`
+            : `Доступный аванс покупателя: ${money.format(model.customerAdvance)}`,
+          "dg-pay-advance-hint",
+        )
+      : null;
+
     const gAccount = createDocHeaderGroup({
       title: isCash ? "Касса и сумма" : "Счёт и сумма",
       headerRight: accBalanceChip,
       fields: [
         makeField(isCash ? "Касса" : "Счёт", accPicker.el, "dg-field--span2"),
         makeField("Сумма", sumInput, "dg-field--span2"),
+        ...(advanceHint ? [advanceHint] : []),
       ],
     });
 

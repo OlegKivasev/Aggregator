@@ -170,8 +170,41 @@ function parseRepairHeader(value: unknown) {
   };
 }
 
+function parseCancelledItem(value: unknown) {
+  const row = object(value, [
+    "lineNumber", "productId", "name", "article", "quantity", "multiplier",
+    "price", "total", "isWork", "reasonId", "reasonName", "cancelDate",
+    "seller", "performer", "performerId",
+  ]);
+  const lineNumber = optionalLineNumber(row.lineNumber);
+  if (lineNumber === undefined) invalid();
+  const productId = optionalUuid(row.productId) ?? "";
+  const reasonId = optionalUuid(row.reasonId) ?? "";
+  const performerId = optionalUuid(row.performerId) ?? "";
+  if (typeof row.isWork !== "boolean") invalid();
+  const cancelDate = optionalIsoDateTime(row.cancelDate);
+  return {
+    lineNumber,
+    productId,
+    name: label(row.name),
+    article: label(row.article),
+    quantity: numeric(row.quantity),
+    multiplier: numeric(row.multiplier),
+    price: numeric(row.price),
+    total: numeric(row.total),
+    isWork: row.isWork,
+    reasonId,
+    reasonName: label(row.reasonName, 200),
+    ...(cancelDate === undefined ? {} : { cancelDate }),
+    seller: label(row.seller),
+    performer: label(row.performer),
+    performerId,
+  };
+}
+
 export function parseRepairDetails(value: unknown) {
   const data = object(value, ["vat", "vatIncluded", "vatRate", "vatRates", "header", "customer", "customerId", "contract", "contractId", "isLegalEntity", "mileage", "vin", "keySlot", "cashPayment", "requireGoodsPerformer", "excludeFromGrossProfit", "goods", "work", "drafts",
+    "cancelledItems", "customerAdvance",
     "total", "cashTotal", "cardTotal", "paidAmount", "discountAmount", "discountPercent", "batterySerials"]);
   if (typeof data.cashPayment !== "boolean") invalid();
   if (data.isLegalEntity !== undefined && typeof data.isLegalEntity !== "boolean") invalid();
@@ -209,6 +242,8 @@ export function parseRepairDetails(value: unknown) {
     ...(data.excludeFromGrossProfit !== undefined ? { excludeFromGrossProfit: data.excludeFromGrossProfit } : {}),
     goods: lines(data.goods, parseGoods), work: lines(data.work, parseWork),
     ...(drafts !== undefined ? { drafts } : {}),
+    ...(data.cancelledItems !== undefined ? { cancelledItems: lines(data.cancelledItems, parseCancelledItem) } : {}),
+    ...(data.customerAdvance !== undefined ? { customerAdvance: Math.max(0, numeric(data.customerAdvance)) } : {}),
     total: numeric(data.total),
     cashTotal: data.cashTotal === null ? null : numeric(data.cashTotal),
     ...(data.cardTotal === undefined ? {} : { cardTotal: data.cardTotal === null ? null : numeric(data.cardTotal) }),

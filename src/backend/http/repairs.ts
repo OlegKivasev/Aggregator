@@ -721,6 +721,8 @@ export async function serveRepairs(
           addItems: body.addItems,
           updateItems: body.updateItems,
           deleteItems: body.deleteItems,
+          ...(body.cancelItems.length ? { cancelItems: body.cancelItems } : {}),
+          ...(body.restoreCancelledItems.length ? { restoreCancelledItems: body.restoreCancelledItems } : {}),
           approveDrafts: body.approveDrafts,
           rejectDraftIds: body.rejectDraftIds,
           linkDrafts: body.linkDrafts,
