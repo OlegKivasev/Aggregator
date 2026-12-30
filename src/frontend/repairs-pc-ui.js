@@ -148,17 +148,33 @@ function readinessToReceiptIcon(item) {
   return icon;
 }
 
+function effectivePaymentStatusOf(item) {
+  if (!item) return "unknown";
+  if ((item.paymentStatus === "paid" || item.paymentStatus === "overpaid")
+    && typeof item.paidAmount === "number" && typeof item.total === "number"
+    && item.paidAmount > item.total + 0.005) {
+    return "overpaid";
+  }
+  return item.paymentStatus || "unknown";
+}
+
 function paymentTooltipOf(item) {
-  const s = item.paymentStatus || "unknown";
-  const base = s === "paid"
-    ? "Оплачен"
-    : s === "partially_paid"
-      ? "Частично оплачен"
-      : s === "payment_required"
-        ? "Не оплачен"
-        : s === "cancelled"
-          ? "Отменён"
-          : "Оплата не проверена";
+  const s = effectivePaymentStatusOf(item);
+  const base = s === "overpaid"
+    ? "Переплата"
+    : s === "paid"
+      ? "Оплачен"
+      : s === "partially_paid"
+        ? "Частично оплачен"
+        : s === "payment_required"
+          ? "Не оплачен"
+          : s === "cancelled"
+            ? "Отменён"
+            : "Оплата не проверена";
+  if (s === "overpaid") {
+    const over = Math.round((item.paidAmount - item.total) * 100) / 100;
+    return `${base}: ${money.format(over)} (оплачено ${money.format(item.paidAmount)} из ${money.format(item.total)})`;
+  }
   if (s === "paid") return base;
   if (item.paymentOptions) {
     let tip = `${base} · Картой: ${money.format(item.paymentOptions.cardAmountDue)}`;
@@ -394,6 +410,7 @@ export function createRepairsPcJournal({
       { value: "payment_required", label: "Не оплачен" },
       { value: "partially_paid", label: "Частично оплачен" },
       { value: "paid", label: "Оплачен" },
+      { value: "overpaid", label: "Переплата" },
     ],
     value: "",
     onChange: (val) => { filters.payment = val; render(); },
@@ -1244,7 +1261,7 @@ export function createRepairsPcJournal({
           td.append(postedStatusIcon(!item.unposted, false));
           break;
         case "payment":
-          td.append(paymentStatusIcon(item.paymentStatus, paymentTooltipOf(item)));
+          td.append(paymentStatusIcon(effectivePaymentStatusOf(item), paymentTooltipOf(item)));
           break;
         case "readiness":
           td.append(readinessToReceiptIcon(item));
@@ -1364,7 +1381,7 @@ export function createRepairsPcJournal({
           td.append(postedStatusIcon(!item.cancelled, Boolean(item.cancelled)));
           break;
         case "payment":
-          td.append(paymentStatusIcon(item.paymentStatus, paymentTooltipOf(item)));
+          td.append(paymentStatusIcon(effectivePaymentStatusOf(item), paymentTooltipOf(item)));
           break;
         case "date":
           td.classList.add("dg-num-cell");
