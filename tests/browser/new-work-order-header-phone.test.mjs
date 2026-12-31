@@ -157,6 +157,19 @@ test("Новый заказ-наряд: Договор + Пробег в одн�
     assert.equal(await payCashBtn.isVisible(), true);
     assert.equal(await payCardBtn.getAttribute("aria-pressed"), "true");
     assert.equal(await payCashBtn.getAttribute("aria-pressed"), "false");
+    const payStyles = await payCardBtn.evaluate((btn) => {
+      const s = getComputedStyle(btn);
+      const other = btn.parentElement?.querySelector('[data-payment="cash"]');
+      const os = other ? getComputedStyle(other) : null;
+      return {
+        activeBg: s.backgroundColor,
+        activeColor: s.color,
+        inactiveBg: os?.backgroundColor || "",
+        inactiveBorder: os?.borderTopColor || "",
+      };
+    });
+    assert.notEqual(payStyles.activeBg, "rgba(0, 0, 0, 0)", "Active payment toggle button must have solid brand background");
+    assert.notEqual(payStyles.inactiveBg, "rgba(0, 0, 0, 0)", "Inactive payment toggle button must have solid canvas background");
 
     // 6. На вкладке «Работы»: выбор работы -> автопереход на Исполнитель (без «Не указан») -> Цена (+5% за карту) -> Кратность
     await form.locator(".dg-tab", { hasText: "Работы" }).click();

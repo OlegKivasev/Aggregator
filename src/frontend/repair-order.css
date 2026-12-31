@@ -645,20 +645,25 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
 .repair-order-payment button {
   min-height: 40px;
   padding: 0 14px;
-  border: 1px solid var(--order-rule);
+  border: 1px solid var(--order-rule, var(--dg-rule, #c1ccda));
   border-radius: 7px;
-  background: var(--order-canvas);
-  color: var(--order-ink);
+  background: var(--order-canvas, var(--dg-canvas, #ffffff));
+  color: var(--order-ink, var(--dg-ink, #16232e));
   font-size: 13.5px;
   font-weight: 700;
+  cursor: pointer;
 }
-.repair-order-payment button[aria-pressed="true"] { background: var(--order-brand); border-color: var(--order-brand); color: #fff; }
+.repair-order-payment button[aria-pressed="true"] {
+  background: var(--order-brand, var(--dg-primary, var(--accent, #165b49)));
+  border-color: var(--order-brand, var(--dg-primary, var(--accent, #165b49)));
+  color: #fff;
+}
 .repair-order-payment button[aria-pressed="false"]:hover:not(:disabled) {
-  background: var(--order-brand-tint-soft);
-  border-color: var(--order-brand-border);
+  background: var(--order-brand-tint-soft, color-mix(in srgb, var(--dg-primary, var(--accent, #165b49)) 6%, #ffffff));
+  border-color: var(--order-brand-border, var(--dg-primary-border, color-mix(in srgb, var(--dg-primary, var(--accent, #165b49)) 42%, #ffffff)));
 }
 .repair-order-payment button:disabled { opacity: .52; }
-.repair-order-payment-note { grid-column: 1 / -1; margin: 2px 0 0; font-size: 11px; color: var(--order-muted); }
+.repair-order-payment-note { grid-column: 1 / -1; margin: 2px 0 0; font-size: 11px; color: var(--order-muted, var(--dg-ink-muted, #5b6d82)); }
 
 .repair-order-footer dl {
   display: flex;

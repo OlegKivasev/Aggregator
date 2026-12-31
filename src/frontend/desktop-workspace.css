@@ -3103,7 +3103,8 @@ html:not(.desktop-workspace) .repairs-pc-filters-toggle {
     background: #f4f6f9;
   }
 
-  html.desktop-workspace dialog.repair-order.repair-order--workspace-tab .repair-order-payment button {
+  html.desktop-workspace dialog.repair-order.repair-order--workspace-tab .repair-order-payment button,
+  html.desktop-workspace .dg-footer .repair-order-payment button {
     min-height: 28px;
     padding: 0 11px;
     border-radius: 5px;
