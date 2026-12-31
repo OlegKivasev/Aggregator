@@ -31,11 +31,15 @@ test("Новый заказ-наряд: Договор + Пробег в одн�
   const orgId = "44444444-4444-4444-8444-444444444444";
   const whId = "55555555-5555-4555-8555-555555555555";
   const respId = "66666666-6666-4666-8666-666666666666";
+  const workId = "77777777-7777-4777-8777-777777777777";
+  const perfId = "88888888-8888-4888-8888-888888888888";
+  let lastCreatePayload = null;
 
   try {
     const mockGet = {
       "/api/auth/session": { enabled: false, user: null },
       "/api/repairs": { repairs: [] },
+      "/api/repairs/performers": { items: [{ id: perfId, name: "Петров Пётр Петрович" }] },
       "/api/suppliers/sessions": { sessions: [] },
       "/api/applicability/api-key": { configured: false },
       "/api/applicability/proxies": { persistent: false, proxies: [], activeRouteId: null, directUsage: {}, usage: {} },
@@ -73,7 +77,14 @@ test("Новый заказ-наряд: Договор + Пробег в одн�
           if (job.field === "responsibleId") {
             return route.fulfill({ json: { items: [{ id: respId, name: "Иванов И.И." }] } });
           }
+          if (job.field === "serviceId") {
+            return route.fulfill({ json: { items: [{ id: workId, name: "Адаптация генератора", article: "", price: 0 }] } });
+          }
           return route.fulfill({ json: { items: [] } });
+        }
+        if (job.operation === "create") {
+          lastCreatePayload = job;
+          return route.fulfill({ json: { documentId: "99999999-9999-4999-8999-999999999999" } });
         }
         return route.fulfill({ json: {} });
       }
@@ -104,7 +115,7 @@ test("Новый заказ-наряд: Договор + Пробег в одн�
     const partyInput = form.locator(".dg-doc-header-grid .doc-picker input").first();
     await partyInput.click();
     await page.locator(".doc-choices").getByText("Lada Vesta | A123BC163").click();
-    assert.equal(await contactSlot.locator('input[type="tel"]').first().inputValue(), "+7 917 111-22-33");
+    assert.equal(await contactSlot.locator('input[type="tel"]').first().inputValue(), "8 (917) 111-22-33");
     assert.equal(await contactSlot.getByText("Механик", { exact: true }).isVisible(), false);
 
     if (process.env.SAVE_NEW_WO_PHYS) {
@@ -119,27 +130,69 @@ test("Новый заказ-наряд: Договор + Пробег в одн�
     assert.equal(await contactSlot.getByText("Механик", { exact: true }).isVisible(), true);
     assert.equal(await contactSlot.getByText("Телефон механика", { exact: true }).isVisible(), true);
     assert.equal(await contactSlot.locator('input[placeholder="Имя механика"]').inputValue(), "Владимир");
-    assert.equal(await contactSlot.locator('input[placeholder="Телефон механика"]').inputValue(), "89372171659");
+    assert.equal(await contactSlot.locator('.dg-header-split-pair input[type="tel"]').inputValue(), "8 (937) 217-16-59");
 
     if (process.env.SAVE_NEW_WO_LEGAL) {
       await page.screenshot({ path: process.env.SAVE_NEW_WO_LEGAL });
     }
 
     // 5. ПКМ в пустом месте таблицы товаров открывает меню с «Добавить товар», а на вкладке работ — «Добавить работу»
-    await form.locator(".dg-doc-scroll .dg-empty-table-cell").click({ button: "right" });
+    await form.locator(".dg-doc-scroll").click({ button: "right" });
     await form.locator(".dg-ctx-menu:not([hidden])").waitFor({ state: "visible" });
     assert.equal(await form.locator(".dg-ctx-menu:not([hidden]) .dg-ctx-menu__item").count(), 1);
     assert.match(await form.locator(".dg-ctx-menu:not([hidden])").textContent(), /Добавить товар/);
     await form.locator(".dg-ctx-menu:not([hidden]) .dg-ctx-menu__item").first().click();
     assert.equal(await form.locator(".dg-doc-scroll tbody tr.dg-row").count(), 1);
 
+    // Возвращаем физлицо (по умолчанию «Оплата наличными» снята -> на работы действует +5% за карту)
+    await partyInput.click();
+    await partyInput.fill("Lada");
+    await page.locator(".doc-choices").getByText("Lada Vesta | A123BC163").click();
+    const cashCheckbox = form.locator('.dg-checkbox-field input[type="checkbox"]');
+    assert.equal(await cashCheckbox.isVisible(), true);
+    assert.equal(await cashCheckbox.isChecked(), false);
+
+    // 6. На вкладке «Работы»: выбор работы -> автопереход на Исполнитель -> Цена (+5% за карту) -> Кратность
     await form.locator(".dg-tab", { hasText: "Работы" }).click();
-    await form.locator(".dg-doc-scroll .dg-empty-table-cell").click({ button: "right" });
+    await form.locator(".dg-doc-scroll").click({ button: "right" });
     await form.locator(".dg-ctx-menu:not([hidden])").waitFor({ state: "visible" });
     assert.equal(await form.locator(".dg-ctx-menu:not([hidden]) .dg-ctx-menu__item").count(), 1);
     assert.match(await form.locator(".dg-ctx-menu:not([hidden])").textContent(), /Добавить работу/);
     await form.locator(".dg-ctx-menu:not([hidden]) .dg-ctx-menu__item").first().click();
-    assert.equal(await form.locator(".dg-doc-scroll tbody tr.dg-row").count(), 1);
+    const workRow = form.locator(".dg-doc-scroll tbody tr.dg-row").first();
+    await workRow.waitFor({ state: "visible" });
+
+    // Выбираем работу -> фокус автоматически переходит в «Исполнитель»
+    await workRow.locator(".doc-choices").getByText("Адаптация генератора").click();
+    const perfInput = workRow.locator('td[data-dg-edit-cell="performer"] input');
+    await perfInput.waitFor({ state: "visible" });
+    await workRow.locator('.order-performer-combo__option', { hasText: "Петров Пётр Петрович" }).click();
+
+    // После выбора исполнителя фокус автоматически переходит в «Цена»
+    const priceInput = workRow.locator('td[data-dg-edit-cell="price"] input');
+    await priceInput.waitFor({ state: "visible" });
+    await priceInput.fill("10000");
+    // Сразу (до проведения!) сумма должна пересчитаться с наценкой +5% = 10 500,00
+    assert.match((await workRow.locator('td[data-dg-edit-cell="sum"]').textContent() || "").replace(/\u00a0/g, " "), /10 500,00/);
+
+    // Нажатие Enter на «Цене» фиксирует 10 500,00 и автоматически переводит фокус в «Кратность»
+    await priceInput.press("Enter");
+    const multInput = workRow.locator('td[data-dg-edit-cell="multiplier"] input');
+    await multInput.waitFor({ state: "visible" });
+    assert.match((await workRow.locator('td[data-dg-edit-cell="price"]').textContent() || "").replace(/\u00a0/g, " "), /10 500,00/);
+    await multInput.fill("2");
+    await multInput.press("Enter");
+    assert.match((await workRow.locator('td[data-dg-edit-cell="sum"]').textContent() || "").replace(/\u00a0/g, " "), /21 000,00/);
+
+    // Переключение «Оплата наличными» сразу снимает +5% (10 000 x 2 = 20 000), снятие — возвращает 21 000
+    await cashCheckbox.check();
+    const workRowCash = form.locator(".dg-doc-scroll tbody tr.dg-row").first();
+    assert.match((await workRowCash.locator('td[data-dg-edit-cell="price"]').textContent() || "").replace(/\u00a0/g, " "), /10 000,00/);
+    assert.match((await workRowCash.locator('td[data-dg-edit-cell="sum"]').textContent() || "").replace(/\u00a0/g, " "), /20 000,00/);
+    await cashCheckbox.uncheck();
+    const workRowCard = form.locator(".dg-doc-scroll tbody tr.dg-row").first();
+    assert.match((await workRowCard.locator('td[data-dg-edit-cell="price"]').textContent() || "").replace(/\u00a0/g, " "), /10 500,00/);
+    assert.match((await workRowCard.locator('td[data-dg-edit-cell="sum"]').textContent() || "").replace(/\u00a0/g, " "), /21 000,00/);
 
     assert.deepEqual(errors, []);
   } finally {

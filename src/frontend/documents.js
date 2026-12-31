@@ -641,6 +641,7 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
     model.works = [];
     model.mileage = "";
     model.comment = "";
+    model.cashPayment = false;
 
     const form = node("form", undefined, "dg-shell dg-doc-form doc-form business-document dg-new-order-tab");
     const commands = node("header", undefined, "dg-toolbar dg-doc-toolbar");
@@ -717,6 +718,28 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
     let contractAbort = null;
     let customerIsLegal = false;
 
+    const WORK_CARD_MARKUP_FACTOR = 1.05;
+    const isWorkCardMarkupEnabled = () => Boolean(workOrder && !customerIsLegal && !model.cashPayment);
+    const applyWorkCardMarkup = (basePrice) => {
+      const clean = amount(Math.max(0, Number(basePrice) || 0));
+      return isWorkCardMarkupEnabled() ? amount(clean * WORK_CARD_MARKUP_FACTOR) : clean;
+    };
+    const unapplyWorkCardMarkup = (finalPrice) => {
+      const clean = amount(Math.max(0, Number(finalPrice) || 0));
+      return isWorkCardMarkupEnabled() ? clean / WORK_CARD_MARKUP_FACTOR : clean;
+    };
+    let onWorkCardMarkupChanged = () => {};
+
+    const cashLabel = node("label", undefined, "dg-checkbox-field");
+    const cashChk = document.createElement("input");
+    cashChk.type = "checkbox";
+    cashChk.checked = Boolean(model.cashPayment);
+    cashChk.addEventListener("change", () => {
+      model.cashPayment = Boolean(cashChk.checked);
+      onWorkCardMarkupChanged();
+    });
+    cashLabel.append(cashChk, node("span", "Оплата наличными"));
+
     const mileageInput = input("number", "", (v) => { model.mileage = v; });
     mileageInput.min = "0";
     mileageInput.placeholder = "0";
@@ -740,9 +763,14 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
 
     const syncContactFieldsForCustomer = (customerItem) => {
       if (!workOrder) return;
+      const prevMarkup = isWorkCardMarkupEnabled();
       const isLegal = Boolean(customerItem?.isLegal || customerItem?.clientKind === "legal");
       customerIsLegal = isLegal;
       if (isLegal) {
+        model.cashPayment = false;
+        cashChk.checked = false;
+        cashChk.disabled = true;
+        cashLabel.hidden = true;
         phoneField.hidden = true;
         legalContactRow.hidden = false;
         mechanicField.hidden = false;
@@ -754,6 +782,8 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
         mechanicInput.value = mechName;
         mechPhoneInput.value = mechPhone;
       } else {
+        cashChk.disabled = false;
+        cashLabel.hidden = false;
         legalContactRow.hidden = true;
         mechanicField.hidden = true;
         mechPhoneField.hidden = true;
@@ -763,6 +793,9 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
         const custPhone = typeof customerItem?.phone === "string" ? formatRuPhone(customerItem.phone) : "";
         model.phone = custPhone;
         phoneInput.value = custPhone;
+      }
+      if (isWorkCardMarkupEnabled() !== prevMarkup) {
+        onWorkCardMarkupChanged();
       }
     };
 
@@ -815,6 +848,7 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
         contractMileageRow,
         field("Ответственный", responsiblePicker),
         contactSlot,
+        cashLabel,
       );
       syncContactFieldsForCustomer(null);
     } else {
@@ -1031,6 +1065,7 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
         { key: "name", label: "Наименование", className: "dg-ed-name" },
         { key: "performer", label: "Исполнитель", className: "repair-order-performer-col" },
         { key: "price", label: "Цена", className: "dg-align-right" },
+        { key: "multiplier", label: "Кратность", className: "dg-align-right" },
         { key: "sum", label: "Сумма", className: "dg-align-right" },
         { key: "seller", label: "Продавец", className: "repair-order-seller" },
       ]
@@ -1295,6 +1330,21 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
       renderRows();
     };
 
+    const WORK_STEP_ORDER = ["name", "performer", "price", "multiplier"];
+    const GOODS_STEP_ORDER = ["name", "quantity", "price", "performer"];
+
+    onWorkCardMarkupChanged = () => {
+      if (!workOrder || !model.works.length) return;
+      for (const r of model.works) {
+        const base = typeof r.basePrice === "number" && Number.isFinite(r.basePrice)
+          ? r.basePrice
+          : (Number(r.price) || 0);
+        r.basePrice = base;
+        r.price = applyWorkCardMarkup(base);
+      }
+      renderRows();
+    };
+
     const rowMap = new Map();
     const syncSelDom = () => {
       for (const [trEl, r] of rowMap) {
@@ -1454,6 +1504,9 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
             ? ordRestrForCreate?.allowWorkPriceEdit !== false
             : ordRestrForCreate?.forbidGoodsPriceEdit === false);
 
+        const isWorksTab = activeLinesTab === "works";
+        const rowStepOrder = isWorksTab ? WORK_STEP_ORDER : GOODS_STEP_ORDER;
+
         const paintNums = () => {
           if (tdQty && activeCell?.td !== tdQty) tdQty.textContent = qtyFmt.format(Number(rowObj.quantity) || 0);
           if (tdPrice && activeCell?.td !== tdPrice) {
@@ -1466,16 +1519,28 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
           }
         };
 
-        const bindNumCell = (td, getVal, setVal, step, min) => {
+        const bindNumCell = (td, {
+          cellKey,
+          getVal,
+          onInputVal,
+          onCommitVal,
+          captureSnapshot,
+          onRevertVal,
+          step,
+          min,
+          advanceOnEnter = false,
+        }) => {
           attachPcCellEditTrigger(td, () => {
             if (activeCell?.td === td) return;
             closeActiveCell(true);
             td.classList.add("dg-cell-editing");
-            const prev = getVal();
-            const inp = input("number", prev, (v) => {
+            const snapshot = captureSnapshot ? captureSnapshot() : getVal();
+            let dirtyInput = false;
+            const inp = input("number", getVal(), (v) => {
+              dirtyInput = true;
               const parsed = Number(v);
               if (Number.isFinite(parsed) && parsed >= 0) {
-                setVal(parsed);
+                onInputVal(parsed);
                 paintNums();
                 syncTotals();
               }
@@ -1488,14 +1553,34 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
               if (done) return;
               done = true;
               if (activeCell?.td === td) activeCell = null;
-              if (!commit) setVal(prev);
+              if (!commit) {
+                onRevertVal(snapshot);
+              } else if (onCommitVal) {
+                const parsed = Number(inp.value);
+                if (Number.isFinite(parsed) && parsed >= 0) {
+                  onCommitVal(parsed, { changed: dirtyInput });
+                }
+              }
               td.classList.remove("dg-cell-editing");
               paintNums();
               syncTotals();
             };
             inp.addEventListener("keydown", (ke) => {
-              if (ke.key === "Enter") { ke.preventDefault(); finish(true); }
-              else if (ke.key === "Escape") { ke.preventDefault(); ke.stopPropagation(); finish(false); }
+              if (ke.key === "Enter") {
+                ke.preventDefault();
+                finish(true);
+                if (advanceOnEnter) {
+                  stepPcRowCellEditor(tr, cellKey, 1, { fieldOrder: rowStepOrder, wrapToNextRow: false });
+                }
+              } else if (ke.key === "Escape") {
+                ke.preventDefault();
+                ke.stopPropagation();
+                finish(false);
+              } else if (ke.key === "Tab") {
+                ke.preventDefault();
+                finish(true);
+                stepPcRowCellEditor(tr, cellKey, ke.shiftKey ? -1 : 1, { fieldOrder: rowStepOrder });
+              }
             });
             inp.addEventListener("blur", () => finish(true));
             activeCell = { td, finish };
@@ -1567,13 +1652,25 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
                   if (tdArt) tdArt.textContent = rowObj.article || "—";
                   if (tdStock) tdStock.textContent = typeof rowObj.stock === "number" ? qtyFmt.format(rowObj.stock) : "—";
                   if (!allowPriceCellEdit) {
-                    rowObj.price = typeof item.price === "number" && item.price > 0 ? item.price : 0;
+                    const rawPrice = typeof item.price === "number" && item.price > 0 ? item.price : 0;
+                    if (isWorksTab) {
+                      rowObj.basePrice = rawPrice;
+                      rowObj.price = applyWorkCardMarkup(rawPrice);
+                    } else {
+                      rowObj.price = rawPrice;
+                    }
                   } else if (typeof item.price === "number" && item.price > 0 && !Number(rowObj.price)) {
-                    rowObj.price = item.price;
+                    if (isWorksTab) {
+                      rowObj.basePrice = item.price;
+                      rowObj.price = applyWorkCardMarkup(item.price);
+                    } else {
+                      rowObj.price = item.price;
+                    }
                   }
                   finish();
                   paintNums();
                   syncTotals();
+                  stepPcRowCellEditor(tr, "name", 1, { fieldOrder: rowStepOrder, wrapToNextRow: false });
                 },
               });
               const pInp = prodPicker.querySelector("input");
@@ -1581,6 +1678,11 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
                 pInp.classList.add("dg-cell-input", "dg-cell-input--name");
                 pInp.addEventListener("keydown", (ke) => {
                   if (ke.key === "Escape") { ke.preventDefault(); ke.stopPropagation(); finish(); }
+                  else if (ke.key === "Tab") {
+                    ke.preventDefault();
+                    finish();
+                    stepPcRowCellEditor(tr, "name", ke.shiftKey ? -1 : 1, { fieldOrder: rowStepOrder });
+                  }
                 });
               }
               prodPicker.addEventListener("focusout", () => {
@@ -1596,16 +1698,52 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
           } else if (col.key === "article") {
             tdArt = node("td", rowObj.article || "—", "dg-ed-article dg-num");
             tr.append(tdArt);
-          } else if (col.key === "quantity") {
+          } else if (col.key === "quantity" || col.key === "multiplier") {
             tdQty = node("td", undefined, "dg-ed-num dg-align-right dg-cell-editable");
-            tdQty.dataset.dgEditCell = "quantity";
-            bindNumCell(tdQty, () => Number(rowObj.quantity) || 1, (v) => { rowObj.quantity = v > 0 ? v : 1; }, "any", "0.001");
+            tdQty.dataset.dgEditCell = col.key;
+            bindNumCell(tdQty, {
+              cellKey: col.key,
+              getVal: () => Number(rowObj.quantity) || 1,
+              onInputVal: (v) => { rowObj.quantity = v > 0 ? v : 1; },
+              onRevertVal: (snap) => { rowObj.quantity = snap; },
+              step: "any",
+              min: "0.001",
+              advanceOnEnter: !isWorksTab && allowPriceCellEdit,
+            });
             tr.append(tdQty);
           } else if (col.key === "price") {
             tdPrice = node("td", undefined, allowPriceCellEdit ? "dg-ed-num dg-align-right dg-cell-editable" : "dg-ed-num dg-align-right");
             if (allowPriceCellEdit) {
               tdPrice.dataset.dgEditCell = "price";
-              bindNumCell(tdPrice, () => Number(rowObj.price) || 0, (v) => { rowObj.price = amount(v); }, "0.01", "0");
+              bindNumCell(tdPrice, {
+                cellKey: "price",
+                getVal: () => Number(rowObj.price) || 0,
+                captureSnapshot: () => ({ price: Number(rowObj.price) || 0, basePrice: rowObj.basePrice }),
+                onInputVal: (v) => {
+                  if (isWorksTab) {
+                    rowObj.basePrice = amount(v);
+                    rowObj.price = applyWorkCardMarkup(v);
+                  } else {
+                    rowObj.price = amount(v);
+                  }
+                },
+                onCommitVal: (v, meta) => {
+                  if (isWorksTab && !meta?.changed) return;
+                  if (isWorksTab) {
+                    rowObj.basePrice = amount(v);
+                    rowObj.price = applyWorkCardMarkup(v);
+                  } else {
+                    rowObj.price = amount(v);
+                  }
+                },
+                onRevertVal: (snap) => {
+                  rowObj.price = snap.price;
+                  rowObj.basePrice = snap.basePrice;
+                },
+                step: "0.01",
+                min: "0",
+                advanceOnEnter: isWorksTab,
+              });
             }
             tr.append(tdPrice);
           } else if (col.key === "stock") {
@@ -1628,16 +1766,22 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
             tdSum = node("td", undefined, allowPriceCellEdit ? "dg-ed-sum dg-align-right dg-num dg-cell-editable" : "dg-ed-sum dg-align-right dg-num");
             if (allowPriceCellEdit) {
               tdSum.dataset.dgEditCell = "sum";
-              bindNumCell(
-                tdSum,
-                () => amount((Number(rowObj.quantity) || 0) * (Number(rowObj.price) || 0)),
-                (v) => {
+              bindNumCell(tdSum, {
+                cellKey: "sum",
+                getVal: () => amount((Number(rowObj.quantity) || 0) * (Number(rowObj.price) || 0)),
+                captureSnapshot: () => ({ price: Number(rowObj.price) || 0, basePrice: rowObj.basePrice }),
+                onInputVal: (v) => {
                   const q = Number(rowObj.quantity) || 1;
                   rowObj.price = amount(v / q);
+                  if (isWorksTab) rowObj.basePrice = unapplyWorkCardMarkup(rowObj.price);
                 },
-                "0.01",
-                "0",
-              );
+                onRevertVal: (snap) => {
+                  rowObj.price = snap.price;
+                  rowObj.basePrice = snap.basePrice;
+                },
+                step: "0.01",
+                min: "0",
+              });
             }
             tr.append(tdSum);
           } else if (col.key === "performer") {
@@ -1663,12 +1807,31 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
               const drop = node("div", undefined, "order-composer__dropdown order-performer-combo__dropdown");
               drop.setAttribute("role", "listbox");
               let done = false;
+              let currentOpts = [];
+              let activeOptIdx = 0;
               const finish = () => {
                 if (done) return;
                 done = true;
                 if (activeCell?.td === tdPerf) activeCell = null;
                 drop.remove();
                 paintPerf();
+              };
+              const pickPerformerOption = (opt) => {
+                if (!opt) return;
+                rowObj.performerId = opt.id;
+                rowObj.performerName = opt.isDefault ? "" : opt.name;
+                finish();
+                if (isWorksTab) {
+                  stepPcRowCellEditor(tr, "performer", 1, { fieldOrder: rowStepOrder, wrapToNextRow: false });
+                }
+              };
+              const syncActiveOpt = () => {
+                const btns = [...drop.querySelectorAll('button[role="option"]')];
+                btns.forEach((b, i) => {
+                  b.classList.toggle("is-active", i === activeOptIdx);
+                  b.setAttribute("aria-selected", String(i === activeOptIdx));
+                });
+                btns[activeOptIdx]?.scrollIntoView({ block: "nearest" });
               };
               const renderOpts = (q = "") => {
                 const needle = q.trim().toLowerCase();
@@ -1678,26 +1841,53 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
                     opts.push({ id: p.id, name: p.name, isDefault: false });
                   }
                 }
+                currentOpts = opts;
+                const matchedIdx = opts.findIndex((o) => o.id && o.id === (rowObj.performerId || ""));
+                activeOptIdx = matchedIdx >= 0 ? matchedIdx : (opts.length > 1 ? 1 : 0);
                 const frag = document.createDocumentFragment();
-                for (const opt of opts) {
-                  const b = node("button", opt.name, `order-performer-combo__option${opt.isDefault ? " is-default" : ""}${opt.id === (rowObj.performerId || "") ? " is-selected" : ""}`);
+                opts.forEach((opt, i) => {
+                  const b = node("button", opt.name, `order-performer-combo__option${opt.isDefault ? " is-default" : ""}${opt.id === (rowObj.performerId || "") ? " is-selected" : ""}${i === activeOptIdx ? " is-active" : ""}`);
                   b.type = "button";
                   b.setAttribute("role", "option");
+                  b.setAttribute("aria-selected", String(i === activeOptIdx));
                   b.addEventListener("mousedown", (me) => me.preventDefault());
-                  b.addEventListener("click", () => {
-                    rowObj.performerId = opt.id;
-                    rowObj.performerName = opt.isDefault ? "" : opt.name;
-                    finish();
+                  b.addEventListener("mouseenter", () => {
+                    activeOptIdx = i;
+                    syncActiveOpt();
                   });
+                  b.addEventListener("click", () => pickPerformerOption(opt));
                   frag.append(b);
-                }
+                });
                 drop.replaceChildren(frag);
                 const w = Math.round(wrap.getBoundingClientRect().width) || 240;
                 positionFloatingDropdown(drop, wrap, { minWidth: Math.max(240, w), maxWidth: Math.max(w, window.innerWidth - 16), preferredMaxHeight: 280 });
               };
               inp.addEventListener("input", () => renderOpts(inp.value));
               inp.addEventListener("keydown", (ke) => {
-                if (ke.key === "Escape") { ke.preventDefault(); ke.stopPropagation(); finish(); }
+                if (ke.key === "ArrowDown") {
+                  ke.preventDefault();
+                  if (currentOpts.length) {
+                    activeOptIdx = (activeOptIdx + 1) % currentOpts.length;
+                    syncActiveOpt();
+                  }
+                } else if (ke.key === "ArrowUp") {
+                  ke.preventDefault();
+                  if (currentOpts.length) {
+                    activeOptIdx = (activeOptIdx - 1 + currentOpts.length) % currentOpts.length;
+                    syncActiveOpt();
+                  }
+                } else if (ke.key === "Enter") {
+                  ke.preventDefault();
+                  pickPerformerOption(currentOpts[activeOptIdx] || currentOpts[0]);
+                } else if (ke.key === "Tab") {
+                  ke.preventDefault();
+                  finish();
+                  stepPcRowCellEditor(tr, "performer", ke.shiftKey ? -1 : 1, { fieldOrder: rowStepOrder });
+                } else if (ke.key === "Escape") {
+                  ke.preventDefault();
+                  ke.stopPropagation();
+                  finish();
+                }
               });
               inp.addEventListener("blur", () => setTimeout(() => { if (!done) finish(); }, 140));
               wrap.append(inp, drop);
@@ -1942,7 +2132,7 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
           : (workOrder ? "Запись заказ-наряда" : "Запись заказа покупателя"),
         subtitle: shouldPost ? "Создание и проведение в 1С…" : "Сохранение документа в 1С…",
       });
-      const { date, partyId, organizationId, contractId, warehouseId, responsibleId, kindId, mechanic, phone, mileage, comment } = model;
+      const { date, partyId, organizationId, contractId, warehouseId, responsibleId, kindId, mechanic, phone, mileage, comment, cashPayment } = model;
       try {
         const result = await api(false, {
           operation: "create",
@@ -1957,6 +2147,7 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
           phone,
           ...(mileage ? { mileage: Number(mileage) } : {}),
           ...(comment ? { comment } : {}),
+          ...(workOrder ? { cashPayment: Boolean(cashPayment) } : {}),
           goods: goodsPayload,
           works: worksPayload,
           post: shouldPost,

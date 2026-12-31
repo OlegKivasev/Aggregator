@@ -301,7 +301,7 @@ export function documentInput(body: unknown, purchasing: boolean) {
   if ((purchasing && operation === "save") || isCustomerReturnSave || (!purchasing && operation === "create")) {
     const isReceiptSave = operation === "save";
     const d = isReceiptSave ? objectFields(body, ["operation", ...header, "operationKind", "baseOrderId", "supplierOrderId", "customerOrderId", "incomingNumber", "incomingDate", "comment", "upd", "vat", "vatIncluded", "rows", "batterySerials", "documentId", "version", "post"])
-      : objectFields(body, ["operation", ...header, "workOrder", "responsibleId", "kindId", "mechanic", "phone", "mileage", "comment", "goods", "works", "post"]);
+      : objectFields(body, ["operation", ...header, "workOrder", "responsibleId", "kindId", "mechanic", "phone", "mileage", "comment", "cashPayment", "goods", "works", "post"]);
     const common = { operation, date: date(d.date, true), partyId: parseUuid(d.partyId), contractId: parseUuid(d.contractId),
       organizationId: parseUuid(d.organizationId), warehouseId: parseUuid(d.warehouseId) };
     if (!isReceiptSave) {
@@ -327,6 +327,7 @@ export function documentInput(body: unknown, purchasing: boolean) {
         phone: str(d.phone, 50),
         ...(d.mileage !== undefined && d.mileage !== null && d.mileage !== "" ? { mileage: num(d.mileage, 0, 1e8) } : {}),
         ...(d.comment !== undefined ? { comment: str(d.comment, 1000) } : {}),
+        ...(d.cashPayment !== undefined ? { cashPayment: flag(d.cashPayment) } : {}),
         goods: parseOrderRows(d.goods),
         works: parseOrderRows(d.works),
         post: d.post === undefined ? false : flag(d.post),
