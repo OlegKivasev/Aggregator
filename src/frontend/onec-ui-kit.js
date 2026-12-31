@@ -5108,3 +5108,62 @@ export function syncAutoHideEmptyContainer(containerEl, count, { hasTriggerInsid
   if (changed && typeof onToggle === "function") onToggle(!shouldHide);
   return !shouldHide;
 }
+
+export const UI_DRAFT_STORAGE_PREFIX = "autoservice.uiDraft.";
+
+/**
+ * Unified UI Kit per-user draft persistence for local working forms & tables
+ * (e.g. Label Printing), ensuring added goods survive F5 / page reloads and
+ * are automatically cleared on logout / account switch.
+ */
+export function createPersistedFormDraft(draftKey, { ttlMs = 7 * 24 * 60 * 60 * 1000 } = {}) {
+  const resolveUserId = () => {
+    try {
+      return window.aggregatorAuthState?.user?.id
+        || window.localStorage?.getItem("autoservice.activeUserId")
+        || "default";
+    } catch {
+      return "default";
+    }
+  };
+  const storageKey = () => `${UI_DRAFT_STORAGE_PREFIX}${draftKey}.${resolveUserId()}`;
+
+  return {
+    getKey: storageKey,
+    load() {
+      try {
+        const raw = window.localStorage?.getItem(storageKey());
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== "object") return null;
+        const savedAt = Number(parsed.savedAt);
+        if (ttlMs > 0 && Number.isFinite(savedAt) && (Date.now() - savedAt) > ttlMs) {
+          window.localStorage?.removeItem(storageKey());
+          return null;
+        }
+        return parsed.data ?? null;
+      } catch {
+        return null;
+      }
+    },
+    save(data) {
+      if (window.__aggregatorSuppressStateSave) return;
+      try {
+        const isEmptyArray = Array.isArray(data) && data.length === 0;
+        if (data === null || data === undefined || isEmptyArray) {
+          window.localStorage?.removeItem(storageKey());
+          return;
+        }
+        window.localStorage?.setItem(storageKey(), JSON.stringify({
+          savedAt: Date.now(),
+          data,
+        }));
+      } catch { /* ignore quota / storage errors */ }
+    },
+    clear() {
+      try {
+        window.localStorage?.removeItem(storageKey());
+      } catch { /* ignore */ }
+    },
+  };
+}

@@ -222,6 +222,12 @@ const purgeCrossAccountBrowserState = ({ suppressPagehideSave = false } = {}) =>
     for (const key of USER_SCOPED_CACHE_KEYS) {
       window.localStorage.removeItem(key);
     }
+    const draftKeys = [];
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const k = window.localStorage.key(i);
+      if (k && k.startsWith("autoservice.uiDraft.")) draftKeys.push(k);
+    }
+    for (const k of draftKeys) window.localStorage.removeItem(k);
     window.localStorage.removeItem(ACTIVE_USER_STORAGE_KEY);
   } catch { /* Ignore storage restrictions. */ }
   try {

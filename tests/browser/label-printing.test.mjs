@@ -588,6 +588,36 @@ test("label printing form opens in desktop workspace, picks goods, scans barcode
     assert.equal(transferred[0].template, "Этикетка 58×40");
     assert.equal(transferred[0].qty, "3");
 
+    // 1. Clicking "Ещё ▾ -> Обновить" must NOT clear added goods (refreshes data in place)
+    await page.click("#lp-more-menu-btn");
+    await page.locator(".dg-more-menu__list button", { hasText: "Обновить" }).click();
+    await page.waitForSelector("#label-printing-function .lp-banner:not([hidden])");
+    assert.equal(
+      await page.locator("#label-printing-function .lp-table tbody tr[data-row-uid]").count(),
+      1,
+      "Clicking 'Обновить' must preserve added goods",
+    );
+
+    // 2. Reloading the browser page (F5) must preserve added goods via createPersistedFormDraft
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => Boolean(window.aggregatorAuthState?.ready), null, { timeout: 8_000 });
+    await page.waitForSelector("#label-printing-function:not([hidden]) .lp-table tbody tr[data-row-uid]", { timeout: 8_000 });
+    const afterReload = await page.evaluate(() => {
+      const rows = [...document.querySelectorAll("#label-printing-function .lp-table tbody tr[data-row-uid]")];
+      return rows.map((tr) => ({
+        name: tr.querySelector('td[data-col-key="name"]')?.textContent?.trim(),
+        barcode: tr.querySelector('td[data-col-key="barcode"]')?.textContent?.trim(),
+        price: tr.querySelector('td[data-col-key="price"]')?.textContent?.trim(),
+        template: tr.querySelector('td[data-col-key="template"]')?.textContent?.trim(),
+        qty: tr.querySelector('td[data-col-key="quantity"]')?.textContent?.trim(),
+      }));
+    });
+    assert.equal(afterReload.length, 1, "Added goods must survive browser F5 reload");
+    assert.match(afterReload[0].name, /Kerry/i);
+    assert.equal(afterReload[0].barcode, "2000077811033");
+    assert.equal(afterReload[0].template, "Этикетка 58×40");
+    assert.equal(afterReload[0].qty, "3");
+
     assert.deepEqual(jsErrors, [], `Unexpected JS errors: ${jsErrors.join("; ")}`);
 
     stopWorker = true;

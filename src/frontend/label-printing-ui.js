@@ -19,6 +19,7 @@ import {
   createFormCloseButton,
   createListNavCluster,
   createMoreMenuButton,
+  createPersistedFormDraft,
   createTableActionButton,
   createTableToolbar,
   createToolbarSearch,
@@ -1137,12 +1138,64 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
   }
 
   let active = false;
-  let rows = []; // { uid, selected, productId, name, article, unit, barcode, price, template, quantity, party, series, stock, stockDetails, replacements }
+  let rows = []; // { uid, selected, productId, name, article, unit, barcode, price, templateId, template, quantity, party, series, stock, stockDetails, replacements }
   let nextUid = 1;
   let searchFilter = "";
   let sortKey = "";
   let sortDir = "asc";
   let colPrefs = loadColPrefs();
+  const draftStore = createPersistedFormDraft("label-printing.v1");
+  let hydratedDraftKey = "";
+
+  const serializeRowForDraft = (r) => ({
+    selected: Boolean(r.selected),
+    productId: r.productId || "",
+    name: r.name || "",
+    article: r.article || "",
+    unit: r.unit || "шт",
+    barcode: r.barcode || "",
+    price: r.price === null || r.price === undefined ? null : Number(r.price),
+    templateId: r.templateId || "",
+    template: r.template || "",
+    quantity: Math.max(0, Number(r.quantity) || 0),
+    party: r.party || "",
+    series: r.series || "",
+    stock: r.stock === null || r.stock === undefined ? null : Number(r.stock),
+  });
+
+  const persistRows = () => {
+    hydratedDraftKey = draftStore.getKey();
+    draftStore.save(rows.map(serializeRowForDraft));
+  };
+
+  const restoreDraftIfNeeded = ({ force = false } = {}) => {
+    const key = draftStore.getKey();
+    if (!force && hydratedDraftKey === key) return;
+    hydratedDraftKey = key;
+    if (rows.length > 0 && !force) return;
+    const saved = draftStore.load();
+    if (!Array.isArray(saved) || !saved.length) return;
+    rows = saved
+      .filter((item) => item && typeof item === "object" && typeof item.name === "string" && item.name.trim())
+      .map((item) => ({
+        uid: `lp-${nextUid++}`,
+        selected: Boolean(item.selected) && Number(item.quantity) > 0,
+        productId: typeof item.productId === "string" ? item.productId : "",
+        name: item.name.trim(),
+        article: typeof item.article === "string" ? item.article.trim() : "",
+        unit: typeof item.unit === "string" && item.unit.trim() ? item.unit.trim() : "шт",
+        barcode: typeof item.barcode === "string" ? item.barcode.trim() : "",
+        price: typeof item.price === "number" && Number.isFinite(item.price) ? item.price : null,
+        templateId: typeof item.templateId === "string" ? item.templateId : "",
+        template: typeof item.template === "string" ? item.template : "",
+        quantity: Number.isFinite(Number(item.quantity)) && Number(item.quantity) >= 0 ? Math.round(Number(item.quantity)) : 1,
+        party: typeof item.party === "string" ? item.party : "",
+        series: typeof item.series === "string" ? item.series : "",
+        stock: typeof item.stock === "number" && Number.isFinite(item.stock) ? item.stock : null,
+        stockDetails: null,
+        replacements: [],
+      }));
+  };
 
   const selectedUids = new Set();
   let anchorUid = null;
@@ -1266,26 +1319,75 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
     });
   };
 
+  const refreshRowsFrom1C = async () => {
+    const productIds = [...new Set(rows.map((r) => r.productId).filter(Boolean))];
+    let updatedGoodsCount = 0;
+    let templatesCount = null;
+    try {
+      const tasks = [
+        loadLabelTemplatesOnce({ force: true })
+          .then((list) => { templatesCount = list.length; })
+          .catch(() => null),
+      ];
+      if (productIds.length > 0) {
+        tasks.push(
+          fetch("/api/nomenclature/label-print-goods", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ productIds }),
+            cache: "no-store",
+            signal: AbortSignal.timeout(20_000),
+          })
+            .then(async (res) => {
+              if (!res.ok) return;
+              const payload = await res.json().catch(() => null);
+              const byId = new Map();
+              for (const entry of (Array.isArray(payload?.items) ? payload.items : [])) {
+                if (entry?.productId) byId.set(entry.productId, entry);
+              }
+              for (const row of rows) {
+                const info = byId.get(row.productId);
+                if (!info) continue;
+                if (info.unit) row.unit = info.unit;
+                if (info.barcode) row.barcode = info.barcode;
+                if (info.price !== null && info.price !== undefined) row.price = info.price;
+                if (!row.template && info.template) {
+                  row.template = info.template;
+                  row.templateId = info.templateId || "";
+                }
+                updatedGoodsCount += 1;
+              }
+            })
+            .catch(() => null),
+        );
+      }
+      await Promise.all(tasks);
+      if (updatedGoodsCount > 0) {
+        persistRows();
+        renderTable();
+      }
+      const parts = [];
+      if (productIds.length > 0) parts.push(`обновлено строк: ${updatedGoodsCount}`);
+      if (templatesCount !== null) parts.push(`шаблонов из 1С: ${templatesCount}`);
+      showBanner(
+        parts.length ? `Данные актуализированы (${parts.join(", ")}). Список товаров сохранён.` : "Список товаров сохранён.",
+        "info",
+        3000,
+      );
+    } catch (err) {
+      showBanner(err instanceof Error ? err.message : "Не удалось обновить данные из 1С.", "error");
+    }
+  };
+
   const moreMenu = createMoreMenuButton({
     id: "lp-more-menu-btn",
-    title: "Ещё (настройка формы и действия)",
+    title: "Ещё (обновить, настройка формы и действия)",
+    onRefresh: () => { void refreshRowsFrom1C(); },
     items: [
       {
         label: "Изменить форму",
         icon: ICONS.columns,
         onClick: () => openColumnsDialog(),
-      },
-      {
-        label: "Обновить шаблоны из 1С",
-        icon: ICONS.refresh,
-        onClick: async () => {
-          try {
-            const list = await loadLabelTemplatesOnce({ force: true });
-            showBanner(`Загружено шаблонов печати из 1С: ${list.length}`, "info", 2800);
-          } catch (err) {
-            showBanner(err instanceof Error ? err.message : "Не удалось загрузить шаблоны из 1С.", "error");
-          }
-        },
       },
       {
         label: "Очистить таблицу",
@@ -1305,6 +1407,7 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
           rows = [];
           selectedUids.clear();
           anchorUid = null;
+          persistRows();
           renderTable();
           hideBanner();
         },
@@ -1440,6 +1543,7 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
         rows[idx] = tmp;
       }
     }
+    persistRows();
     renderTable();
   };
 
@@ -1477,6 +1581,7 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
         row.selected = canSelectRowForPrint(row);
         if (row.selected) checkedCount += 1;
       }
+      persistRows();
       renderTable();
       if (checkedCount < rows.length) {
         showBanner(`Отмечено ${checkedCount} из ${rows.length}. Строки с количеством 0 не могут быть выбраны.`, "warn");
@@ -1495,6 +1600,7 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
     onClick: () => {
       if (!rows.length) return;
       for (const row of rows) row.selected = false;
+      persistRows();
       renderTable();
     },
   });
@@ -1645,6 +1751,7 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
     selectedUids.clear();
     anchorUid = null;
 
+    persistRows();
     renderTable({ flashUids: flash ? new Set(addedUids) : null });
 
     const lastAdded = addedUids[addedUids.length - 1];
@@ -1753,6 +1860,7 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
         r.template = opt ? opt.name : "";
       }
       cleanup();
+      persistRows();
       renderTable();
       if (stepDir !== 0 && listRows.length === 1) {
         const tr = tbody.querySelector(`tr[data-row-uid="${CSS.escape(primaryRow.uid)}"]`);
@@ -1924,6 +2032,7 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
         } else {
           row[colKey] = input.value.trim();
         }
+        persistRows();
         renderTable();
         if (stepDir !== 0) {
           const tr = tbody.querySelector(`tr[data-row-uid="${CSS.escape(row.uid)}"]`);
@@ -2178,8 +2287,8 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
     if (!selectedUids.size) return;
     rows = rows.filter((r) => !selectedUids.has(r.uid));
     selectedUids.clear();
-    anchorUid = rows[0]?.uid || null;
-    if (anchorUid) selectedUids.add(anchorUid);
+    anchorUid = null;
+    persistRows();
     renderTable();
   };
 
@@ -2198,6 +2307,7 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
     row.selected = cb.checked;
     const tr = cb.closest("tr");
     tr?.classList.toggle("is-unchecked", !row.selected);
+    persistRows();
     updateFooterSummary();
   });
 
@@ -2293,6 +2403,7 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
           selectedUids.clear();
           selectedUids.add(clone.uid);
           anchorUid = clone.uid;
+          persistRows();
           renderTable();
         },
       },
@@ -2425,7 +2536,24 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
         touched = true;
       }
     }
-    if (touched) renderTable();
+    if (touched) {
+      persistRows();
+      renderTable();
+    }
+  });
+
+  // Restore per-user persisted draft once auth state is ready; clear memory on account switch/logout
+  document.addEventListener("aggregator-auth-ready", () => {
+    restoreDraftIfNeeded();
+    if (active) renderTable();
+  });
+
+  document.addEventListener("aggregator-clear-user-session-cache", () => {
+    rows = [];
+    selectedUids.clear();
+    anchorUid = null;
+    hydratedDraftKey = "";
+    renderTable();
   });
 
   // Sync when global form layouts finish loading
@@ -2434,7 +2562,8 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
     renderTable();
   });
 
-  // Initial render (0 network calls on mount)
+  // Initial hydrate & render (0 network calls on mount)
+  restoreDraftIfNeeded();
   renderTable();
 
   return {
@@ -2442,6 +2571,7 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
       active = Boolean(isNowActive);
       if (active) {
         colPrefs = loadColPrefs();
+        restoreDraftIfNeeded();
         renderTable();
       } else {
         ctxMenu.close();
@@ -2468,6 +2598,7 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
           showBanner(`Перенесено товаров из документа «${sourceTitle}»: ${rows.length}`, "info", 4200);
         }
       } else {
+        persistRows();
         renderTable();
       }
     },
