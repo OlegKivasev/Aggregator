@@ -747,9 +747,20 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   };
 
   let draggingFnKey = null;
-  let splitState = null; // null | { direction: "vertical" | "horizontal", primary: { kind, key }, secondary: { kind, key }, ratio: number }
-  let splitVisible = false;
+  let splitGroups = []; // Array<{ id: string, direction: "vertical" | "horizontal", primary: PaneRef, secondary: PaneRef, ratio: number }>
+  let activeSplitId = null;
+  let splitSeq = 0;
   let splitSyncing = false;
+  const getActiveSplit = () => (activeSplitId ? splitGroups.find((g) => g.id === activeSplitId) || null : null);
+  const findSplitGroupById = (splitId) => (splitId ? splitGroups.find((g) => g.id === splitId) || null : null);
+  const findSplitGroupForFunction = (fnKey) => splitGroups.find((g) => isPaneForFunction(g.primary, fnKey) || isPaneForFunction(g.secondary, fnKey)) || null;
+  const findSplitGroupForCard = (cardKey) => splitGroups.find((g) => (g.primary.kind === "card" && g.primary.key === cardKey) || (g.secondary.kind === "card" && g.secondary.key === cardKey)) || null;
+  const findSplitGroupForOrder = (orderKey) => splitGroups.find((g) => (g.primary.kind === "order" && g.primary.key === orderKey) || (g.secondary.kind === "order" && g.secondary.key === orderKey)) || null;
+  const findSplitGroupForPane = (rawPane) => {
+    const p = normalizePaneRef(rawPane);
+    if (!p) return null;
+    return splitGroups.find((g) => samePaneRef(g.primary, p) || samePaneRef(g.secondary, p)) || null;
+  };
 
   // --- Build Desktop Shell DOM (strictly hidden unless html.desktop-workspace) ---
 
@@ -1240,7 +1251,8 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   }
 
   function getCurrentPaneRef() {
-    if (splitState && splitVisible) return splitState.primary;
+    const activeSplit = getActiveSplit();
+    if (activeSplit) return activeSplit.primary;
     if (activeView === "card" && activeCardKey) return { kind: "card", key: activeCardKey };
     if (activeView === "order" && activeOrderKey) return { kind: "order", key: activeOrderKey };
     if (activeView === "function" && activeFunctionKey) {
@@ -1294,32 +1306,34 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   }
 
   function suspendSplitView() {
-    if (!splitState || !splitVisible) return;
-    splitVisible = false;
+    if (!activeSplitId) return;
+    activeSplitId = null;
     clearSplitPaneAttributes();
   }
 
-  function pruneInvalidSplitState() {
-    if (!splitState) return;
-    const primaryValid = isPaneValid(splitState.primary);
-    const secondaryValid = isPaneValid(splitState.secondary);
-    if (primaryValid && secondaryValid) return;
-    if (splitVisible) {
-      const survivor = primaryValid ? splitState.primary : (secondaryValid ? splitState.secondary : null);
-      exitSplit(survivor);
-    } else {
-      splitState = null;
-      splitVisible = false;
+  function pruneInvalidSplitGroups() {
+    if (!splitGroups.length) return;
+    for (const group of [...splitGroups]) {
+      const primaryValid = isPaneValid(group.primary);
+      const secondaryValid = isPaneValid(group.secondary);
+      if (primaryValid && secondaryValid) continue;
+      if (activeSplitId === group.id) {
+        const survivor = primaryValid ? group.primary : (secondaryValid ? group.secondary : null);
+        exitSplit(survivor, group.id);
+      } else {
+        splitGroups = splitGroups.filter((g) => g.id !== group.id);
+      }
     }
   }
 
   function renderSplitBar() {
-    if (!splitState || !splitVisible) {
+    const activeSplit = getActiveSplit();
+    if (!activeSplit) {
       splitBar.hidden = true;
       return;
     }
     splitBar.hidden = false;
-    const isVert = splitState.direction === "vertical";
+    const isVert = activeSplit.direction === "vertical";
 
     const makePaneTag = (pane, slot) => {
       const wrap = el("div", `dw-split-bar__pane dw-split-bar__pane--${slot}`);
@@ -1330,8 +1344,10 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       closeBtn.setAttribute("aria-label", `Закрыть область «${getPaneTitle(pane)}»`);
       closeBtn.append(createIcon("close"));
       closeBtn.addEventListener("click", () => {
-        const survivor = slot === "primary" ? splitState.secondary : splitState.primary;
-        exitSplit(survivor);
+        const cur = getActiveSplit();
+        if (!cur) return;
+        const survivor = slot === "primary" ? cur.secondary : cur.primary;
+        exitSplit(survivor, cur.id);
       });
       wrap.append(closeBtn);
       return wrap;
@@ -1343,8 +1359,9 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     orientBtn.id = "dw-split-toggle-dir";
     orientBtn.title = isVert ? "Расположить друг под другом" : "Расположить рядом по вертикали";
     orientBtn.addEventListener("click", () => {
-      if (!splitState) return;
-      splitState.direction = splitState.direction === "vertical" ? "horizontal" : "vertical";
+      const cur = getActiveSplit();
+      if (!cur) return;
+      cur.direction = cur.direction === "vertical" ? "horizontal" : "vertical";
       syncSplitDom();
       renderOpenTabs();
     });
@@ -1354,28 +1371,30 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     swapBtn.title = "Поменять области местами";
     swapBtn.setAttribute("aria-label", "Поменять области местами");
     swapBtn.addEventListener("click", () => {
-      if (!splitState) return;
-      const tmp = splitState.primary;
-      splitState.primary = splitState.secondary;
-      splitState.secondary = tmp;
+      const cur = getActiveSplit();
+      if (!cur) return;
+      const tmp = cur.primary;
+      cur.primary = cur.secondary;
+      cur.secondary = tmp;
       syncSplitDom();
       renderOpenTabs();
     });
 
     actions.append(orientBtn, swapBtn);
-    splitBar.replaceChildren(makePaneTag(splitState.primary, "primary"), actions, makePaneTag(splitState.secondary, "secondary"));
+    splitBar.replaceChildren(makePaneTag(activeSplit.primary, "primary"), actions, makePaneTag(activeSplit.secondary, "secondary"));
   }
 
   function syncSplitDom() {
-    if (!splitState || !splitVisible || !activeMode) {
+    const activeSplit = getActiveSplit();
+    if (!activeSplit || !activeMode) {
       clearSplitPaneAttributes();
       return;
     }
-    const elA = getPaneElement(splitState.primary);
-    const elB = getPaneElement(splitState.secondary);
+    const elA = getPaneElement(activeSplit.primary);
+    const elB = getPaneElement(activeSplit.secondary);
     if (!elA || !elB || elA === elB) {
-      splitState = null;
-      splitVisible = false;
+      splitGroups = splitGroups.filter((g) => g.id !== activeSplit.id);
+      activeSplitId = null;
       clearSplitPaneAttributes();
       return;
     }
@@ -1396,16 +1415,16 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     elA.dataset.dwPane = "primary";
     elB.dataset.dwPane = "secondary";
 
-    const pct = Math.min(75, Math.max(25, Math.round((splitState.ratio ?? 0.5) * 100)));
+    const pct = Math.min(75, Math.max(25, Math.round((activeSplit.ratio ?? 0.5) * 100)));
     functionContent.style.setProperty("--dw-split-a", `${pct}%`);
     functionContent.style.setProperty("--dw-split-b", `${100 - pct}%`);
-    functionContent.classList.add("dw-split-active", splitState.direction === "vertical" ? "dw-split--vertical" : "dw-split--horizontal");
+    functionContent.classList.add("dw-split-active", activeSplit.direction === "vertical" ? "dw-split--vertical" : "dw-split--horizontal");
     splitResizer.hidden = false;
-    splitResizer.setAttribute("aria-orientation", splitState.direction === "vertical" ? "vertical" : "horizontal");
+    splitResizer.setAttribute("aria-orientation", activeSplit.direction === "vertical" ? "vertical" : "horizontal");
 
     // Keep BOTH visible function panes active after unhiding so secondary panes (e.g. Nomenclature) load and stay interactive.
     const visibleFnKeys = [];
-    for (const pane of [splitState.primary, splitState.secondary]) {
+    for (const pane of [activeSplit.primary, activeSplit.secondary]) {
       const baseFn = paneBaseFunctionKey(pane);
       if (baseFn && isFunctionAllowed(baseFn)) {
         visibleFnKeys.push(baseFn);
@@ -1428,6 +1447,13 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     hideGroupPopover();
     closeContextMenu();
     unmountSubtabSplitHost();
+
+    // Remove only existing split groups that already contain either of these two panes,
+    // preserving all other independent split pairs untouched.
+    splitGroups = splitGroups.filter((g) => !(
+      samePaneRef(g.primary, primaryPane) || samePaneRef(g.secondary, primaryPane)
+      || samePaneRef(g.primary, secondaryPane) || samePaneRef(g.secondary, secondaryPane)
+    ));
 
     // If splitting two sub-tabs from the SAME section (e.g. "Сверка заказов поставщикам" + "Заказы поставщикам (список)"),
     // mount the secondary pane into the dedicated #dw-subtab-host so both subtrees live simultaneously in the DOM!
@@ -1462,8 +1488,9 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
           activateDesktopRepairOrder(pane.key);
         }
       }
-      splitState = { direction, primary: primaryPane, secondary: secondaryPane, ratio: 0.5 };
-      splitVisible = true;
+      const newGroup = { id: `split-${++splitSeq}`, direction, primary: primaryPane, secondary: secondaryPane, ratio: 0.5 };
+      splitGroups.push(newGroup);
+      activeSplitId = newGroup.id;
       if (primaryPane.kind === "subtab") {
         activeView = "function";
         activeFunctionKey = primaryPane.fnKey;
@@ -1487,13 +1514,13 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     renderOpenTabs();
   }
 
-  function resumeSplitView({ pushHistory = true } = {}) {
-    if (!activeMode || !splitState) return false;
-    if (!isPaneValid(splitState.primary) || !isPaneValid(splitState.secondary)) {
-      pruneInvalidSplitState();
+  function resumeSplitGroup(group, { pushHistory = true } = {}) {
+    if (!activeMode || !group) return false;
+    if (!isPaneValid(group.primary) || !isPaneValid(group.secondary)) {
+      pruneInvalidSplitGroups();
       return false;
     }
-    if (splitVisible) {
+    if (activeSplitId === group.id) {
       syncSplitDom();
       return true;
     }
@@ -1506,11 +1533,11 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     const wasPayment = activeView === "payment";
     const wasRelated = activeView === "related";
 
-    unmountSubtabSplitHost();
+    clearSplitPaneAttributes();
     splitSyncing = true;
     try {
-      const hasCard = splitState.primary.kind === "card" || splitState.secondary.kind === "card";
-      const hasOrder = splitState.primary.kind === "order" || splitState.secondary.kind === "order";
+      const hasCard = group.primary.kind === "card" || group.secondary.kind === "card";
+      const hasOrder = group.primary.kind === "order" || group.secondary.kind === "order";
       if (wasCard && !hasCard) suspendActiveDesktopProductCard();
       if (wasOrder && !hasOrder) suspendActiveDesktopRepairOrder();
       if (wasPayment) suspendActiveDesktopPaymentDoc();
@@ -1523,7 +1550,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       if (!hasCard) activeCardKey = null;
       if (!hasOrder) activeOrderKey = null;
 
-      for (const pane of [splitState.primary, splitState.secondary]) {
+      for (const pane of [group.primary, group.secondary]) {
         if (pane.kind === "subtab" && isFunctionAllowed(pane.fnKey)) {
           if (!openFunctions.includes(pane.fnKey)) openFunctions.push(pane.fnKey);
           if (pane.useSubtabHost) {
@@ -1548,7 +1575,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         }
       }
 
-      const primaryPane = splitState.primary;
+      const primaryPane = group.primary;
       if (primaryPane.kind === "subtab") {
         activeView = "function";
         activeFunctionKey = primaryPane.fnKey;
@@ -1564,12 +1591,12 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         activeView = "card";
         activeCardKey = primaryPane.key;
       }
-      splitVisible = true;
+      activeSplitId = group.id;
     } finally {
       splitSyncing = false;
     }
     if (pushHistory) {
-      const primaryPane = splitState.primary;
+      const primaryPane = group.primary;
       if (primaryPane.kind === "card") pushNavHistory({ view: "card", key: primaryPane.key });
       else if (primaryPane.kind === "order") pushNavHistory({ view: "order", key: primaryPane.key });
       else if (primaryPane.kind === "subtab") pushNavHistory({ view: "function", key: primaryPane.fnKey });
@@ -1582,17 +1609,19 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     return true;
   }
 
-  function exitSplit(focusPane = null) {
-    if (!splitState) return;
-    const wasVisible = splitVisible;
-    const target = focusPane || splitState.primary;
-    splitState = null;
-    splitVisible = false;
-    clearSplitPaneAttributes();
-    if (!wasVisible) {
+  function exitSplit(focusPane = null, splitId = null) {
+    const targetId = splitId || activeSplitId;
+    const group = findSplitGroupById(targetId);
+    if (!group) return;
+    const wasActive = activeSplitId === group.id;
+    const target = focusPane || group.primary;
+    splitGroups = splitGroups.filter((g) => g.id !== group.id);
+    if (!wasActive) {
       renderOpenTabs();
       return;
     }
+    activeSplitId = null;
+    clearSplitPaneAttributes();
     if (target?.kind === "subtab" && isFunctionAllowed(target.fnKey)) {
       focusFunctionTab(target.fnKey, { pushHistory: false });
       if (target.fnKey === "purchasing") activateDesktopSupplierOrder(target.subKey ?? null);
@@ -1611,18 +1640,19 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   }
 
   splitResizer.addEventListener("pointerdown", (event) => {
-    if (!splitState || event.button !== 0) return;
+    if (!getActiveSplit() || event.button !== 0) return;
     event.preventDefault();
     splitResizer.setPointerCapture(event.pointerId);
     const rect = functionContent.getBoundingClientRect();
     const barHeight = splitBar.getBoundingClientRect().height || 30;
     const onMove = (moveEv) => {
-      if (!splitState) return;
-      const ratio = splitState.direction === "vertical"
+      const activeSplit = getActiveSplit();
+      if (!activeSplit) return;
+      const ratio = activeSplit.direction === "vertical"
         ? (moveEv.clientX - rect.left) / Math.max(1, rect.width)
         : (moveEv.clientY - rect.top - barHeight) / Math.max(1, rect.height - barHeight);
-      splitState.ratio = Math.min(0.75, Math.max(0.25, ratio));
-      const pct = Math.round(splitState.ratio * 100);
+      activeSplit.ratio = Math.min(0.75, Math.max(0.25, ratio));
+      const pct = Math.round(activeSplit.ratio * 100);
       functionContent.style.setProperty("--dw-split-a", `${pct}%`);
       functionContent.style.setProperty("--dw-split-b", `${100 - pct}%`);
     };
@@ -1636,14 +1666,16 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     splitResizer.addEventListener("pointercancel", onUp);
   });
   splitResizer.addEventListener("dblclick", () => {
-    if (!splitState) return;
-    splitState.ratio = 0.5;
+    const activeSplit = getActiveSplit();
+    if (!activeSplit) return;
+    activeSplit.ratio = 0.5;
     syncSplitDom();
   });
 
   function syncTopbarTitle() {
-    if (splitState && splitVisible) {
-      const label = `${getPaneTitle(splitState.primary)}  |  ${getPaneTitle(splitState.secondary)}`;
+    const activeSplit = getActiveSplit();
+    if (activeSplit) {
+      const label = `${getPaneTitle(activeSplit.primary)}  |  ${getPaneTitle(activeSplit.secondary)}`;
       activeTitleEl.textContent = label;
       activeTitleEl.title = label;
       closeActiveBtn.hidden = false;
@@ -2264,13 +2296,14 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   // --- Render Bottom Zone: Grouped Open Tabs ("Открытые вкладки" below static sections) ---
 
   function renderOpenTabs() {
+    const activeSplit = getActiveSplit();
     const rmkAllowed = isFunctionAllowed("rmk");
-    const rmkActive = !(splitState && splitVisible) && activeView === "function" && activeFunctionKey === "rmk";
+    const rmkActive = !activeSplit && activeView === "function" && activeFunctionKey === "rmk";
     rmkPinnedBtn.hidden = !rmkAllowed;
     rmkPinnedBtn.classList.toggle("is-active", rmkActive);
     rmkPinnedBtn.setAttribute("aria-pressed", String(rmkActive));
 
-    const homeActive = !(splitState && splitVisible) && activeView === "home";
+    const homeActive = !activeSplit && activeView === "home";
     homeBtn.classList.toggle("is-active", homeActive);
     homeBtn.setAttribute("aria-pressed", String(homeActive));
 
@@ -2284,15 +2317,15 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       renderedKeys.push("repairs");
     }
 
-    const splitSlotLabel = (slot) => {
-      if (!splitState || !slot) return "";
-      if (splitState.direction === "vertical") return slot === "primary" ? "Слева" : "Справа";
+    const splitSlotLabel = (group, slot) => {
+      if (!group || !slot) return "";
+      if (group.direction === "vertical") return slot === "primary" ? "Слева" : "Справа";
       return slot === "primary" ? "Сверху" : "Снизу";
     };
 
-    const buildSplitPaneRow = (pane, slot) => {
+    const buildSplitPaneRow = (pane, slot, group) => {
       if (pane.kind === "function") {
-        return buildFunctionTabRow(pane.key, slot);
+        return buildFunctionTabRow(pane.key, slot, group);
       }
       const title = getPaneTitle(pane);
       let subtitleText = "";
@@ -2314,10 +2347,11 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         hasDraft = Boolean(ord?.isDirty);
       }
 
-      const isAct = Boolean(splitVisible);
+      const isAct = activeSplitId === group.id;
       const row = el("div", `dw-open-tab${isAct ? " is-active" : ""} is-split-pane${hasDraft ? " has-draft" : ""}`);
       row.dataset.dwTabKind = pane.kind;
       row.dataset.dwSplitSlot = slot;
+      row.dataset.dwSplitId = group.id;
       if (pane.kind === "subtab") {
         row.dataset.dwTabKey = pane.fnKey;
         row.dataset.dwSubKey = pane.subKey ?? "";
@@ -2341,7 +2375,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       const titleLine = el("span", "dw-open-tab__title-line");
       titleLine.append(
         el("span", "dw-open-tab__title", title),
-        el("span", "dw-open-tab__slot", splitSlotLabel(slot)),
+        el("span", "dw-open-tab__slot", splitSlotLabel(group, slot)),
       );
       textCol.append(titleLine);
       if (subtitleText) {
@@ -2359,15 +2393,15 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       return row;
     };
 
-    const buildFunctionTabRow = (key, splitSlot = null) => {
+    const buildFunctionTabRow = (key, splitSlot = null, group = null) => {
       const isNomGroup = key === "nomenclature";
       const isRepairsGroup = key === "repairs";
       const isReceiptsGroup = key === "receipts";
       const isInventoryGroup = key === "inventory";
       const isPurchasingGroup = key === "purchasing";
       const isAct = splitSlot
-        ? Boolean(splitVisible)
-        : (!(splitState && splitVisible) && (
+        ? Boolean(group && activeSplitId === group.id)
+        : (!activeSplit && (
           (activeView === "function" && activeFunctionKey === key)
           || (isNomGroup && activeView === "card" && Boolean(activeCardKey))
           || (isRepairsGroup && activeView === "order" && Boolean(activeOrderKey))
@@ -2448,7 +2482,10 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       const row = el("div", `dw-open-tab${isAct ? " is-active" : ""}${splitSlot ? " is-split-pane" : ""}${hasDraft ? " has-draft" : ""}`);
       row.dataset.dwTabKind = "function";
       row.dataset.dwTabKey = key;
-      if (splitSlot) row.dataset.dwSplitSlot = splitSlot;
+      if (splitSlot) {
+        row.dataset.dwSplitSlot = splitSlot;
+        if (group) row.dataset.dwSplitId = group.id;
+      }
       if (groupCount > 1) row.dataset.dwGroupCount = String(groupCount);
       row.setAttribute("role", "tab");
       row.setAttribute("aria-selected", String(isAct));
@@ -2464,7 +2501,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       const titleLine = el("span", "dw-open-tab__title-line");
       titleLine.append(el("span", "dw-open-tab__title", display.title));
       if (splitSlot) {
-        titleLine.append(el("span", "dw-open-tab__slot", splitSlotLabel(splitSlot)));
+        titleLine.append(el("span", "dw-open-tab__slot", splitSlotLabel(group, splitSlot)));
       }
       if (groupCount > 1) {
         titleLine.append(el("span", "dw-open-tab__count", String(groupCount)));
@@ -2494,43 +2531,52 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       if (pane.kind === "order") return "repairs";
       return null;
     };
-    const splitKeysSet = splitState
-      ? new Set([suppressedSplitFnKey(splitState.primary), suppressedSplitFnKey(splitState.secondary)].filter(Boolean))
-      : new Set();
+    const splitKeysSet = new Set();
+    for (const group of splitGroups) {
+      const k1 = suppressedSplitFnKey(group.primary);
+      const k2 = suppressedSplitFnKey(group.secondary);
+      if (k1) splitKeysSet.add(k1);
+      if (k2) splitKeysSet.add(k2);
+    }
 
-    if (splitState) {
-      const splitGroup = el("div", `dw-open-split-group${splitVisible ? " is-active" : " is-suspended"}`);
-      splitGroup.id = "dw-open-split-group";
-      splitGroup.setAttribute("aria-label", "Вкладки рядом");
+    if (splitGroups.length) {
+      const primaryGroupIdForDomId = activeSplit ? activeSplit.id : splitGroups[0].id;
+      for (const group of splitGroups) {
+        const isGroupActive = activeSplitId === group.id;
+        const splitGroup = el("div", `dw-open-split-group${isGroupActive ? " is-active" : " is-suspended"}`);
+        if (group.id === primaryGroupIdForDomId) splitGroup.id = "dw-open-split-group";
+        splitGroup.dataset.dwSplitId = group.id;
+        splitGroup.setAttribute("aria-label", "Вкладки рядом");
 
-      const groupHead = el("div", "dw-open-split-group__head");
-      const orientText = splitState.direction === "vertical" ? "Рядом · слева/справа" : "Рядом · сверху/снизу";
-      groupHead.append(el("span", "dw-open-split-group__label", orientText));
-      if (!splitVisible) {
-        groupHead.title = "Нажмите, чтобы вернуться к двойному окну";
-        groupHead.addEventListener("click", (event) => {
-          if (event.target.closest(".dw-open-split-group__exit")) return;
-          resumeSplitView();
+        const groupHead = el("div", "dw-open-split-group__head");
+        const orientText = group.direction === "vertical" ? "Рядом · слева/справа" : "Рядом · сверху/снизу";
+        groupHead.append(el("span", "dw-open-split-group__label", orientText));
+        if (!isGroupActive) {
+          groupHead.title = "Нажмите, чтобы вернуться к двойному окну";
+          groupHead.addEventListener("click", (event) => {
+            if (event.target.closest(".dw-open-split-group__exit")) return;
+            resumeSplitGroup(group);
+          });
+        }
+
+        const exitSplitBtn = el("button", "dw-open-split-group__exit");
+        exitSplitBtn.type = "button";
+        exitSplitBtn.title = "Убрать разделение экрана";
+        exitSplitBtn.setAttribute("aria-label", "Убрать разделение экрана");
+        exitSplitBtn.append(createIcon("close"));
+        exitSplitBtn.addEventListener("click", (event) => {
+          event.stopPropagation();
+          exitSplit(group.primary, group.id);
         });
+        groupHead.append(exitSplitBtn);
+
+        splitGroup.append(
+          groupHead,
+          buildSplitPaneRow(group.primary, "primary", group),
+          buildSplitPaneRow(group.secondary, "secondary", group),
+        );
+        fragment.append(splitGroup);
       }
-
-      const exitSplitBtn = el("button", "dw-open-split-group__exit");
-      exitSplitBtn.type = "button";
-      exitSplitBtn.title = "Убрать разделение экрана";
-      exitSplitBtn.setAttribute("aria-label", "Убрать разделение экрана");
-      exitSplitBtn.append(createIcon("close"));
-      exitSplitBtn.addEventListener("click", (event) => {
-        event.stopPropagation();
-        exitSplit(splitState?.primary);
-      });
-      groupHead.append(exitSplitBtn);
-
-      splitGroup.append(
-        groupHead,
-        buildSplitPaneRow(splitState.primary, "primary"),
-        buildSplitPaneRow(splitState.secondary, "secondary"),
-      );
-      fragment.append(splitGroup);
 
       const remainingNonSplit = allowedRenderedKeys.filter((key) => !splitKeysSet.has(key));
       if (remainingNonSplit.length > 0) {
@@ -2643,9 +2689,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
 
   function showHomeView({ pushHistory = true } = {}) {
     if (!activeMode) return;
-    if (splitState) {
-      suspendSplitView();
-    }
+    suspendSplitView();
     const wasCard = activeView === "card";
     const wasOrder = activeView === "order";
     const wasPayment = activeView === "payment";
@@ -2707,14 +2751,13 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
 
   function focusFunctionTab(functionKey, { pushHistory = true, subMode = null, catalogId = null, skipSectionRefresh = false } = {}) {
     if (!FUNCTION_META[functionKey] || !isFunctionAllowed(functionKey)) return;
-    if (splitState && !splitSyncing) {
-      const inSplit = isPaneForFunction(splitState.primary, functionKey)
-        || isPaneForFunction(splitState.secondary, functionKey);
-      if (!inSplit) {
+    if (splitGroups.length && !splitSyncing) {
+      const group = findSplitGroupForFunction(functionKey);
+      if (!group) {
         suspendSplitView();
       } else {
-        if (!splitVisible) {
-          if (resumeSplitView({ pushHistory })) {
+        if (activeSplitId !== group.id) {
+          if (resumeSplitGroup(group, { pushHistory })) {
             syncNomenclatureModeForTab(functionKey);
             if (typeof subMode === "function") subMode();
             return;
@@ -2774,14 +2817,13 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   function focusCardTab(cardKey, { pushHistory = true } = {}) {
     if (!activeMode || !cardKey) return;
     if (!closingGroupPopoverKey) hideGroupPopover();
-    if (splitState) {
-      const inSplit = (splitState.primary.kind === "card" && splitState.primary.key === cardKey)
-        || (splitState.secondary.kind === "card" && splitState.secondary.key === cardKey);
-      if (!inSplit) {
+    if (splitGroups.length) {
+      const group = findSplitGroupForCard(cardKey);
+      if (!group) {
         suspendSplitView();
       } else {
-        if (!splitVisible) {
-          if (resumeSplitView({ pushHistory })) return;
+        if (activeSplitId !== group.id) {
+          if (resumeSplitGroup(group, { pushHistory })) return;
         } else {
           syncSplitDom();
           return;
@@ -2814,14 +2856,13 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   function focusOrderTab(orderKey, { pushHistory = true } = {}) {
     if (!activeMode || !orderKey) return;
     if (!closingGroupPopoverKey) hideGroupPopover();
-    if (splitState) {
-      const inSplit = (splitState.primary.kind === "order" && splitState.primary.key === orderKey)
-        || (splitState.secondary.kind === "order" && splitState.secondary.key === orderKey);
-      if (!inSplit) {
+    if (splitGroups.length) {
+      const group = findSplitGroupForOrder(orderKey);
+      if (!group) {
         suspendSplitView();
       } else {
-        if (!splitVisible) {
-          if (resumeSplitView({ pushHistory })) return;
+        if (activeSplitId !== group.id) {
+          if (resumeSplitGroup(group, { pushHistory })) return;
         } else {
           syncSplitDom();
           return;
@@ -2854,9 +2895,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   function focusPaymentTab(paymentKey, { pushHistory = true } = {}) {
     if (!activeMode || !paymentKey) return;
     hideGroupPopover();
-    if (splitState) {
-      suspendSplitView();
-    }
+    suspendSplitView();
     const wasCard = activeView === "card";
     const wasOrder = activeView === "order";
     const wasRelated = activeView === "related";
@@ -2896,9 +2935,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   function focusRelatedTab(relatedKey, { pushHistory = true } = {}) {
     if (!activeMode || !relatedKey) return;
     hideGroupPopover();
-    if (splitState) {
-      suspendSplitView();
-    }
+    suspendSplitView();
     const wasCard = activeView === "card";
     const wasOrder = activeView === "order";
     const wasPayment = activeView === "payment";
@@ -2959,19 +2996,18 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
 
   function closeFunctionTab(functionKey) {
     hideGroupPopover();
-    if (splitState) {
-      const isPrimary = isPaneForFunction(splitState.primary, functionKey);
-      const isSecondary = isPaneForFunction(splitState.secondary, functionKey);
-      if (isPrimary && isSecondary) {
-        splitState = null;
-        splitVisible = false;
+    const matchingGroup = findSplitGroupForFunction(functionKey);
+    if (matchingGroup) {
+      const isPrimary = isPaneForFunction(matchingGroup.primary, functionKey);
+      const isSecondary = isPaneForFunction(matchingGroup.secondary, functionKey);
+      const wasActive = activeSplitId === matchingGroup.id;
+      splitGroups = splitGroups.filter((g) => g.id !== matchingGroup.id);
+      if (wasActive) {
+        activeSplitId = null;
         clearSplitPaneAttributes();
-      } else if (isPrimary || isSecondary) {
-        const wasVisible = splitVisible;
-        const survivor = isPrimary ? splitState.secondary : splitState.primary;
-        splitState = null;
-        splitVisible = false;
-        clearSplitPaneAttributes();
+      }
+      if (!(isPrimary && isSecondary)) {
+        const survivor = isPrimary ? matchingGroup.secondary : matchingGroup.primary;
         if (functionKey === "receipts" && receiptState.tabs.length) {
           void (async () => {
             for (const tab of [...receiptState.tabs]) {
@@ -3008,7 +3044,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         const idx = openFunctions.indexOf(functionKey);
         if (idx >= 0) openFunctions.splice(idx, 1);
         persistState();
-        if (!wasVisible) {
+        if (!wasActive) {
           renderOpenTabs();
           return;
         }
@@ -3090,18 +3126,17 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   }
 
   function closeCardTab(cardKey) {
-    if (splitState && ((splitState.primary.kind === "card" && splitState.primary.key === cardKey)
-      || (splitState.secondary.kind === "card" && splitState.secondary.key === cardKey))) {
-      const wasVisible = splitVisible;
-      const survivor = splitState.primary.kind === "card" && splitState.primary.key === cardKey
-        ? splitState.secondary
-        : splitState.primary;
+    const group = findSplitGroupForCard(cardKey);
+    if (group) {
+      const wasActive = activeSplitId === group.id;
+      const survivor = group.primary.kind === "card" && group.primary.key === cardKey
+        ? group.secondary
+        : group.primary;
       closeDesktopProductCard(cardKey);
-      if (wasVisible) {
-        exitSplit(survivor);
+      if (wasActive) {
+        exitSplit(survivor, group.id);
       } else {
-        splitState = null;
-        splitVisible = false;
+        splitGroups = splitGroups.filter((g) => g.id !== group.id);
         renderOpenTabs();
       }
       return;
@@ -3127,9 +3162,9 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   }
 
   function closeOtherTabs(target) {
-    if (splitState) {
-      splitState = null;
-      splitVisible = false;
+    if (splitGroups.length) {
+      splitGroups = [];
+      activeSplitId = null;
       clearSplitPaneAttributes();
     }
     const keepFn = target.kind === "function" ? target.key : null;
@@ -3153,9 +3188,9 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   }
 
   function closeAllTabs() {
-    if (splitState) {
-      splitState = null;
-      splitVisible = false;
+    if (splitGroups.length) {
+      splitGroups = [];
+      activeSplitId = null;
       clearSplitPaneAttributes();
     }
     openFunctions = [];
@@ -4110,7 +4145,8 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       const canSplit = canSplitPanes(curPane, target);
       actions.push({ id: "split-v", label: "Показать рядом (вертикально)", disabled: !canSplit });
       actions.push({ id: "split-h", label: "Показать снизу (горизонтально)", disabled: !canSplit });
-      if (splitState) actions.push({ id: "split-exit", label: "Убрать разделение экрана", disabled: false });
+      const targetSplit = findSplitGroupForPane(target);
+      if (targetSplit || activeSplitId) actions.push({ id: "split-exit", label: "Убрать разделение экрана", disabled: false });
       actions.push({ id: "sep" });
     }
     if (target.kind === "subtab") {
@@ -4224,17 +4260,16 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         return;
       }
       if (!closingGroupPopoverKey) hideGroupPopover();
-      if (splitState) {
-        const inSplit = (splitState.primary.kind === "card" && splitState.primary.key === nextActiveCard)
-          || (splitState.secondary.kind === "card" && splitState.secondary.key === nextActiveCard);
-        if (inSplit) {
+      if (splitGroups.length) {
+        const group = findSplitGroupForCard(nextActiveCard);
+        if (group) {
           activeCardKey = nextActiveCard;
-          if (splitVisible) {
+          if (activeSplitId === group.id) {
             syncSplitDom();
             renderStaticSections();
             renderOpenTabs();
           } else {
-            resumeSplitView();
+            resumeSplitGroup(group);
           }
           return;
         }
@@ -4280,7 +4315,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       }
     }
 
-    pruneInvalidSplitState();
+    pruneInvalidSplitGroups();
     renderStaticSections();
     renderOpenTabs();
     persistState();
@@ -4306,19 +4341,18 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         return;
       }
       if (!closingGroupPopoverKey) hideGroupPopover();
-      if (splitState) {
-        const inSplit = (splitState.primary.kind === "order" && splitState.primary.key === nextActiveOrder)
-          || (splitState.secondary.kind === "order" && splitState.secondary.key === nextActiveOrder);
-        if (!inSplit) {
+      if (splitGroups.length) {
+        const group = findSplitGroupForOrder(nextActiveOrder);
+        if (!group) {
           suspendSplitView();
         } else {
           activeOrderKey = nextActiveOrder;
-          if (splitVisible) {
+          if (activeSplitId === group.id) {
             syncSplitDom();
             renderStaticSections();
             renderOpenTabs();
           } else {
-            resumeSplitView();
+            resumeSplitGroup(group);
           }
           return;
         }
@@ -4347,9 +4381,10 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       // Active order was closed -> return to another open order or repairs list
       activeOrderKey = null;
       orderHost.hidden = true;
-      if (splitState && splitVisible) {
-        const survivor = splitState.primary.kind === "order" ? splitState.secondary : splitState.primary;
-        exitSplit(survivor);
+      const activeSplit = getActiveSplit();
+      if (activeSplit) {
+        const survivor = activeSplit.primary.kind === "order" ? activeSplit.secondary : activeSplit.primary;
+        exitSplit(survivor, activeSplit.id);
         return;
       }
       if (repairOrders.length) {
@@ -4372,7 +4407,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       return;
     }
 
-    pruneInvalidSplitState();
+    pruneInvalidSplitGroups();
     renderStaticSections();
     renderOpenTabs();
     persistState();
@@ -4392,9 +4427,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
 
     if (nextActivePay) {
       if (!closingGroupPopoverKey) hideGroupPopover();
-      if (splitState) {
-        suspendSplitView();
-      }
+      suspendSplitView();
       const prevView = activeView;
       if (prevView === "function") saveCurrentScroll();
       if (prevView !== "payment") {
@@ -4463,9 +4496,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
 
     if (nextActiveRel) {
       if (!closingGroupPopoverKey) hideGroupPopover();
-      if (splitState) {
-        suspendSplitView();
-      }
+      suspendSplitView();
       const prevView = activeView;
       if (prevView === "function") saveCurrentScroll();
       if (prevView !== "related") {
@@ -4580,8 +4611,9 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   backBtn.addEventListener("click", () => navigateHistory(-1));
   forwardBtn.addEventListener("click", () => navigateHistory(1));
   closeActiveBtn.addEventListener("click", () => {
-    if (splitState && splitVisible) {
-      exitSplit(splitState.primary);
+    const activeSplit = getActiveSplit();
+    if (activeSplit) {
+      exitSplit(activeSplit.primary, activeSplit.id);
       return;
     }
     if (activeView === "card" && activeCardKey) closeCardTab(activeCardKey);
@@ -4625,20 +4657,21 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     if (row.dataset.dwTabKind === "subtab") {
       const fnKey = row.dataset.dwTabKey;
       const subKey = row.dataset.dwSubKey || null;
+      const rowSplit = findSplitGroupById(row.dataset.dwSplitId);
       if (!fnKey) return;
       if (closeBtn) {
         if (subKey) {
           if (fnKey === "purchasing") { void closeDesktopSupplierOrder(subKey); }
           else if (fnKey === "receipts") { void closeDesktopReceipt(subKey); }
-        } else if (splitState) {
-          const survivor = row.dataset.dwSplitSlot === "primary" ? splitState.secondary : splitState.primary;
-          exitSplit(survivor);
+        } else if (rowSplit) {
+          const survivor = row.dataset.dwSplitSlot === "primary" ? rowSplit.secondary : rowSplit.primary;
+          exitSplit(survivor, rowSplit.id);
         } else {
           closeFunctionTab(fnKey);
         }
-      } else if (splitState && !splitVisible) {
-        resumeSplitView();
-      } else if (!splitState) {
+      } else if (rowSplit) {
+        resumeSplitGroup(rowSplit);
+      } else {
         focusFunctionTab(fnKey);
         if (fnKey === "purchasing") activateDesktopSupplierOrder(subKey);
         else if (fnKey === "receipts") activateDesktopReceipt(subKey);
@@ -4723,12 +4756,13 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     else if (row.dataset.dwTabKind === "order" && row.dataset.dwOrderKey) closeOrderTab(row.dataset.dwOrderKey);
     else if (row.dataset.dwTabKind === "subtab" && row.dataset.dwTabKey) {
       const subKey = row.dataset.dwSubKey || null;
+      const rowSplit = findSplitGroupById(row.dataset.dwSplitId);
       if (subKey) {
         if (row.dataset.dwTabKey === "purchasing") { void closeDesktopSupplierOrder(subKey); }
         else if (row.dataset.dwTabKey === "receipts") { void closeDesktopReceipt(subKey); }
-      } else if (splitState) {
-        const survivor = row.dataset.dwSplitSlot === "primary" ? splitState.secondary : splitState.primary;
-        exitSplit(survivor);
+      } else if (rowSplit) {
+        const survivor = row.dataset.dwSplitSlot === "primary" ? rowSplit.secondary : rowSplit.primary;
+        exitSplit(survivor, rowSplit.id);
       }
     } else if (row.dataset.dwTabKind === "payment" && row.dataset.dwPaymentKey) { void closePaymentTab(row.dataset.dwPaymentKey); }
     else if (row.dataset.dwTabKind === "related" && row.dataset.dwRelatedKey) { void closeRelatedTab(row.dataset.dwRelatedKey); }
@@ -4868,7 +4902,10 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     } else if (action === "split-h") {
       const curPane = getCurrentPaneRef();
       if (curPane && canSplitPanes(curPane, target)) enterSplit("horizontal", curPane, target);
-    } else if (action === "split-exit") exitSplit();
+    } else if (action === "split-exit") {
+      const targetSplit = findSplitGroupForPane(target);
+      exitSplit(null, targetSplit?.id || activeSplitId);
+    }
     else if (action === "close") {
       if (target.kind === "card") closeCardTab(target.key);
       else if (target.kind === "order") closeOrderTab(target.key);
@@ -5131,19 +5168,19 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   };
 
   function syncSubtabSplitState(fnKey, state) {
-    if (!splitState || splitSyncing) return;
-    if (!splitVisible) {
-      pruneInvalidSplitState();
-      return;
-    }
-    for (const pane of [splitState.primary, splitState.secondary]) {
-      if (pane.kind === "subtab" && pane.fnKey === fnKey) {
-        pane.subKey = pane.useSubtabHost ? (state.splitKey ?? null) : (state.activeKey ?? null);
+    if (!splitGroups.length || splitSyncing) return;
+    const activeSplit = getActiveSplit();
+    if (activeSplit) {
+      for (const pane of [activeSplit.primary, activeSplit.secondary]) {
+        if (pane.kind === "subtab" && pane.fnKey === fnKey) {
+          pane.subKey = pane.useSubtabHost ? (state.splitKey ?? null) : (state.activeKey ?? null);
+        }
+      }
+      if (samePaneRef(activeSplit.primary, activeSplit.secondary)) {
+        exitSplit(activeSplit.primary, activeSplit.id);
       }
     }
-    if (samePaneRef(splitState.primary, splitState.secondary)) {
-      exitSplit(splitState.primary);
-    }
+    pruneInvalidSplitGroups();
   }
 
   document.addEventListener("aggregator-auth-ready", () => hydrateUserState({ fromAuthReady: true }));
@@ -5151,7 +5188,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     receiptState = getDesktopReceipts();
     if (activeMode) {
       syncSubtabSplitState("receipts", receiptState);
-      if (splitState && splitVisible) renderSplitBar();
+      if (getActiveSplit()) renderSplitBar();
       renderOpenTabs();
       persistState();
       if (!groupPopover.hidden && hoveredGroupKey === "receipts") {
@@ -5162,7 +5199,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   document.addEventListener("dw-inventories-changed", () => {
     inventoryState = getDesktopInventories();
     if (activeMode) {
-      if (splitState && splitVisible) renderSplitBar();
+      if (getActiveSplit()) renderSplitBar();
       renderOpenTabs();
       persistState();
       if (!groupPopover.hidden && hoveredGroupKey === "inventory") {
@@ -5174,7 +5211,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     supplierOrderState = getDesktopSupplierOrders();
     if (activeMode) {
       syncSubtabSplitState("purchasing", supplierOrderState);
-      if (splitState && splitVisible) renderSplitBar();
+      if (getActiveSplit()) renderSplitBar();
       renderOpenTabs();
       persistState();
       if (!groupPopover.hidden && hoveredGroupKey === "purchasing") {
@@ -5216,8 +5253,8 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       renderStaticSections();
       renderOpenTabs();
     } else {
-      splitState = null;
-      splitVisible = false;
+      splitGroups = [];
+      activeSplitId = null;
       clearSplitPaneAttributes();
       hideSplitOverlay();
       closeFlyout();
@@ -5286,15 +5323,14 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
           effectiveName = nomenclatureTabKeyForMode(pressed.dataset.nomenclatureMode);
         }
       }
-      if (splitState) {
-        const inSplit = isPaneForFunction(splitState.primary, effectiveName)
-          || isPaneForFunction(splitState.secondary, effectiveName);
-        if (inSplit) {
-          if (splitVisible) {
+      if (splitGroups.length) {
+        const group = findSplitGroupForFunction(effectiveName);
+        if (group) {
+          if (activeSplitId === group.id) {
             syncSplitDom();
             return;
           }
-          if (resumeSplitView({ pushHistory: false })) return;
+          if (resumeSplitGroup(group, { pushHistory: false })) return;
         }
         suspendSplitView();
       }

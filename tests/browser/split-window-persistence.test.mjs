@@ -106,14 +106,53 @@ test("Desktop split windows stay grouped when switching to other tabs and restor
     assert.equal(await page.locator('#dw-open-tabs-list [data-dw-tab-key="repairs"]').count(), 1);
     assert.equal(await page.locator('#dw-open-tabs-list [data-dw-tab-key="markup"]').count(), 1);
 
-    // 6. Re-split and verify closing active split from topbar disbands cleanly
+    // 6. Create TWO independent split pairs simultaneously — the second pair must NOT replace the first!
+    await openSectionItem("sourcing", "fn:applicability");
+    await page.locator("#applicability-function:not([hidden])").waitFor({ state: "visible" });
+
+    // Pair 1: repairs + markup (horizontal)
     await page.locator('#dw-open-tabs-list [data-dw-tab-key="repairs"]').click();
     await page.locator('#dw-open-tabs-list [data-dw-tab-key="markup"]').click({ button: "right" });
     await page.locator('#dw-tab-context-menu [data-dw-context-action="split-v"]').click();
     await page.locator(".function-content.dw-split-active.dw-split--vertical").waitFor({ state: "visible" });
+    await page.locator("#dw-split-toggle-dir").click();
+    await page.locator(".function-content.dw-split-active.dw-split--horizontal").waitFor({ state: "visible" });
+
+    // Pair 2: customers + applicability (vertical)
+    await page.locator('#dw-open-tabs-list [data-dw-tab-key="customers"]').click();
+    await page.locator("#customers-function:not([hidden])").waitFor({ state: "visible" });
+    await page.locator('#dw-open-tabs-list [data-dw-tab-key="applicability"]').click({ button: "right" });
+    await page.locator('#dw-tab-context-menu [data-dw-context-action="split-v"]').click();
+    await page.locator(".function-content.dw-split-active.dw-split--vertical").waitFor({ state: "visible" });
+
+    // Both split groups must coexist in the sidebar!
+    assert.equal(await page.locator("#dw-open-tabs-list .dw-open-split-group").count(), 2, "Two independent split pairs must coexist");
+    assert.equal(await page.locator("#dw-open-tabs-list .dw-open-split-group.is-active").count(), 1);
+    assert.equal(await page.locator("#dw-open-tabs-list .dw-open-split-group.is-suspended").count(), 1);
+    assert.equal(await page.locator("#customers-function").isVisible(), true);
+    assert.equal(await page.locator("#applicability-function").isVisible(), true);
+    assert.equal(await page.locator("#repairs-function").isVisible(), false);
+
+    // Switch back to Pair 1 -> restores horizontal split repairs + markup, Pair 2 stays suspended
+    await page.locator('.dw-open-split-group [data-dw-tab-key="repairs"]').click();
+    await page.locator(".function-content.dw-split-active.dw-split--horizontal").waitFor({ state: "visible" });
+    assert.equal(await page.locator("#repairs-function").isVisible(), true);
+    assert.equal(await page.locator("#markup-function").isVisible(), true);
+    assert.equal(await page.locator("#customers-function").isVisible(), false);
+    assert.equal(await page.locator("#dw-open-tabs-list .dw-open-split-group").count(), 2);
+
+    // Switch back to Pair 2 -> restores vertical split customers + applicability, Pair 1 stays suspended
+    await page.locator('.dw-open-split-group [data-dw-tab-key="applicability"]').click();
+    await page.locator(".function-content.dw-split-active.dw-split--vertical").waitFor({ state: "visible" });
+    assert.equal(await page.locator("#customers-function").isVisible(), true);
+    assert.equal(await page.locator("#applicability-function").isVisible(), true);
+    assert.equal(await page.locator("#dw-open-tabs-list .dw-open-split-group").count(), 2);
+
+    // Closing active Pair 2 disbands ONLY Pair 2 — Pair 1 stays intact in the sidebar!
     await page.locator("#dw-close-active-tab").click();
     await page.waitForFunction(() => !document.querySelector(".function-content").classList.contains("dw-split-active"));
-    assert.equal(await page.locator("#dw-open-split-group").count(), 0);
+    assert.equal(await page.locator("#dw-open-tabs-list .dw-open-split-group").count(), 1, "Disbanding Pair 2 must keep Pair 1 intact");
+    assert.equal(await page.locator('.dw-open-split-group [data-dw-tab-key="repairs"]').count(), 1);
 
     assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join("; ")}`);
   } finally {
