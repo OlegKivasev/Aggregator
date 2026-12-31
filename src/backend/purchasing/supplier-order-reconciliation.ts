@@ -3,12 +3,19 @@ import { NomenclatureError, objectFields, parseUuid } from "../nomenclature/cont
 import { ambiguousOrderPosition, type OrderHistoryItem, type OrderHistoryOrder } from "./order-history-contract.ts";
 import { historyDate } from "./order-history-values.ts";
 
+export interface ReconciliationOrderRef {
+  id: string;
+  number: string;
+  date?: string;
+}
+
 export interface ReconciliationItem {
   article: string;
   brand: string;
   title: string;
   quantity: number;
   productId?: string;
+  orders?: ReconciliationOrderRef[];
 }
 
 interface LocalReconciliationItem extends ReconciliationItem { brandAliases: string }
@@ -39,11 +46,24 @@ export function parseReconciliation(value: unknown): ReconciliationInput {
   const parseItems = (items: unknown, limit: number): LocalReconciliationItem[] => {
     if (!Array.isArray(items) || (count += items.length) > limit) invalidInput();
     return items.map((value: unknown) => {
-      const { article, brand, title, quantity, brandAliases, productId } = objectFields(value, ["article", "brand", "title", "quantity", "brandAliases", "productId"]);
+      const { article, brand, title, quantity, brandAliases, productId, orders } = objectFields(value, ["article", "brand", "title", "quantity", "brandAliases", "productId", "orders"]);
       if (typeof quantity !== "number" || !Number.isFinite(quantity) || quantity < 0 || quantity > 1e12) invalidInput();
       const parsedProductId = typeof productId === "string" && productId.trim() ? parseUuid(productId) : "";
+      const parsedOrders: ReconciliationOrderRef[] = [];
+      if (Array.isArray(orders)) {
+        for (const rawOrd of orders.slice(0, 20)) {
+          if (!rawOrd || typeof rawOrd !== "object" || Array.isArray(rawOrd)) invalidInput();
+          const o = objectFields(rawOrd, ["id", "number", "date"]);
+          const oid = parseUuid(o.id);
+          const num = string(o.number ?? "", 60);
+          const dt = typeof o.date === "string" ? string(o.date, 32).slice(0, 10) : "";
+          parsedOrders.push({ id: oid, number: num, ...(dt ? { date: dt } : {}) });
+        }
+      }
       return { article: string(article, 200), brand: string(brand, 200), title: string(title, 500), quantity,
-        brandAliases: string(brandAliases, 500), ...(parsedProductId ? { productId: parsedProductId } : {}) };
+        brandAliases: string(brandAliases, 500),
+        ...(parsedProductId ? { productId: parsedProductId } : {}),
+        ...(parsedOrders.length ? { orders: parsedOrders } : {}) };
     });
   };
   if (!Object.hasOwn(data, "counterparties")) {
@@ -79,6 +99,7 @@ interface ReconciliationRow {
   brand: string;
   title: string;
   productId?: string;
+  orders?: ReconciliationOrderRef[];
   onec: number;
   confirmed: number;
   possible: number;
@@ -91,6 +112,7 @@ interface ReconciliationRow {
 interface ComparisonGroup {
   label: ReconciliationItem;
   productId?: string;
+  orders: Map<string, ReconciliationOrderRef>;
   exactArticle: string | null;
   onec: number;
   confirmed: number;
@@ -176,7 +198,7 @@ export function compareReconciliation(onecItems: LocalReconciliationItem[], supp
     let groups = articles.get(article);
     if (!groups) articles.set(article, groups = new Map());
     let group = groups.get(brand);
-    if (!group) groups.set(brand, group = { label, exactArticle,
+    if (!group) groups.set(brand, group = { label, orders: new Map(), exactArticle,
       onec: 0, confirmed: 0, possible: 0, cancelled: 0, received: 0, returned: 0, settledReceived: 0,
       hasOnecItem: false, hasSupplierItem: false, ambiguous: false });
     else if (group.exactArticle !== exactArticle) group.exactArticle = null;
@@ -189,12 +211,18 @@ export function compareReconciliation(onecItems: LocalReconciliationItem[], supp
       onecWithoutArticle ||= item.quantity > 0;
       rows.push({ status: "unverified", article: item.article, brand: item.brand, title: item.title,
         ...(item.productId ? { productId: item.productId } : {}),
+        ...(item.orders?.length ? { orders: item.orders } : {}),
         onec: item.quantity, confirmed: 0, possible: 0, cancelled: 0, received: 0, reason: "В строке 1С нет артикула." });
       continue;
     }
     const group = groupFor(reconciliationArticleKey(item.article), exactArticle, compact(item.brand), item);
     group.hasOnecItem = true;
     if (item.productId && !group.productId) group.productId = item.productId;
+    if (item.orders?.length) {
+      for (const ord of item.orders) {
+        if (!group.orders.has(ord.id)) group.orders.set(ord.id, ord);
+      }
+    }
     group.onec += item.quantity;
   }
 
@@ -268,9 +296,11 @@ export function compareReconciliation(onecItems: LocalReconciliationItem[], supp
         const supplier = groups.get(remote[0]);
         if (local.length === 1 && remote.length === 1 && supplier && !supplier.ambiguous) {
           const onec = groups.get(local[0])!;
+          const onecOrders = onec.orders.size ? [...onec.orders.values()] : undefined;
           rows.push({ status: "unverified", article: onec.label.article, brand: `${onec.label.brand} / ${supplier.label.brand}`,
             title: onec.label.title || supplier.label.title,
             ...(onec.productId ? { productId: onec.productId } : {}),
+            ...(onecOrders ? { orders: onecOrders } : {}),
             onec: onec.onec, confirmed: supplier.confirmed,
             possible: supplier.possible, cancelled: supplier.cancelled, received: supplier.received,
             highlight: positionHighlight(onec.onec, supplier.possible, supplier.received, supplier.cancelled),
@@ -320,8 +350,10 @@ export function compareReconciliation(onecItems: LocalReconciliationItem[], supp
         reason = `У поставщика получено ${received} шт.`;
       } else continue;
       if (!ambiguous && status !== "received" && received > epsilon) reason += ` У поставщика получено ${received} шт.`;
+      const groupOrders = group.orders.size ? [...group.orders.values()] : undefined;
       rows.push({ status, article: label.article, brand: label.brand, title: label.title,
         ...(group.productId ? { productId: group.productId } : {}),
+        ...(groupOrders ? { orders: groupOrders } : {}),
         onec, confirmed, possible, cancelled, received,
         highlight: ambiguous || ambiguousArticles.has(article) ? undefined : positionHighlight(onec, possible, received, cancelled), reason });
     }

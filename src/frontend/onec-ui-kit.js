@@ -576,6 +576,7 @@ export function createContextMenu() {
           const sf = document.createDocumentFragment();
           for (const child of subItems) sf.append(buildMenuItem(child, true));
           sub.replaceChildren(sf);
+          positionSub();
           requestAnimationFrame(positionSub);
         };
 

@@ -2139,6 +2139,7 @@ export function bootstrapSupplierOrders(section, productPricing) {
       onBackToList: () => showList(),
       onCloseTab: (force) => void closeTab(RECONCILE_TAB_KEY, Boolean(force)),
       onMetaChanged: () => notifyTabsChanged(),
+      onOpenOrder: (orderId) => void openOrderTab(orderId),
     });
     openTabs.set(RECONCILE_TAB_KEY, tab);
     if (skipActivate) notifyTabsChanged();

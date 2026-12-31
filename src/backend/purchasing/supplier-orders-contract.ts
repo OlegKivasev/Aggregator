@@ -225,7 +225,19 @@ export type SupplierOrdersResult =
   | {
     view: "reconcileData";
     documentCount: number;
-    counterparties: { id: string; name: string; items: { article: string; brand: string; title: string; quantity: number; brandAliases: string; productId?: string }[] }[];
+    counterparties: {
+      id: string;
+      name: string;
+      items: {
+        article: string;
+        brand: string;
+        title: string;
+        quantity: number;
+        brandAliases: string;
+        productId?: string;
+        orders?: { id: string; number: string; date?: string }[];
+      }[];
+    }[];
     existingIds?: string[];
     existingOrderItems?: { id: string; items: { article: string; brand: string; quantity: number }[] }[];
   }
@@ -897,8 +909,19 @@ export function parseSupplierOrdersResult(value: unknown): SupplierOrdersResult 
       const c = objectFields(entry, ["id", "name", "items"]);
       if (!Array.isArray(c.items)) throw invalid();
       const items = c.items.map((it) => {
-        const x = objectFields(it, ["article", "brand", "title", "quantity", "brandAliases", "productId"]);
+        const x = objectFields(it, ["article", "brand", "title", "quantity", "brandAliases", "productId", "orders"]);
         const productId = optUuid(x.productId);
+        const rawOrders = Array.isArray(x.orders) ? x.orders.slice(0, 20) : [];
+        const orders: { id: string; number: string; date?: string }[] = [];
+        for (const ord of rawOrders) {
+          if (!ord || typeof ord !== "object" || Array.isArray(ord)) continue;
+          const o = objectFields(ord, ["id", "number", "date"]);
+          const oid = optUuid(o.id);
+          if (!oid) continue;
+          const num = text(o.number ?? "", 60);
+          const dt = typeof o.date === "string" ? o.date.trim().slice(0, 10) : "";
+          orders.push({ id: oid, number: num, ...(dt ? { date: dt } : {}) });
+        }
         return {
           article: text(x.article ?? "", 128),
           brand: text(x.brand ?? "", 128),
@@ -906,6 +929,7 @@ export function parseSupplierOrdersResult(value: unknown): SupplierOrdersResult 
           quantity: number(x.quantity),
           brandAliases: text(x.brandAliases ?? "", 2000),
           ...(productId ? { productId } : {}),
+          ...(orders.length ? { orders } : {}),
         };
       });
       return { id: parseUuid(c.id), name: text(c.name ?? "", 500), items };

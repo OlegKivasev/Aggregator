@@ -31,6 +31,7 @@ import {
 } from "./onec-ui-kit.js?v=dg-kit-29";
 import { orderImportPayload, orderDeltaImportPayload } from "./order-copy.js?v=dg-so-2";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
+import { catalogueUrl, openProductCard } from "./product-card.js?v=pcard-redesign-3";
 import { openReplacementPickerDialog } from "./nomenclature-replacement-picker-dialog.js?v=repl-picker-2";
 import { createCartToast } from "./cart-toast.js";
 import { allCompactArticleKeys, compactArticleKey } from "./article-variants.js?v=art-var-2";
@@ -146,7 +147,7 @@ function importOrderNeedsMechanic(ord) {
 // ============================================================================
 // 1. "Выполнить проверку" (1C АС_ПроверитьЗаказПоставщику)
 // ============================================================================
-function createReconcileBody({ onRunMeta } = {}) {
+function createReconcileBody({ onRunMeta, onOpenOrder } = {}) {
   const toolbar = node("div", undefined, "dg-modal-toolbar dg-reconcile-tab__controls");
   const fromInput = document.createElement("input");
   fromInput.type = "date";
@@ -212,32 +213,61 @@ function createReconcileBody({ onRunMeta } = {}) {
   const ctxMenu = createContextMenu();
   const showToast = createCartToast(body);
 
+  async function resolveProductIdForReconcileRow(row) {
+    if (!row) return "";
+    if (row.productId) return row.productId;
+    const article = String(row.article || "").trim();
+    if (!article) {
+      showToast("У строки нет артикула и идентификатора товара в 1С.", true);
+      return "";
+    }
+    try {
+      const params = new URLSearchParams({ article });
+      if (row.brand && row.brand !== "—") params.set("brand", String(row.brand).split(" / ")[0].trim());
+      const res = await fetch(`/api/nomenclature/lookup-by-part?${params.toString()}`, { cache: "no-store" });
+      const payload = await res.json().catch(() => null);
+      const foundId = payload?.product?.id || payload?.id || (Array.isArray(payload?.items) && payload.items.length === 1 ? payload.items[0]?.id : "");
+      if (!res.ok || !foundId) {
+        showToast(payload?.message || "Не удалось однозначно найти товар в 1С. Обновите расширение 1С.", true);
+        return "";
+      }
+      row.productId = foundId;
+      return foundId;
+    } catch {
+      showToast("Не удалось найти товар в 1С.", true);
+      return "";
+    }
+  }
+
+  async function openProductCardForReconcileRow(row, triggerEl) {
+    const productId = await resolveProductIdForReconcileRow(row);
+    if (!productId) return;
+    const product = { id: productId, name: row.title || "", article: row.article || "" };
+    void openProductCard(product, triggerEl || document.activeElement, catalogueUrl(product));
+  }
+
+  function openSupplierOrderById(orderId) {
+    if (!orderId) return;
+    if (typeof onOpenOrder === "function") {
+      onOpenOrder(orderId);
+      return;
+    }
+    window.dispatchEvent(new CustomEvent("aggregator-open-supplier-order", { detail: { id: orderId } }));
+  }
+
+  function formatOrderOptionLabel(order) {
+    const num = String(order?.number || "").trim();
+    const dt = order?.date ? formatShortDate(order.date) : "";
+    if (num && dt) return `Заказ поставщику №${num} от ${dt}`;
+    if (num) return `Заказ поставщику №${num}`;
+    if (dt) return `Заказ поставщику от ${dt}`;
+    return "Заказ поставщику";
+  }
+
   async function openQuickEditForReconcileRow(row) {
     if (!row || !(Number(row.onec) > 0) || !canQuickEditNomenclature()) return;
-    let productId = row.productId || "";
-    if (!productId) {
-      const article = String(row.article || "").trim();
-      if (!article) {
-        showToast("У строки нет артикула и идентификатора товара в 1С.", true);
-        return;
-      }
-      try {
-        const params = new URLSearchParams({ article });
-        if (row.brand && row.brand !== "—") params.set("brand", String(row.brand).split(" / ")[0].trim());
-        const res = await fetch(`/api/nomenclature/lookup-by-part?${params.toString()}`, { cache: "no-store" });
-        const payload = await res.json().catch(() => null);
-        const foundId = payload?.product?.id || payload?.id || (Array.isArray(payload?.items) && payload.items.length === 1 ? payload.items[0]?.id : "");
-        if (!res.ok || !foundId) {
-          showToast(payload?.message || "Не удалось однозначно найти товар в 1С. Обновите расширение 1С.", true);
-          return;
-        }
-        productId = foundId;
-        row.productId = productId;
-      } catch {
-        showToast("Не удалось найти товар в 1С для быстрого редактирования.", true);
-        return;
-      }
-    }
+    const productId = await resolveProductIdForReconcileRow(row);
+    if (!productId) return;
     openQuickEditProductDialog(
       {
         id: productId,
@@ -374,19 +404,67 @@ function createReconcileBody({ onRunMeta } = {}) {
         selectedTr = tr;
         tr.classList.add("is-selected");
         const menuItems = [];
+        const hasOnecRow = Number(row.onec) > 0;
+        const canOpenProduct = Boolean(row.productId || (hasOnecRow && row.article));
+        const rowOrders = Array.isArray(row.orders) ? row.orders.filter((o) => o && o.id) : [];
+        if (canOpenProduct || rowOrders.length > 0 || hasOnecRow) {
+          const openChildren = [
+            {
+              label: "Карточка номенклатуры",
+              icon: BOX_ICON_PATHS,
+              disabled: !canOpenProduct,
+              dataAttr: { reconcileAction: "open-product" },
+              run: () => void openProductCardForReconcileRow(row, tr),
+            },
+          ];
+          if (rowOrders.length === 1) {
+            const ord = rowOrders[0];
+            openChildren.push({
+              label: formatOrderOptionLabel(ord),
+              icon: ICONS.openDoc,
+              dataAttr: { reconcileAction: "open-order", orderId: ord.id },
+              run: () => openSupplierOrderById(ord.id),
+            });
+          } else if (rowOrders.length > 1) {
+            openChildren.push({ divider: true });
+            for (const ord of rowOrders) {
+              openChildren.push({
+                label: formatOrderOptionLabel(ord),
+                icon: ICONS.openDoc,
+                dataAttr: { reconcileAction: "open-order", orderId: ord.id },
+                run: () => openSupplierOrderById(ord.id),
+              });
+            }
+          } else {
+            openChildren.push({
+              label: "Заказ поставщику",
+              icon: ICONS.openDoc,
+              disabled: true,
+              dataAttr: { reconcileAction: "open-order" },
+            });
+          }
+          menuItems.push({
+            label: "Открыть",
+            icon: ICONS.openDoc,
+            submenuName: "reconcile-open",
+            dataAttr: { reconcileAction: "open-menu" },
+            children: openChildren,
+          });
+        }
         if (canEditRow) {
           menuItems.push({
             label: "Изменить товар (быстро)",
             icon: ICONS.edit,
-            shortcut: "F2",
-            onClick: () => void openQuickEditForReconcileRow(row),
+            kbd: "F2",
+            run: () => void openQuickEditForReconcileRow(row),
           });
         }
         if (row.article) {
+          if (menuItems.length) menuItems.push({ divider: true });
           menuItems.push({
             label: "Копировать артикул",
             icon: ICONS.copy,
-            onClick: () => {
+            run: () => {
               navigator.clipboard?.writeText(row.article).then(
                 () => showToast(`Артикул «${row.article}» скопирован.`),
                 () => showToast("Не удалось скопировать артикул.", true),
@@ -394,7 +472,7 @@ function createReconcileBody({ onRunMeta } = {}) {
             },
           });
         }
-        if (menuItems.length) ctxMenu.open(event.clientX, event.clientY, menuItems);
+        if (menuItems.length) ctxMenu.open(event, menuItems);
       });
       frag.append(tr);
     }
@@ -413,6 +491,14 @@ function createReconcileBody({ onRunMeta } = {}) {
       void openQuickEditForReconcileRow(selectedRow);
     }
   };
+  const onDocumentMouseDown = (event) => {
+    if (ctxMenu.isOpen() && !ctxMenu.el.contains(event.target)) ctxMenu.close();
+  };
+  const onBodyScroll = () => {
+    if (ctxMenu.isOpen()) ctxMenu.close();
+  };
+  document.addEventListener("mousedown", onDocumentMouseDown);
+  body.addEventListener("scroll", onBodyScroll, { passive: true });
   document.addEventListener("keydown", onReconcileKeyDown);
 
   const runCheck = async () => {
@@ -463,17 +549,20 @@ function createReconcileBody({ onRunMeta } = {}) {
     summaryBar,
     warnBox,
     body,
+    ctxMenuEl: ctxMenu.el,
     runCheck,
     abort() {
       pendingAbort?.abort();
       pendingAbort = null;
       ctxMenu.close();
+      document.removeEventListener("mousedown", onDocumentMouseDown);
+      body.removeEventListener("scroll", onBodyScroll);
       document.removeEventListener("keydown", onReconcileKeyDown);
     },
   };
 }
 
-export function createSupplierOrderReconcileTab({ tabKey, onBackToList, onCloseTab, onMetaChanged } = {}) {
+export function createSupplierOrderReconcileTab({ tabKey, onBackToList, onCloseTab, onMetaChanged, onOpenOrder } = {}) {
   const form = node("div", undefined, "dg-shell dg-supplier-order-form dg-reconcile-tab");
 
   const headerBar = node("header", undefined, "dg-toolbar");
@@ -502,9 +591,10 @@ export function createSupplierOrderReconcileTab({ tabKey, onBackToList, onCloseT
       subtitle = count > 0 ? `Расхождений: ${count}` : "Расхождений нет";
       onMetaChanged?.();
     },
+    onOpenOrder,
   });
 
-  form.append(headerBar, reconcile.toolbar, reconcile.summaryBar, reconcile.warnBox, reconcile.body);
+  form.append(headerBar, reconcile.toolbar, reconcile.summaryBar, reconcile.warnBox, reconcile.body, reconcile.ctxMenuEl);
   void reconcile.runCheck();
 
   return {
@@ -557,7 +647,7 @@ export function openSupplierOrderReconcileDialog() {
   dialog.addEventListener("cancel", (e) => { e.preventDefault(); finish(); });
   dialog.addEventListener("click", (e) => { if (e.target === dialog) finish(); });
 
-  dialog.append(head, reconcile.toolbar, reconcile.summaryBar, reconcile.warnBox, reconcile.body, actions);
+  dialog.append(head, reconcile.toolbar, reconcile.summaryBar, reconcile.warnBox, reconcile.body, actions, reconcile.ctxMenuEl);
   document.body.append(dialog);
   dialog.showModal();
   void reconcile.runCheck();
