@@ -178,6 +178,7 @@ export const ICONS = {
   columns: ["M2.5 3h11v10h-11Z", "M6.5 3v10", "M10.5 3v10"],
   lock: ["M4.5 7.2V5.4a3.5 3.5 0 0 1 7 0v1.8", "M3.5 7.2h9a1 1 0 0 1 1 1v4.6a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V8.2a1 1 0 0 1 1-1Z", "M8 10.1v1.4"],
   money: ["M8 2a6 6 0 1 0 0 12 6 6 0 0 0 0-12Z", "M6.3 5h2.2a1.7 1.7 0 0 1 0 3.4H6.3V5Z", "M6.3 8.4v3.1", "M5.3 9.9h3.4"],
+  printer: ["M4.5 5.5V2.5h7v3", "M4.5 11.5H3a1 1 0 0 1-1-1V7a1.5 1.5 0 0 1 1.5-1.5h9A1.5 1.5 0 0 1 14 7v3.5a1 1 0 0 1-1 1h-1.5", "M4.5 9.5h7v4h-7Z"],
 };
 
 /** 1C receipt / shipment completion indicator circle (full green / half-filled / empty red / empty). */

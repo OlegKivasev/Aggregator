@@ -1,0 +1,2280 @@
+// ============================================================================
+// Label & Price Tag Printing Form ("Печать этикеток и ценников")
+// Ported from 1C extension DataProcessors/ПечатьЭтикетокИЦенниковБПО
+// Built on Unified 1C PC UI Kit (onec-ui-kit.js + documents.css).
+// ============================================================================
+
+import {
+  ICONS,
+  attachManualTableColumnResizers,
+  attachPcCellEditTrigger,
+  attachPcListKeyboardNav,
+  attachPcRowSelectionGuard,
+  attachPcSelectAllShortcut,
+  attachPcTableEmptyContextMenu,
+  applyPcRowSelectionClick,
+  compareGridValues,
+  copyText,
+  createContextMenu,
+  createFormCloseButton,
+  createListNavCluster,
+  createMoreMenuButton,
+  createTableActionButton,
+  createTableToolbar,
+  createToolbarSearch,
+  createUiKitSelect,
+  dgConfirmDialog,
+  getCachedGlobalFormLayout,
+  hasActiveTextSelectionIn,
+  isPcDesktopWorkspace,
+  loadDgStretch,
+  loadDgWidths,
+  loadGlobalFormLayoutsOnce,
+  money,
+  node,
+  openColumnOrderDialog,
+  playScanErrorSound,
+  qtyFmt,
+  saveDgStretch,
+  saveDgWidths,
+  stepPcRowCellEditor,
+  svgIcon,
+} from "./onec-ui-kit.js?v=dg-kit-29";
+import { createHidBarcodeScanner, normalizeScannedBarcode } from "./hid-barcode-scanner.js";
+import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
+import { applyStockIndication, stockColumnHeader, stockQuantity } from "./stock-details.js?v=split-stock-1";
+import { catalogueUrl, openProductCard, productCardButton } from "./product-card.js?v=pcard-redesign-3";
+import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
+import { openCreateNomenclatureDialog } from "./nomenclature-create-dialog.js?v=oil-3";
+
+const FORM_KEY = "autoservice.labelPrintCols.v1";
+const TABLE_ID = "label-printing-goods";
+const SCAN_DEDUP_MS = 300; // Matches 1C extension АС_ЭтоПовторноеОповещениеДобавленияПоШтрихкоду (0.3s)
+const BARCODE_POLL_DELAYS_MS = [150, 250, 400, 650];
+
+const DEFAULT_TEMPLATES = [
+  "Этикетка 58×40",
+  "Этикетка 43×25",
+  "Ценник 58×40",
+  "Ценник 75×50",
+];
+
+const ALL_COLUMNS = [
+  { key: "selected", label: "Выбран", defaultWidth: 66, minWidth: 48, defaultVisible: true, defaultStretch: false, align: "center", sortable: false },
+  { key: "name", label: "Номенклатура", defaultWidth: 280, minWidth: 160, defaultVisible: true, defaultStretch: true, align: "left", sortable: true },
+  { key: "article", label: "Артикул", defaultWidth: 132, minWidth: 80, defaultVisible: true, defaultStretch: false, align: "left", sortable: true },
+  { key: "unit", label: "Ед. изм.", defaultWidth: 78, minWidth: 56, defaultVisible: true, defaultStretch: false, align: "center", sortable: true },
+  { key: "barcode", label: "Штрихкод", defaultWidth: 146, minWidth: 96, defaultVisible: true, defaultStretch: false, align: "left", sortable: true },
+  { key: "price", label: "Цена", defaultWidth: 96, minWidth: 68, defaultVisible: true, defaultStretch: false, align: "right", sortable: true },
+  { key: "template", label: "Шаблон печати", defaultWidth: 168, minWidth: 100, defaultVisible: true, defaultStretch: false, align: "left", sortable: true },
+  { key: "quantity", label: "Количество", defaultWidth: 96, minWidth: 68, defaultVisible: true, defaultStretch: false, align: "right", sortable: true },
+  { key: "line", label: "№", defaultWidth: 44, minWidth: 34, defaultVisible: false, defaultStretch: false, align: "center", sortable: false },
+  { key: "party", label: "Партия", defaultWidth: 128, minWidth: 72, defaultVisible: false, defaultStretch: false, align: "left", sortable: true },
+  { key: "series", label: "Серия", defaultWidth: 128, minWidth: 72, defaultVisible: false, defaultStretch: false, align: "left", sortable: true },
+  { key: "stock", label: "Остаток", defaultWidth: 88, minWidth: 64, defaultVisible: false, defaultStretch: false, align: "center", sortable: true },
+];
+
+const COL_BY_KEY = new Map(ALL_COLUMNS.map((c) => [c.key, c]));
+const DEFAULT_ORDER = ALL_COLUMNS.map((c) => c.key);
+const DEFAULT_HIDDEN = ALL_COLUMNS.filter((c) => !c.defaultVisible).map((c) => c.key);
+
+const EDITABLE_KEYS = new Set(["unit", "barcode", "price", "template", "quantity", "party", "series"]);
+const NUMERIC_EDIT_KEYS = new Set(["price", "quantity"]);
+
+const availabilityOptions = [
+  { value: "all", label: "Все" },
+  { value: "available", label: "В наличии" },
+  { value: "absent", label: "Нет в наличии" },
+];
+
+function userPrefsStorageKey() {
+  const uid = window.aggregatorAuthState?.user?.id || "default";
+  return `${FORM_KEY}.${uid}`;
+}
+
+function loadColPrefs() {
+  const globalDef = getCachedGlobalFormLayout(FORM_KEY);
+  try {
+    const raw = localStorage.getItem(userPrefsStorageKey());
+    const parsed = raw ? JSON.parse(raw) : null;
+    const source = parsed && typeof parsed === "object" ? parsed : (globalDef || null);
+    if (!source) {
+      return { order: [...DEFAULT_ORDER], hidden: [...DEFAULT_HIDDEN], labels: {} };
+    }
+    const order = Array.isArray(source.order)
+      ? source.order.filter((k) => COL_BY_KEY.has(k))
+      : [];
+    for (const k of DEFAULT_ORDER) if (!order.includes(k)) order.push(k);
+    const hidden = Array.isArray(source.hidden)
+      ? source.hidden.filter((k) => COL_BY_KEY.has(k))
+      : [...DEFAULT_HIDDEN];
+    const labels = source.labels && typeof source.labels === "object" ? { ...source.labels } : {};
+    return { order, hidden, labels };
+  } catch {
+    return { order: [...DEFAULT_ORDER], hidden: [...DEFAULT_HIDDEN], labels: {} };
+  }
+}
+
+function saveColPrefs(prefs) {
+  try {
+    if (!prefs) localStorage.removeItem(userPrefsStorageKey());
+    else localStorage.setItem(userPrefsStorageKey(), JSON.stringify({
+      order: prefs.order || [],
+      hidden: prefs.hidden || [],
+      labels: prefs.labels || {},
+    }));
+  } catch { /* ignore */ }
+}
+
+function firstBarcode(product) {
+  if (typeof product?.barcode === "string" && product.barcode.trim()) return product.barcode.trim();
+  if (Array.isArray(product?.barcodes)) {
+    for (const bc of product.barcodes) {
+      if (typeof bc === "string" && bc.trim()) return bc.trim();
+    }
+  }
+  return "";
+}
+
+function extractProductPrice(product) {
+  if (typeof product?.price === "number" && Number.isFinite(product.price)) return product.price;
+  if (product?.price && typeof product.price.amount === "number" && Number.isFinite(product.price.amount)) {
+    return product.price.amount;
+  }
+  if (product?.prices?.retail && typeof product.prices.retail.amount === "number") {
+    return product.prices.retail.amount;
+  }
+  if (product?.prices?.retailCashless && typeof product.prices.retailCashless.amount === "number") {
+    return product.prices.retailCashless.amount;
+  }
+  return null;
+}
+
+function extractProductUnit(product) {
+  const unit = product?.unit || product?.price?.unit || product?.statistics?.unit || "";
+  return typeof unit === "string" && unit.trim() ? unit.trim() : "шт";
+}
+
+function formatPriceCell(value) {
+  return value === null || value === undefined || !Number.isFinite(Number(value))
+    ? ""
+    : money.format(Number(value));
+}
+
+function normalizeQuery(value) {
+  return String(value ?? "").normalize("NFC").trim().toLocaleLowerCase("ru-RU");
+}
+
+function parsePositiveIntOrZero(raw) {
+  const cleaned = String(raw ?? "").replace(",", ".").replace(/\s+/g, "").trim();
+  if (!cleaned) return 0;
+  const n = Number(cleaned);
+  if (!Number.isFinite(n) || n < 0) return null;
+  return Math.round(n);
+}
+
+function parsePriceNumber(raw) {
+  const cleaned = String(raw ?? "").replace(",", ".").replace(/\s+/g, "").trim();
+  if (!cleaned) return null;
+  const n = Number(cleaned);
+  if (!Number.isFinite(n) || n < 0) return undefined;
+  return Math.round(n * 100) / 100;
+}
+
+// 1C extension rule: ПроверитьВозможностьВыбораТовара (quantity > 0; template is optional in UI-mockup stage)
+function canSelectRowForPrint(row) {
+  return Number(row?.quantity) > 0;
+}
+
+async function lookupProductByBarcode(barcode, signal) {
+  const startRes = await fetch("/api/nomenclature/lookups", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ barcode }),
+    cache: "no-store",
+    signal,
+  });
+  const startJson = await startRes.json().catch(() => null);
+  if (!startRes.ok) {
+    throw new Error(startJson?.message || "Не удалось выполнить поиск по штрихкоду.");
+  }
+  let lookup = startJson?.lookup;
+  if (!lookup?.id) throw new Error("Некорректный ответ поиска по штрихкоду.");
+
+  let attempt = 0;
+  while (lookup.status === "pending") {
+    const delay = BARCODE_POLL_DELAYS_MS[Math.min(attempt, BARCODE_POLL_DELAYS_MS.length - 1)];
+    attempt += 1;
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(resolve, delay);
+      if (signal) {
+        signal.addEventListener("abort", () => {
+          clearTimeout(timer);
+          reject(new DOMException("Aborted", "AbortError"));
+        }, { once: true });
+      }
+    });
+    const pollRes = await fetch(`/api/nomenclature/lookups/${encodeURIComponent(lookup.id)}`, {
+      cache: "no-store",
+      signal,
+    });
+    const pollJson = await pollRes.json().catch(() => null);
+    if (!pollRes.ok) {
+      throw new Error(pollJson?.message || "Ошибка получения результата поиска по штрихкоду.");
+    }
+    lookup = pollJson?.lookup;
+    if (!lookup) break;
+  }
+
+  if (lookup?.status === "found" && Array.isArray(lookup.products) && lookup.products.length > 0) {
+    return lookup.products.map((p) => ({
+      id: p.id,
+      name: p.name,
+      article: p.article || "",
+      barcodes: [barcode],
+      barcode,
+      unit: extractProductUnit(p),
+      price: extractProductPrice(p),
+      quantity: p.statistics?.stockWithOrders ?? 0,
+      stockDetails: null,
+    }));
+  }
+
+  // Fallback to stock search by exact barcode/article text in case barcode is stored as article or secondary code
+  const stockParams = new URLSearchParams({ details: "1", availability: "all", q: barcode });
+  const stockRes = await fetch(`/api/nomenclature/stock?${stockParams.toString()}`, {
+    cache: "no-store",
+    signal,
+  });
+  const stockJson = await stockRes.json().catch(() => null);
+  if (stockRes.ok && Array.isArray(stockJson?.products) && stockJson.products.length > 0) {
+    const exact = stockJson.products.filter((p) =>
+      (Array.isArray(p.barcodes) && p.barcodes.some((b) => String(b).trim() === barcode))
+      || String(p.article || "").trim().toLowerCase() === barcode.toLowerCase(),
+    );
+    const list = exact.length > 0 ? exact : (stockJson.products.length === 1 ? stockJson.products : []);
+    if (list.length > 0) {
+      return list.map((p) => ({
+        id: p.id,
+        name: p.name,
+        article: p.article || "",
+        barcodes: p.barcodes || [],
+        barcode: firstBarcode(p) || barcode,
+        unit: extractProductUnit(p),
+        price: extractProductPrice(p),
+        quantity: p.quantity ?? 0,
+        stockDetails: p.stockDetails || null,
+        replacements: p.replacements || [],
+      }));
+    }
+  }
+
+  return [];
+}
+
+/**
+ * Modal dialog "Подбор номенклатуры" matching 1C screenshot 3:
+ * - Top basket of selected items with Quantity editing & "Перенести в документ", "Очистить", "Показать в списке", "свернуть"
+ * - Filters block ("Остатки", "Цены") with UI Kit selects
+ * - Command bar ("Создать", barcode lookup, search input)
+ * - Live nomenclature stock table (Наименование, Артикул, Остаток О/З, Поступление О/З, Штрихкод, Цена) with infinite scroll
+ */
+function createNomenclaturePickerModal({ onTransfer, onBarcodeRequest }) {
+  const dialog = document.createElement("dialog");
+  dialog.className = "lp-picker-dialog";
+  dialog.setAttribute("aria-label", "Подбор номенклатуры");
+
+  const incomingPopover = createIncomingPopover(document.body, "lp-picker-incoming-popover", productCardButton, catalogueUrl);
+
+  let isOpen = false;
+  let basketCollapsed = false;
+  let basketItems = []; // { key, productId, name, article, unit, barcode, price, quantity, stock, stockDetails, replacements }
+  let selectedBasketKey = null;
+
+  let stockRows = [];
+  let selectedStockId = null;
+  let nextCursor = null;
+  let hasMore = false;
+  let loading = false;
+  let fetchController = null;
+  let searchTimer = null;
+
+  let availabilityEnabled = true;
+  let availabilityValue = "all";
+  let priceEnabled = true;
+  let priceTypeValue = "";
+  let cachedPriceTypes = [];
+  let currentQuery = "";
+
+  // Header
+  const header = node("header", undefined, "lp-picker__header");
+  const titleEl = node("h2", "Подбор номенклатуры", "lp-picker__title");
+  const closeBtn = createFormCloseButton({
+    title: "Закрыть подбор",
+    ariaLabel: "Закрыть подбор номенклатуры",
+    onClick: () => close(),
+  });
+  header.append(titleEl, closeBtn);
+
+  const body = node("div", undefined, "lp-picker__body");
+
+  // --- 1. Top basket ---
+  const basketWrap = node("div", undefined, "lp-basket");
+  const basketScroll = node("div", undefined, "lp-basket__scroll");
+  const basketTable = node("table", undefined, "lp-basket__table");
+  basketTable.innerHTML = `
+    <colgroup>
+      <col style="width: auto">
+      <col style="width: 130px">
+      <col style="width: 94px">
+      <col style="width: 68px">
+      <col style="width: 98px">
+      <col style="width: 36px">
+    </colgroup>
+    <thead>
+      <tr>
+        <th>Номенклатура</th>
+        <th>Артикул</th>
+        <th style="text-align:right">Количество</th>
+        <th style="text-align:center">Ед.</th>
+        <th style="text-align:right">Цена</th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody></tbody>
+  `;
+  const basketTbody = basketTable.querySelector("tbody");
+  basketScroll.append(basketTable);
+
+  const basketBar = node("div", undefined, "lp-basket__bar");
+  const basketActions = node("div", undefined, "lp-basket__actions");
+  const transferBtn = createTableActionButton({
+    label: "Перенести в документ",
+    variant: "primary",
+    onClick: () => {
+      if (!basketItems.length) return;
+      onTransfer(basketItems.map((item) => ({ ...item })));
+      basketItems = [];
+      selectedBasketKey = null;
+      renderBasket();
+      close();
+    },
+  });
+  const clearBasketBtn = createTableActionButton({
+    label: "Очистить",
+    variant: "outline",
+    onClick: () => {
+      basketItems = [];
+      selectedBasketKey = null;
+      renderBasket();
+      syncListBasketMarks();
+    },
+  });
+  const showInListBtn = createTableActionButton({
+    label: "Показать в списке",
+    variant: "outline",
+    onClick: () => {
+      const item = basketItems.find((b) => b.key === selectedBasketKey) || basketItems[0];
+      if (!item) return;
+      const existingTr = listTbody.querySelector(`tr[data-product-id="${CSS.escape(item.productId)}"]`);
+      if (existingTr) {
+        selectedStockId = item.productId;
+        syncListSelection();
+        existingTr.scrollIntoView({ block: "center" });
+        return;
+      }
+      // Search for it in the list
+      const term = item.article || item.name;
+      if (term) {
+        searchCtrl.setValue(term);
+        currentQuery = term;
+        void loadStockPage({ reset: true });
+      }
+    },
+  });
+  basketActions.append(transferBtn, clearBasketBtn, showInListBtn);
+
+  const basketMeta = node("div", undefined, "lp-basket__meta");
+  const basketSummary = node("span", "0 на сумму 0,00");
+  const toggleBasketBtn = node("button", "свернуть", "lp-basket__toggle");
+  toggleBasketBtn.type = "button";
+  toggleBasketBtn.addEventListener("click", () => {
+    basketCollapsed = !basketCollapsed;
+    basketWrap.classList.toggle("is-collapsed", basketCollapsed);
+    toggleBasketBtn.textContent = basketCollapsed ? "развернуть" : "свернуть";
+  });
+  basketMeta.append(basketSummary, toggleBasketBtn);
+  basketBar.append(basketActions, basketMeta);
+  basketWrap.append(basketScroll, basketBar);
+
+  // --- 2. Filters block (1C style) ---
+  const filtersDetails = document.createElement("details");
+  filtersDetails.className = "lp-picker-filters";
+  filtersDetails.open = true;
+  const filtersSummary = node("summary", "▾ Фильтры", "lp-picker-filters__summary");
+  filtersDetails.addEventListener("toggle", () => {
+    filtersSummary.textContent = filtersDetails.open ? "▾ Фильтры" : "▸ Фильтры";
+  });
+
+  const filtersRow = node("div", undefined, "lp-picker-filters__row");
+
+  // Availability filter
+  const availWrap = node("label", undefined, "lp-picker-filter-item");
+  const availCheck = document.createElement("input");
+  availCheck.type = "checkbox";
+  availCheck.className = "lp-check-input";
+  availCheck.checked = availabilityEnabled;
+  const availSelect = createUiKitSelect({
+    ariaLabel: "Фильтр по остаткам",
+    options: availabilityOptions,
+    value: availabilityValue,
+    onChange: (val) => {
+      availabilityValue = val;
+      if (availabilityEnabled) void loadStockPage({ reset: true });
+    },
+  });
+  availCheck.addEventListener("change", () => {
+    availabilityEnabled = availCheck.checked;
+    availSelect.setDisabled(!availabilityEnabled);
+    void loadStockPage({ reset: true });
+  });
+  availWrap.append(availCheck, node("span", "Остатки"), availSelect.el);
+
+  // Prices filter
+  const priceWrap = node("label", undefined, "lp-picker-filter-item");
+  const priceCheck = document.createElement("input");
+  priceCheck.type = "checkbox";
+  priceCheck.className = "lp-check-input";
+  priceCheck.checked = priceEnabled;
+  const priceTypeSelect = createUiKitSelect({
+    ariaLabel: "Вид цен",
+    options: [{ value: "", label: "Розничная (по умолчанию)" }],
+    value: "",
+    onChange: (val) => {
+      priceTypeValue = val;
+      if (priceEnabled) void loadStockPage({ reset: true });
+    },
+  });
+  priceCheck.addEventListener("change", () => {
+    priceEnabled = priceCheck.checked;
+    priceTypeSelect.setDisabled(!priceEnabled);
+    syncPickerPriceColumn();
+    void loadStockPage({ reset: true });
+  });
+  priceWrap.append(priceCheck, node("span", "Цены"), priceTypeSelect.el);
+
+  filtersRow.append(availWrap, priceWrap);
+  filtersDetails.append(filtersSummary, filtersRow);
+
+  // --- 3. Picker list toolbar & table ---
+  const listWrap = node("div", undefined, "lp-picker__list-wrap");
+
+  const createBtn = createTableActionButton({
+    label: "Создать",
+    icon: ICONS.plus,
+    title: "Создать новый товар в 1С",
+    onClick: () => {
+      openCreateNomenclatureDialog({
+        initialQuery: currentQuery,
+        trigger: createBtn,
+        onCreated: (created) => {
+          if (!created?.id) return;
+          addToBasket({
+            id: created.id,
+            name: created.name,
+            article: created.article || "",
+            barcodes: created.barcode ? [created.barcode] : [],
+            unit: created.unit || "шт",
+            price: created.price ?? null,
+            quantity: 0,
+          });
+          void loadStockPage({ reset: true });
+        },
+      });
+    },
+  });
+
+  const pickerBarcodeBtn = createTableActionButton({
+    icon: ICONS.barcode,
+    iconOnly: true,
+    title: "Найти по штрихкоду (F7)",
+    ariaLabel: "Найти по штрихкоду",
+    onClick: () => {
+      onBarcodeRequest?.({
+        onFound: (product) => {
+          addToBasket(product);
+        },
+      });
+    },
+  });
+
+  const searchCtrl = createToolbarSearch({
+    placeholder: "Поиск: введите строку и нажмите Enter",
+    ariaLabel: "Поиск номенклатуры",
+    className: "lp-picker__search-wrap",
+    onInput: (val) => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => {
+        currentQuery = val.trim();
+        void loadStockPage({ reset: true });
+      }, 240);
+    },
+    onClear: () => {
+      clearTimeout(searchTimer);
+      currentQuery = "";
+      void loadStockPage({ reset: true });
+    },
+  });
+  searchCtrl.input.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      clearTimeout(searchTimer);
+      currentQuery = searchCtrl.input.value.trim();
+      void loadStockPage({ reset: true });
+    }
+  });
+
+  const pickerToolbar = createTableToolbar({
+    left: [createBtn, pickerBarcodeBtn],
+    right: [searchCtrl.el],
+  });
+
+  const listScroll = node("div", undefined, "lp-picker__scroll");
+  const listTable = node("table", undefined, "lp-picker__table");
+  listTable.innerHTML = `
+    <colgroup>
+      <col style="width: auto">
+      <col style="width: 145px">
+      <col style="width: 96px">
+      <col style="width: 96px">
+      <col style="width: 148px">
+      <col data-picker-price-col style="width: 98px">
+    </colgroup>
+    <thead>
+      <tr>
+        <th>Наименование</th>
+        <th>Артикул</th>
+        <th style="text-align:center">Остаток<div class="lp-picker__subhead"><span>О</span><span>З</span></div></th>
+        <th style="text-align:center">Поступление<div class="lp-picker__subhead"><span>О</span><span>З</span></div></th>
+        <th>Штрихкод</th>
+        <th data-picker-price-th style="text-align:right">Цена</th>
+      </tr>
+    </thead>
+    <tbody></tbody>
+  `;
+  const listTbody = listTable.querySelector("tbody");
+  const priceColEl = listTable.querySelector("col[data-picker-price-col]");
+  const priceThEl = listTable.querySelector("th[data-picker-price-th]");
+  const sentinel = node("div");
+  sentinel.style.height = "1px";
+  listScroll.append(listTable, sentinel);
+
+  listWrap.append(pickerToolbar.el, listScroll);
+
+  // Picker footer with status + 1C list nav cluster
+  const pickerFooter = node("div", undefined, "lp-picker__footer");
+  const pickerStatus = node("span", "Двойной клик или Enter добавляет товар в корзину сверху.", "lp-picker__status");
+  const pickerNav = createListNavCluster({
+    onTop: () => {
+      if (!stockRows.length) return;
+      selectedStockId = stockRows[0].id;
+      syncListSelection();
+      listScroll.scrollTop = 0;
+    },
+    onUp: () => moveStockSelection(-1),
+    onDown: () => moveStockSelection(1),
+    onEnd: () => {
+      if (!stockRows.length) return;
+      selectedStockId = stockRows[stockRows.length - 1].id;
+      syncListSelection();
+      listScroll.scrollTop = listScroll.scrollHeight;
+    },
+  });
+  pickerFooter.append(pickerStatus, pickerNav.el);
+
+  body.append(basketWrap, filtersDetails, listWrap, pickerFooter);
+  dialog.append(header, body);
+  document.body.append(dialog);
+
+  const syncPickerPriceColumn = () => {
+    if (priceColEl) priceColEl.style.display = priceEnabled ? "" : "none";
+    if (priceThEl) priceThEl.hidden = !priceEnabled;
+    for (const td of listTbody.querySelectorAll("td[data-picker-price-td]")) {
+      td.hidden = !priceEnabled;
+    }
+  };
+
+  const renderBasket = () => {
+    basketTbody.replaceChildren();
+    let totalQty = 0;
+    let totalSum = 0;
+    for (const item of basketItems) {
+      totalQty += Number(item.quantity) || 0;
+      if (item.price !== null && Number.isFinite(Number(item.price))) {
+        totalSum += (Number(item.quantity) || 0) * Number(item.price);
+      }
+      const tr = document.createElement("tr");
+      tr.dataset.basketKey = item.key;
+      if (item.key === selectedBasketKey) tr.classList.add("is-selected");
+
+      const tdName = node("td", item.name);
+      tdName.title = item.name;
+      const tdArt = node("td", item.article || "");
+      tdArt.title = item.article || "";
+
+      const tdQty = node("td");
+      tdQty.style.textAlign = "right";
+      const qtyInput = document.createElement("input");
+      qtyInput.type = "number";
+      qtyInput.min = "1";
+      qtyInput.step = "1";
+      qtyInput.value = String(item.quantity);
+      qtyInput.className = "lp-basket__qty-input";
+      qtyInput.dataset.basketQty = item.key;
+      qtyInput.setAttribute("aria-label", `Количество: ${item.name}`);
+      tdQty.append(qtyInput);
+
+      const tdUnit = node("td", item.unit || "шт");
+      tdUnit.style.textAlign = "center";
+
+      const tdPrice = node("td", formatPriceCell(item.price) || "—");
+      tdPrice.style.textAlign = "right";
+
+      const tdDel = node("td");
+      tdDel.style.textAlign = "center";
+      const delBtn = node("button", "×", "lp-basket__remove");
+      delBtn.type = "button";
+      delBtn.dataset.basketRemove = item.key;
+      delBtn.title = "Убрать из подбора";
+      delBtn.setAttribute("aria-label", `Убрать ${item.name}`);
+      tdDel.append(delBtn);
+
+      tr.append(tdName, tdArt, tdQty, tdUnit, tdPrice, tdDel);
+      basketTbody.append(tr);
+    }
+
+    if (!basketItems.length) {
+      const tr = document.createElement("tr");
+      const td = node("td", "Двойным кликом по товару ниже добавьте позиции в подбор", "lp-cell-missing");
+      td.colSpan = 6;
+      td.style.textAlign = "center";
+      td.style.padding = "24px 10px";
+      tr.append(td);
+      basketTbody.append(tr);
+    }
+
+    transferBtn.disabled = basketItems.length === 0;
+    clearBasketBtn.disabled = basketItems.length === 0;
+    showInListBtn.disabled = basketItems.length === 0;
+    basketSummary.textContent = `${qtyFmt.format(totalQty)} на сумму ${money.format(totalSum)}`;
+  };
+
+  const syncListBasketMarks = () => {
+    const ids = new Set(basketItems.map((i) => i.productId));
+    for (const tr of listTbody.querySelectorAll("tr[data-product-id]")) {
+      tr.classList.toggle("is-in-basket", ids.has(tr.dataset.productId));
+    }
+  };
+
+  const addToBasket = (product, qtyDelta = 1) => {
+    if (!product) return;
+    const key = product.id || `${product.name}::${product.article || ""}`;
+    const existing = basketItems.find((b) => b.key === key);
+    if (existing) {
+      existing.quantity = Math.max(1, (Number(existing.quantity) || 0) + qtyDelta);
+      selectedBasketKey = existing.key;
+    } else {
+      const item = {
+        key,
+        productId: product.id || "",
+        name: product.name || "",
+        article: product.article || "",
+        unit: extractProductUnit(product),
+        barcode: firstBarcode(product),
+        price: extractProductPrice(product),
+        quantity: Math.max(1, qtyDelta),
+        stock: Number.isFinite(Number(product.quantity)) ? Number(product.quantity) : null,
+        stockDetails: product.stockDetails || null,
+        replacements: product.replacements || [],
+      };
+      basketItems.push(item);
+      selectedBasketKey = item.key;
+    }
+    renderBasket();
+    syncListBasketMarks();
+    const tr = basketTbody.querySelector(`tr[data-basket-key="${CSS.escape(selectedBasketKey)}"]`);
+    tr?.scrollIntoView({ block: "nearest" });
+  };
+
+  basketTbody.addEventListener("click", (event) => {
+    const removeBtn = event.target.closest("[data-basket-remove]");
+    if (removeBtn) {
+      const key = removeBtn.dataset.basketRemove;
+      basketItems = basketItems.filter((b) => b.key !== key);
+      if (selectedBasketKey === key) selectedBasketKey = basketItems[0]?.key || null;
+      renderBasket();
+      syncListBasketMarks();
+      return;
+    }
+    const tr = event.target.closest("tr[data-basket-key]");
+    if (tr) {
+      selectedBasketKey = tr.dataset.basketKey;
+      for (const row of basketTbody.querySelectorAll("tr[data-basket-key]")) {
+        row.classList.toggle("is-selected", row.dataset.basketKey === selectedBasketKey);
+      }
+    }
+  });
+
+  basketTbody.addEventListener("input", (event) => {
+    const input = event.target.closest("[data-basket-qty]");
+    if (!input) return;
+    const item = basketItems.find((b) => b.key === input.dataset.basketQty);
+    if (!item) return;
+    const parsed = parsePositiveIntOrZero(input.value);
+    if (parsed !== null && parsed > 0) {
+      item.quantity = parsed;
+      let totalQty = 0;
+      let totalSum = 0;
+      for (const b of basketItems) {
+        totalQty += Number(b.quantity) || 0;
+        if (b.price !== null && Number.isFinite(Number(b.price))) {
+          totalSum += (Number(b.quantity) || 0) * Number(b.price);
+        }
+      }
+      basketSummary.textContent = `${qtyFmt.format(totalQty)} на сумму ${money.format(totalSum)}`;
+    }
+  });
+
+  const syncListSelection = () => {
+    for (const tr of listTbody.querySelectorAll("tr[data-product-id]")) {
+      tr.classList.toggle("is-selected", tr.dataset.productId === selectedStockId);
+    }
+  };
+
+  const moveStockSelection = (delta) => {
+    if (!stockRows.length) return;
+    const idx = stockRows.findIndex((p) => p.id === selectedStockId);
+    const nextIdx = idx < 0
+      ? (delta > 0 ? 0 : stockRows.length - 1)
+      : Math.max(0, Math.min(stockRows.length - 1, idx + delta));
+    selectedStockId = stockRows[nextIdx].id;
+    syncListSelection();
+    const tr = listTbody.querySelector(`tr[data-product-id="${CSS.escape(selectedStockId)}"]`);
+    tr?.scrollIntoView({ block: "nearest" });
+  };
+
+  const createStockRowEl = (product) => {
+    const tr = document.createElement("tr");
+    tr.dataset.productId = product.id;
+    if (product.id === selectedStockId) tr.classList.add("is-selected");
+    if (basketItems.some((b) => b.productId === product.id)) tr.classList.add("is-in-basket");
+
+    // Наименование
+    const tdName = node("td");
+    tdName.title = product.name;
+    const nameWrap = node("span", undefined, "lp-picker__name-cell");
+    nameWrap.append(svgIcon(ICONS.box, "lp-picker__name-icon"), node("span", product.name, "lp-picker__name-text"));
+    tdName.append(nameWrap);
+
+    // Артикул
+    const tdArt = node("td", product.article || "");
+    tdArt.title = product.article || "";
+
+    // Остаток О | З
+    const tdStock = node("td");
+    tdStock.style.textAlign = "center";
+    if (product.stockDetails) {
+      tdStock.append(stockQuantity(product, product.quantity, incomingPopover, catalogueUrl(product)));
+    } else {
+      const pair = node("div", undefined, "lp-picker__pair");
+      const orig = node("span", product.quantity > 0 ? qtyFmt.format(product.quantity) : "");
+      if (product.quantity > 0) orig.className = "lp-stock-orig";
+      pair.append(orig, node("span", ""));
+      tdStock.append(pair);
+    }
+    applyStockIndication(tdStock, product, product.quantity);
+
+    // Поступление О | З
+    const tdInc = node("td");
+    tdInc.style.textAlign = "center";
+    const incPair = node("div", undefined, "lp-picker__pair");
+    const incOrig = Number(product.incoming?.original) || 0;
+    const incRepl = Number(product.incoming?.replacement) || 0;
+    incPair.append(
+      node("span", incOrig > 0 ? qtyFmt.format(incOrig) : ""),
+      node("span", incRepl > 0 ? qtyFmt.format(incRepl) : ""),
+    );
+    tdInc.append(incPair);
+
+    // Штрихкод
+    const bc = firstBarcode(product);
+    const tdBc = node("td", bc);
+    tdBc.title = bc;
+
+    // Цена
+    const tdPrice = node("td", formatPriceCell(extractProductPrice(product)) || "—");
+    tdPrice.dataset.pickerPriceTd = "1";
+    tdPrice.style.textAlign = "right";
+    tdPrice.hidden = !priceEnabled;
+
+    tr.append(tdName, tdArt, tdStock, tdInc, tdBc, tdPrice);
+    return tr;
+  };
+
+  const renderStockRows = (append = false, newItems = []) => {
+    if (!append) {
+      listTbody.replaceChildren();
+      if (!stockRows.length && !loading) {
+        const tr = document.createElement("tr");
+        const td = node("td", "Товары не найдены.", "lp-cell-missing");
+        td.colSpan = priceEnabled ? 6 : 5;
+        td.style.textAlign = "center";
+        td.style.padding = "28px 12px";
+        tr.append(td);
+        listTbody.append(tr);
+        return;
+      }
+    }
+    const fragment = document.createDocumentFragment();
+    for (const product of (append ? newItems : stockRows)) {
+      fragment.append(createStockRowEl(product));
+    }
+    listTbody.append(fragment);
+  };
+
+  const populatePriceTypes = (list) => {
+    if (!Array.isArray(list) || !list.length) return false;
+    cachedPriceTypes = list;
+    const retail = list.find((pt) => /розничн/iu.test(pt.name) && !/безнал/iu.test(pt.name))
+      || list.find((pt) => /розничн/iu.test(pt.name))
+      || list[0];
+    const prevValue = priceTypeValue;
+    if (!priceTypeValue && retail?.id) {
+      priceTypeValue = retail.id;
+    }
+    priceTypeSelect.setOptions(list.map((pt) => ({ value: pt.id, label: pt.name })));
+    priceTypeSelect.setValue(priceTypeValue || list[0].id);
+    return Boolean(!prevValue && priceTypeValue);
+  };
+
+  const loadStockPage = async ({ reset = false } = {}) => {
+    if (!isOpen) return;
+    if (reset) {
+      fetchController?.abort();
+      nextCursor = null;
+      hasMore = false;
+      stockRows = [];
+    } else if (loading || !hasMore || !nextCursor) {
+      return;
+    }
+
+    const controller = new AbortController();
+    fetchController = controller;
+    loading = true;
+    pickerStatus.dataset.tone = "";
+    pickerStatus.textContent = reset ? "Загрузка номенклатуры из 1С…" : "Подгрузка следующей страницы…";
+
+    try {
+      const params = new URLSearchParams();
+      params.set("details", "1");
+      params.set("inventory", "1");
+      params.set("availability", availabilityEnabled ? availabilityValue : "all");
+      if (priceEnabled && priceTypeValue) params.set("priceType", priceTypeValue);
+      if (currentQuery) params.set("q", currentQuery);
+      if (!reset && nextCursor) params.set("after", nextCursor);
+
+      const res = await fetch(`/api/nomenclature/stock?${params.toString()}`, {
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      const payload = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(payload?.message || `Ошибка загрузки номенклатуры (HTTP ${res.status}).`);
+      }
+      if (controller.signal.aborted) return;
+
+      let discoveredPriceType = false;
+      if (Array.isArray(payload?.priceTypes) && payload.priceTypes.length > 0 && !cachedPriceTypes.length) {
+        discoveredPriceType = populatePriceTypes(payload.priceTypes);
+      }
+
+      const incoming = Array.isArray(payload?.products) ? payload.products : [];
+      if (reset) {
+        stockRows = incoming;
+        selectedStockId = incoming[0]?.id || null;
+        // Sync prices into already-added basket items if prices just arrived
+        if (basketItems.length > 0) {
+          let basketUpdated = false;
+          for (const b of basketItems) {
+            if (b.price === null) {
+              const match = stockRows.find((p) => p.id === b.productId);
+              const p = match ? extractProductPrice(match) : null;
+              if (p !== null) { b.price = p; basketUpdated = true; }
+            }
+          }
+          if (basketUpdated) renderBasket();
+        }
+        renderStockRows(false);
+        listScroll.scrollTop = 0;
+      } else {
+        const seen = new Set(stockRows.map((p) => p.id));
+        const fresh = incoming.filter((p) => !seen.has(p.id));
+        stockRows.push(...fresh);
+        renderStockRows(true, fresh);
+      }
+
+      hasMore = Boolean(payload?.hasMore);
+      nextCursor = payload?.nextCursor || null;
+
+      const totalHint = typeof payload?.totalCount === "number"
+        ? `Показано ${stockRows.length} из ${payload.totalCount}`
+        : `Загружено: ${stockRows.length}${hasMore ? "+" : ""}`;
+      pickerStatus.textContent = `${totalHint} · Двойной клик или Enter — добавить в подбор`;
+
+      if (discoveredPriceType && priceEnabled && reset && stockRows.length > 0 && stockRows.every((p) => p.price === undefined)) {
+        loading = false;
+        void loadStockPage({ reset: true });
+        return;
+      }
+    } catch (err) {
+      if (err?.name === "AbortError") return;
+      pickerStatus.dataset.tone = "error";
+      pickerStatus.textContent = err instanceof Error ? err.message : "Не удалось загрузить номенклатуру.";
+      if (reset) renderStockRows(false);
+    } finally {
+      if (fetchController === controller) {
+        loading = false;
+      }
+    }
+  };
+
+  // Delegated clicks & double-click in picker list
+  listTbody.addEventListener("click", (event) => {
+    if (event.target.closest("button, a")) return;
+    const tr = event.target.closest("tr[data-product-id]");
+    if (!tr) return;
+    selectedStockId = tr.dataset.productId;
+    syncListSelection();
+  });
+
+  listTbody.addEventListener("dblclick", (event) => {
+    if (event.target.closest("button, a")) return;
+    const tr = event.target.closest("tr[data-product-id]");
+    if (!tr) return;
+    window.getSelection?.()?.removeAllRanges?.();
+    const product = stockRows.find((p) => p.id === tr.dataset.productId);
+    if (product) addToBasket(product, 1);
+  });
+
+  // Infinite scroll inside picker list
+  const observer = new IntersectionObserver((entries) => {
+    if (entries.some((e) => e.isIntersecting) && isOpen && hasMore && !loading) {
+      void loadStockPage({ reset: false });
+    }
+  }, { root: listScroll, rootMargin: "420px 0px" });
+  observer.observe(sentinel);
+
+  // Keyboard navigation inside picker dialog
+  dialog.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      close();
+      return;
+    }
+    if (event.key === "F7") {
+      event.preventDefault();
+      pickerBarcodeBtn.click();
+      return;
+    }
+    const target = event.target;
+    const inInput = target instanceof Element && (target.tagName === "INPUT" || target.tagName === "TEXTAREA");
+    if (inInput) return;
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      moveStockSelection(1);
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      moveStockSelection(-1);
+    } else if (event.key === "Enter" && selectedStockId) {
+      event.preventDefault();
+      const product = stockRows.find((p) => p.id === selectedStockId);
+      if (product) addToBasket(product, 1);
+    }
+  });
+
+  const open = () => {
+    if (isOpen) return;
+    isOpen = true;
+    renderBasket();
+    syncPickerPriceColumn();
+    if (!dialog.open) dialog.showModal();
+    searchCtrl.input.focus();
+    if (!stockRows.length) {
+      void loadStockPage({ reset: true });
+    }
+  };
+
+  const close = () => {
+    if (!isOpen) return;
+    isOpen = false;
+    fetchController?.abort();
+    incomingPopover.close();
+    if (dialog.open) dialog.close();
+  };
+
+  dialog.addEventListener("close", () => {
+    isOpen = false;
+    fetchController?.abort();
+    incomingPopover.close();
+  });
+
+  return {
+    dialog,
+    open,
+    close,
+    isOpen: () => isOpen,
+    addToBasket,
+  };
+}
+
+/**
+ * Compact 1C UI Kit dialog for manual barcode input ("Поиск по штрихкоду", F7)
+ */
+function createBarcodeInputDialog({ onSubmitBarcode }) {
+  const dialog = document.createElement("dialog");
+  dialog.className = "lp-barcode-dialog";
+  dialog.setAttribute("aria-label", "Поиск по штрихкоду");
+
+  const head = node("div", undefined, "lp-barcode-dialog__head");
+  head.append(node("h3", "Поиск по штрихкоду"));
+  const closeBtn = createFormCloseButton({
+    title: "Закрыть",
+    ariaLabel: "Закрыть диалог штрихкода",
+    onClick: () => dialog.close(),
+  });
+  head.append(closeBtn);
+
+  const form = document.createElement("form");
+  form.noValidate = true;
+
+  const body = node("div", undefined, "lp-barcode-dialog__body");
+  const field = node("label", undefined, "dg-field");
+  field.append(node("span", "Штрихкод или артикул товара", "dg-field__label"));
+  const input = document.createElement("input");
+  input.type = "text";
+  input.className = "dg-input";
+  input.placeholder = "Отсканируйте или введите штрихкод…";
+  input.autocomplete = "off";
+  field.append(input);
+
+  const errEl = node("p", "", "lp-barcode-dialog__error");
+  errEl.hidden = true;
+  errEl.setAttribute("role", "alert");
+
+  body.append(field, errEl);
+
+  const foot = node("div", undefined, "lp-barcode-dialog__foot");
+  const cancelBtn = createTableActionButton({
+    label: "Отмена",
+    variant: "outline",
+    onClick: () => dialog.close(),
+  });
+  const submitBtn = createTableActionButton({
+    label: "Найти и добавить",
+    variant: "primary",
+  });
+  submitBtn.type = "submit";
+  foot.append(cancelBtn, submitBtn);
+
+  form.append(body, foot);
+  dialog.append(head, form);
+  document.body.append(dialog);
+
+  let currentOnFound = null;
+  let busy = false;
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (busy) return;
+    const code = normalizeScannedBarcode(input.value);
+    if (!code) {
+      errEl.textContent = "Введите штрихкод.";
+      errEl.hidden = false;
+      input.focus();
+      return;
+    }
+    busy = true;
+    submitBtn.disabled = true;
+    errEl.hidden = true;
+    try {
+      const ok = await onSubmitBarcode(code, { onFound: currentOnFound });
+      if (ok) {
+        input.value = "";
+        dialog.close();
+      } else {
+        errEl.textContent = `Товар со штрихкодом «${code}» не найден.`;
+        errEl.hidden = false;
+        input.select();
+      }
+    } catch (err) {
+      errEl.textContent = err instanceof Error ? err.message : "Ошибка поиска по штрихкоду.";
+      errEl.hidden = false;
+      input.select();
+    } finally {
+      busy = false;
+      submitBtn.disabled = false;
+    }
+  });
+
+  const open = ({ onFound = null } = {}) => {
+    currentOnFound = onFound;
+    errEl.hidden = true;
+    input.value = "";
+    if (!dialog.open) dialog.showModal();
+    input.focus();
+  };
+
+  return {
+    dialog,
+    open,
+    isOpen: () => dialog.open,
+  };
+}
+
+export function bootstrapLabelPrinting(section, { onClose } = {}) {
+  if (!section) {
+    return { setActive() {}, addProducts() {} };
+  }
+
+  let active = false;
+  let rows = []; // { uid, selected, productId, name, article, unit, barcode, price, template, quantity, party, series, stock, stockDetails, replacements }
+  let nextUid = 1;
+  let searchFilter = "";
+  let sortKey = "";
+  let sortDir = "asc";
+  let colPrefs = loadColPrefs();
+
+  const selectedUids = new Set();
+  let anchorUid = null;
+  let lastScanCode = "";
+  let lastScanAt = 0;
+  let activeLookupController = null;
+
+  const ctxMenu = createContextMenu();
+  document.body.append(ctxMenu.el);
+  const stockPopover = createIncomingPopover(document.body, "lp-stock-popover", productCardButton, catalogueUrl);
+
+  // Load global admin defaults once (no extra requests on subsequent opens)
+  void loadGlobalFormLayoutsOnce();
+
+  // --- Root Shell ---
+  const shell = node("div", undefined, "lp-shell dg-doc-section");
+
+  // --- 1. Top Form Bar (Title + "Ещё ▾" + Close "×") ---
+  const topbar = node("div", undefined, "lp-topbar");
+  const topbarLeft = node("div", undefined, "lp-topbar__left");
+  const topbarTitle = node("h2", "Печать этикеток и ценников", "lp-topbar__title");
+  const mockupBadge = node("span", "Макет печати", "lp-topbar__badge");
+  mockupBadge.title = "Подбор, сканирование и редактирование списка работают с 1С. Печать на принтере будет подключена на следующем этапе.";
+  topbarLeft.append(topbarTitle, mockupBadge);
+
+  const topbarRight = node("div", undefined, "lp-topbar__right");
+
+  const openColumnsDialog = () => {
+    const globalDef = getCachedGlobalFormLayout(FORM_KEY);
+    const personalWidths = loadDgWidths(TABLE_ID);
+    const personalStretch = loadDgStretch(TABLE_ID);
+    const mergedWidths = { ...(globalDef?.widths || {}), ...personalWidths };
+    const mergedStretch = { ...(globalDef?.stretch || {}), ...personalStretch };
+    for (const c of ALL_COLUMNS) {
+      if (typeof mergedStretch[c.key] !== "boolean") mergedStretch[c.key] = Boolean(c.defaultStretch);
+    }
+
+    const prefs = loadColPrefs();
+    const order = [...prefs.order.filter((k) => COL_BY_KEY.has(k))];
+    for (const c of ALL_COLUMNS) if (!order.includes(c.key)) order.push(c.key);
+
+    const initialPrefsRaw = (() => {
+      try { return localStorage.getItem(userPrefsStorageKey()); } catch { return null; }
+    })();
+    const initialWidths = { ...personalWidths };
+    const initialStretch = { ...personalStretch };
+
+    const applySnapshot = (next, { scope = "self" } = {}) => {
+      if (scope === "all") {
+        saveColPrefs(null);
+        saveDgWidths(TABLE_ID, {});
+        saveDgStretch(TABLE_ID, {});
+      } else {
+        saveColPrefs({ order: next.order, hidden: next.hidden, labels: next.labels || {} });
+        const nextW = {};
+        const nextS = {};
+        for (const c of ALL_COLUMNS) {
+          if (next.widths && next.widths[c.key]) nextW[c.key] = next.widths[c.key];
+          if (next.stretch && typeof next.stretch[c.key] === "boolean") nextS[c.key] = next.stretch[c.key];
+        }
+        saveDgWidths(TABLE_ID, nextW);
+        saveDgStretch(TABLE_ID, nextS);
+      }
+      colPrefs = loadColPrefs();
+      renderTable();
+    };
+
+    const toDialogItem = (c) => ({
+      id: c.key,
+      name: c.label,
+      width: c.defaultWidth,
+    });
+
+    openColumnOrderDialog({
+      title: "Настройка формы — Печать этикеток и ценников",
+      formKey: FORM_KEY,
+      items: order.map((k) => toDialogItem(COL_BY_KEY.get(k))),
+      defaultItems: ALL_COLUMNS.map(toDialogItem),
+      hiddenIds: prefs.hidden,
+      defaultHiddenIds: DEFAULT_HIDDEN,
+      widths: mergedWidths,
+      labels: prefs.labels || {},
+      stretch: mergedStretch,
+      onPreview: (next) => applySnapshot(next, { scope: "self" }),
+      onCancel: () => {
+        try {
+          if (initialPrefsRaw === null) localStorage.removeItem(userPrefsStorageKey());
+          else localStorage.setItem(userPrefsStorageKey(), initialPrefsRaw);
+        } catch { /* ignore */ }
+        saveDgWidths(TABLE_ID, initialWidths);
+        saveDgStretch(TABLE_ID, initialStretch);
+        colPrefs = loadColPrefs();
+        renderTable();
+      },
+      onApply: (next, opts) => applySnapshot(next, opts),
+    });
+  };
+
+  const moreMenu = createMoreMenuButton({
+    id: "lp-more-menu-btn",
+    title: "Ещё (настройка формы и действия)",
+    items: [
+      {
+        label: "Изменить форму",
+        icon: ICONS.columns,
+        onClick: () => openColumnsDialog(),
+      },
+      {
+        label: "Очистить таблицу",
+        icon: ICONS.trash,
+        danger: true,
+        disabled: () => rows.length === 0,
+        onClick: async () => {
+          if (!rows.length) return;
+          const ok = await dgConfirmDialog({
+            title: "Очистить список товаров?",
+            text: `Удалить все строки (${rows.length}) из таблицы печати этикеток и ценников?`,
+            confirmLabel: "Очистить",
+            cancelLabel: "Отмена",
+            danger: true,
+          });
+          if (!ok) return;
+          rows = [];
+          selectedUids.clear();
+          anchorUid = null;
+          renderTable();
+          hideBanner();
+        },
+      },
+    ],
+  });
+
+  const formCloseBtn = createFormCloseButton({
+    id: "lp-close-btn",
+    title: "Закрыть форму",
+    ariaLabel: "Закрыть форму «Печать этикеток и ценников»",
+    onClick: async () => {
+      if (rows.length > 0) {
+        const ok = await dgConfirmDialog({
+          title: "Закрыть форму печати?",
+          text: `В списке есть добавленные товары (${rows.length}). Закрыть окно?`,
+          confirmLabel: "Закрыть",
+          cancelLabel: "Остаться",
+        });
+        if (!ok) return;
+      }
+      onClose?.();
+    },
+  });
+
+  topbarRight.append(moreMenu, formCloseBtn);
+  topbar.append(topbarLeft, topbarRight);
+
+  // --- Non-blocking info/warning banner ---
+  const banner = node("div", undefined, "lp-banner");
+  banner.hidden = true;
+  const bannerText = node("span");
+  const bannerClose = node("button", "×", "lp-banner__close");
+  bannerClose.type = "button";
+  bannerClose.setAttribute("aria-label", "Скрыть уведомление");
+  bannerClose.addEventListener("click", () => { banner.hidden = true; });
+  banner.append(bannerText, bannerClose);
+
+  let bannerTimer = null;
+  const showBanner = (text, tone = "info", autoHideMs = 4500) => {
+    clearTimeout(bannerTimer);
+    bannerText.textContent = text;
+    banner.dataset.tone = tone;
+    banner.hidden = false;
+    if (autoHideMs > 0) {
+      bannerTimer = setTimeout(() => { banner.hidden = true; }, autoHideMs);
+    }
+  };
+  const hideBanner = () => {
+    clearTimeout(bannerTimer);
+    banner.hidden = true;
+  };
+
+  // --- 2. Body: Table command bar (only red-highlighted controls) + Data Grid ---
+  const body = node("div", undefined, "lp-body");
+
+  const handlePrint = async () => {
+    const checked = rows.filter((r) => r.selected);
+    if (!checked.length) {
+      showBanner("Отметьте галочкой хотя бы один товар для печати.", "warn");
+      return;
+    }
+    // 1C extension logic АС_Печать: warn if any checked item has empty barcode
+    const withoutBarcode = checked.filter((r) => !String(r.barcode || "").trim());
+    if (withoutBarcode.length > 0) {
+      const proceed = await dgConfirmDialog({
+        title: "Печать этикеток и ценников",
+        text: "Для одного или нескольких выбранных товаров не указан штрихкод. Продолжить печать?",
+        confirmLabel: "Да",
+        cancelLabel: "Нет",
+      });
+      if (!proceed) return;
+    }
+
+    const totalLabels = checked.reduce((acc, r) => acc + Math.max(0, Number(r.quantity) || 0), 0);
+    await dgConfirmDialog({
+      title: "Печать на принтере (макет)",
+      text: `Готово к печати: позиций — ${checked.length}, всего этикеток/ценников — ${qtyFmt.format(totalLabels)}. Модуль прямой печати на принтере будет подключён на следующем этапе.`,
+      confirmLabel: "Понятно",
+      alertOnly: true,
+    });
+  };
+
+  const printBtn = createTableActionButton({
+    label: "Печать",
+    icon: ICONS.printer,
+    variant: "primary",
+    title: "Печать выбранных этикеток и ценников",
+    onClick: () => void handlePrint(),
+  });
+  printBtn.id = "lp-print-btn";
+
+  const pickGoodsBtn = createTableActionButton({
+    label: "Подобрать товары...",
+    icon: ICONS.box,
+    variant: "outline",
+    title: "Открыть подбор номенклатуры",
+    onClick: () => pickerModal.open(),
+  });
+  pickGoodsBtn.id = "lp-pick-goods-btn";
+
+  const barcodeBtn = createTableActionButton({
+    icon: ICONS.barcode,
+    iconOnly: true,
+    variant: "outline",
+    title: "Найти по штрихкоду (F7)",
+    ariaLabel: "Найти по штрихкоду",
+    onClick: () => barcodeDialog.open(),
+  });
+  barcodeBtn.id = "lp-barcode-btn";
+
+  const moveRows = (direction) => {
+    if (!selectedUids.size || rows.length < 2) return;
+    if (sortKey) {
+      sortKey = "";
+    }
+    const indices = rows
+      .map((r, i) => (selectedUids.has(r.uid) ? i : -1))
+      .filter((i) => i >= 0);
+    if (!indices.length) return;
+    if (direction < 0) {
+      if (indices[0] === 0) return;
+      for (const idx of indices) {
+        const tmp = rows[idx - 1];
+        rows[idx - 1] = rows[idx];
+        rows[idx] = tmp;
+      }
+    } else {
+      if (indices[indices.length - 1] === rows.length - 1) return;
+      for (let k = indices.length - 1; k >= 0; k -= 1) {
+        const idx = indices[k];
+        const tmp = rows[idx + 1];
+        rows[idx + 1] = rows[idx];
+        rows[idx] = tmp;
+      }
+    }
+    renderTable();
+  };
+
+  const moveUpBtn = createTableActionButton({
+    icon: ICONS.arrowUp,
+    iconOnly: true,
+    variant: "outline",
+    title: "Переместить вверх",
+    ariaLabel: "Переместить вверх",
+    onClick: () => moveRows(-1),
+  });
+  moveUpBtn.id = "lp-move-up-btn";
+
+  const moveDownBtn = createTableActionButton({
+    icon: ICONS.arrowDown,
+    iconOnly: true,
+    variant: "outline",
+    title: "Переместить вниз",
+    ariaLabel: "Переместить вниз",
+    onClick: () => moveRows(1),
+  });
+  moveDownBtn.id = "lp-move-down-btn";
+
+  // 1C extension: АС_ОтметитьВсе
+  const checkAllBtn = createTableActionButton({
+    icon: ICONS.checkAll,
+    iconOnly: true,
+    variant: "outline",
+    title: "Отметить все",
+    ariaLabel: "Отметить все",
+    onClick: () => {
+      if (!rows.length) return;
+      let checkedCount = 0;
+      for (const row of rows) {
+        row.selected = canSelectRowForPrint(row);
+        if (row.selected) checkedCount += 1;
+      }
+      renderTable();
+      if (checkedCount < rows.length) {
+        showBanner(`Отмечено ${checkedCount} из ${rows.length}. Строки с количеством 0 не могут быть выбраны.`, "warn");
+      }
+    },
+  });
+  checkAllBtn.id = "lp-check-all-btn";
+
+  // 1C extension: АС_СнятьВсеОтметки
+  const uncheckAllBtn = createTableActionButton({
+    icon: ICONS.uncheckAll,
+    iconOnly: true,
+    variant: "outline",
+    title: "Снять все отметки",
+    ariaLabel: "Снять все отметки",
+    onClick: () => {
+      if (!rows.length) return;
+      for (const row of rows) row.selected = false;
+      renderTable();
+    },
+  });
+  uncheckAllBtn.id = "lp-uncheck-all-btn";
+
+  const rowToolsGroup = node("div", undefined, "dg-btn-group");
+  rowToolsGroup.append(moveUpBtn, moveDownBtn, checkAllBtn, uncheckAllBtn);
+
+  const tableSearch = createToolbarSearch({
+    id: "lp-table-search",
+    placeholder: "Поиск в таблице…",
+    ariaLabel: "Поиск в таблице печати",
+    onInput: (val) => {
+      searchFilter = normalizeQuery(val);
+      renderTable();
+    },
+    onClear: () => {
+      searchFilter = "";
+      renderTable();
+    },
+  });
+
+  const toolbar = createTableToolbar({
+    left: [printBtn, pickGoodsBtn, barcodeBtn, rowToolsGroup],
+    right: [tableSearch.el],
+  });
+
+  const tableScroll = node("div", undefined, "dg-scroll dg-doc-scroll");
+  const tableEl = node("table", undefined, "dg-table dg-table--editor lp-table");
+  const thead = document.createElement("thead");
+  const tbody = document.createElement("tbody");
+  tableEl.append(thead, tbody);
+  tableScroll.append(tableEl);
+  body.append(toolbar.el, tableScroll);
+
+  // --- 3. Footer (summary + 1C list nav cluster) ---
+  const footer = node("div", undefined, "dg-footer lp-footer");
+  const footerLeft = node("div", undefined, "dg-footer__left");
+  const summaryEl = node("span", "", "lp-footer__summary");
+  footerLeft.append(summaryEl);
+
+  const footerRight = node("div", undefined, "dg-footer__right");
+  const navCluster = createListNavCluster({
+    onTop: () => selectByDisplayedIndex(0),
+    onUp: () => moveSelection(-1),
+    onDown: () => moveSelection(1),
+    onEnd: () => selectByDisplayedIndex(getDisplayedRows().length - 1),
+  });
+  footerRight.append(navCluster.el);
+  footer.append(footerLeft, footerRight);
+
+  shell.append(topbar, banner, body, footer);
+  section.replaceChildren(shell);
+
+  // --- Helpers for columns & data ---
+  const getVisibleColumns = () => {
+    const globalDef = getCachedGlobalFormLayout(FORM_KEY);
+    const personalWidths = loadDgWidths(TABLE_ID);
+    const personalStretch = loadDgStretch(TABLE_ID);
+    const hiddenSet = new Set(colPrefs.hidden || []);
+    const labels = colPrefs.labels || {};
+
+    const orderedKeys = [...(colPrefs.order || []).filter((k) => COL_BY_KEY.has(k))];
+    for (const k of DEFAULT_ORDER) if (!orderedKeys.includes(k)) orderedKeys.push(k);
+
+    const visible = [];
+    for (const key of orderedKeys) {
+      if (hiddenSet.has(key)) continue;
+      const base = COL_BY_KEY.get(key);
+      if (!base) continue;
+      const explicitW = personalWidths[key]
+        ?? (globalDef?.widths?.[key] ? Number(globalDef.widths[key]) : undefined)
+        ?? base.defaultWidth;
+      const explicitStretch = typeof personalStretch[key] === "boolean"
+        ? personalStretch[key]
+        : (typeof globalDef?.stretch?.[key] === "boolean" ? globalDef.stretch[key] : Boolean(base.defaultStretch));
+      visible.push({
+        ...base,
+        label: (typeof labels[key] === "string" && labels[key].trim()) ? labels[key].trim() : base.label,
+        width: explicitW,
+        stretch: explicitStretch,
+      });
+    }
+    return visible.length ? visible : [{ ...COL_BY_KEY.get("name"), width: 280, stretch: true }];
+  };
+
+  const getDisplayedRows = () => {
+    let list = rows;
+    if (searchFilter) {
+      list = rows.filter((r) => {
+        const hay = `${r.name} ${r.article} ${r.barcode} ${r.template} ${r.party} ${r.series}`.toLocaleLowerCase("ru-RU");
+        return hay.includes(searchFilter);
+      });
+    }
+    if (!sortKey) return list;
+    const copy = [...list];
+    copy.sort((a, b) => compareGridValues(a[sortKey], b[sortKey], sortDir));
+    return copy;
+  };
+
+  const addOrMergeRows = (incomingItems, { flash = true } = {}) => {
+    const addedUids = [];
+    for (const item of incomingItems) {
+      const bc = firstBarcode(item);
+      const pid = item.productId || item.id || "";
+      const qtyAdd = Math.max(1, Number(item.quantity) || 1);
+
+      // Deduplicate by productId (or non-empty barcode when productId absent), matching 1C ОбработкаОповещения
+      const existing = rows.find((r) =>
+        (pid && r.productId === pid)
+        || (!pid && bc && r.barcode === bc),
+      );
+      if (existing) {
+        existing.quantity = Math.max(1, (Number(existing.quantity) || 0) + qtyAdd);
+        if (!existing.barcode && bc) existing.barcode = bc;
+        if (existing.price === null && item.price !== null && item.price !== undefined) {
+          existing.price = extractProductPrice(item);
+        }
+        existing.selected = canSelectRowForPrint(existing);
+        addedUids.push(existing.uid);
+      } else {
+        const uid = `lp-${nextUid++}`;
+        const priceVal = extractProductPrice(item);
+        const newRow = {
+          uid,
+          selected: qtyAdd > 0,
+          productId: pid,
+          name: String(item.name || "").trim() || "Без наименования",
+          article: String(item.article || "").trim(),
+          unit: extractProductUnit(item),
+          barcode: bc,
+          price: priceVal,
+          template: typeof item.template === "string" ? item.template : "",
+          quantity: qtyAdd,
+          party: typeof item.party === "string" ? item.party : "",
+          series: typeof item.series === "string" ? item.series : "",
+          stock: item.stock ?? (Number.isFinite(Number(item.stockQuantity)) ? Number(item.stockQuantity) : null),
+          stockDetails: item.stockDetails || null,
+          replacements: item.replacements || [],
+        };
+        rows.push(newRow);
+        addedUids.push(uid);
+      }
+    }
+
+    if (addedUids.length) {
+      selectedUids.clear();
+      for (const uid of addedUids) selectedUids.add(uid);
+      anchorUid = addedUids[addedUids.length - 1];
+    }
+
+    renderTable({ flashUids: flash ? new Set(addedUids) : null });
+
+    if (anchorUid) {
+      const tr = tbody.querySelector(`tr[data-row-uid="${CSS.escape(anchorUid)}"]`);
+      tr?.scrollIntoView({ block: "nearest" });
+    }
+  };
+
+  const handleBarcodeLookup = async (rawCode, { onFound = null } = {}) => {
+    const code = normalizeScannedBarcode(rawCode);
+    if (!code) return false;
+
+    const now = performance.now();
+    if (code === lastScanCode && (now - lastScanAt) < SCAN_DEDUP_MS) {
+      return true; // 1C extension 0.3s duplicate scan suppression
+    }
+    lastScanCode = code;
+    lastScanAt = now;
+
+    activeLookupController?.abort();
+    const controller = new AbortController();
+    activeLookupController = controller;
+
+    try {
+      const found = await lookupProductByBarcode(code, controller.signal);
+      if (controller.signal.aborted) return false;
+      if (!found.length) {
+        playScanErrorSound();
+        showBanner(`Товар со штрихкодом «${code}» не найден в 1С.`, "error");
+        return false;
+      }
+      const product = found[0];
+      if (onFound) {
+        onFound(product);
+      } else {
+        addOrMergeRows([{ ...product, quantity: 1 }]);
+        showBanner(`Добавлен товар: ${product.name}`, "info", 2800);
+      }
+      return true;
+    } catch (err) {
+      if (err?.name === "AbortError") return false;
+      playScanErrorSound();
+      showBanner(err instanceof Error ? err.message : "Ошибка поиска по штрихкоду.", "error");
+      throw err;
+    }
+  };
+
+  const barcodeDialog = createBarcodeInputDialog({
+    onSubmitBarcode: (code, opts) => handleBarcodeLookup(code, opts),
+  });
+
+  const pickerModal = createNomenclaturePickerModal({
+    onTransfer: (items) => {
+      addOrMergeRows(items);
+      showBanner(`Добавлено позиций в список печати: ${items.length}`, "info", 3000);
+    },
+    onBarcodeRequest: ({ onFound }) => {
+      barcodeDialog.open({ onFound });
+    },
+  });
+
+  // --- Rendering main table ---
+  const syncSelectionStyles = () => {
+    for (const tr of tbody.querySelectorAll("tr[data-row-uid]")) {
+      tr.classList.toggle("is-selected", selectedUids.has(tr.dataset.rowUid));
+    }
+    const hasSelection = selectedUids.size > 0;
+    moveUpBtn.disabled = !hasSelection || rows.length < 2;
+    moveDownBtn.disabled = !hasSelection || rows.length < 2;
+  };
+
+  const updateFooterSummary = () => {
+    const checkedCount = rows.filter((r) => r.selected).length;
+    const totalLabels = rows.reduce((sum, r) => sum + (r.selected ? Math.max(0, Number(r.quantity) || 0) : 0), 0);
+    summaryEl.innerHTML = `Позиций: <strong>${rows.length}</strong> · Выбрано: <strong>${checkedCount}</strong> · К печати: <strong>${qtyFmt.format(totalLabels)}</strong>`;
+    checkAllBtn.disabled = rows.length === 0;
+    uncheckAllBtn.disabled = rows.length === 0;
+  };
+
+  const startInlineEdit = (td, row, colKey) => {
+    if (!td || !row || !EDITABLE_KEYS.has(colKey)) return;
+    if (td.classList.contains("dg-cell-editing")) return;
+
+    const prevContent = td.textContent;
+    td.classList.add("dg-cell-editing");
+
+    const input = document.createElement("input");
+    input.className = `lp-cell-input${NUMERIC_EDIT_KEYS.has(colKey) ? " lp-cell-input--num" : ""}`;
+    if (colKey === "quantity") {
+      input.type = "number";
+      input.min = "0";
+      input.step = "1";
+      input.value = String(row.quantity ?? 0);
+    } else if (colKey === "price") {
+      input.type = "text";
+      input.inputMode = "decimal";
+      input.value = row.price === null || row.price === undefined ? "" : String(row.price);
+    } else {
+      input.type = "text";
+      input.value = String(row[colKey] ?? "");
+      if (colKey === "template") {
+        const listId = "lp-template-datalist";
+        let dl = document.getElementById(listId);
+        if (!dl) {
+          dl = document.createElement("datalist");
+          dl.id = listId;
+          for (const tpl of DEFAULT_TEMPLATES) {
+            const opt = document.createElement("option");
+            opt.value = tpl;
+            dl.append(opt);
+          }
+          document.body.append(dl);
+        }
+        input.setAttribute("list", listId);
+      }
+    }
+
+    td.replaceChildren(input);
+    input.focus();
+    input.select();
+
+    let finished = false;
+    const finish = (commit, stepDir = 0) => {
+      if (finished) return;
+      finished = true;
+      td.classList.remove("dg-cell-editing");
+      if (commit) {
+        if (colKey === "quantity") {
+          const parsed = parsePositiveIntOrZero(input.value);
+          if (parsed !== null) {
+            row.quantity = parsed;
+            if (parsed <= 0) row.selected = false;
+          }
+        } else if (colKey === "price") {
+          const parsed = parsePriceNumber(input.value);
+          if (parsed !== undefined) row.price = parsed;
+        } else {
+          row[colKey] = input.value.trim();
+        }
+        renderTable();
+        if (stepDir !== 0) {
+          const tr = tbody.querySelector(`tr[data-row-uid="${CSS.escape(row.uid)}"]`);
+          if (tr) stepPcRowCellEditor(tr, colKey, stepDir);
+        }
+      } else {
+        td.textContent = prevContent;
+      }
+    };
+
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        finish(true, 0);
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        finish(false, 0);
+      } else if (event.key === "Tab") {
+        event.preventDefault();
+        finish(true, event.shiftKey ? -1 : 1);
+      }
+    });
+    input.addEventListener("blur", () => finish(true, 0));
+  };
+
+  const renderTable = ({ flashUids = null } = {}) => {
+    const visibleCols = getVisibleColumns();
+    const displayed = getDisplayedRows();
+
+    // Render thead
+    const headTr = document.createElement("tr");
+    const leafCols = [];
+    for (const col of visibleCols) {
+      const th = document.createElement("th");
+      th.dataset.dgCol = col.key;
+      if (col.key === "selected") th.className = "lp-col-check";
+      else if (col.align === "right") th.className = "lp-col-num";
+      else if (col.align === "center") th.className = "lp-col-center";
+
+      if (col.key === "stock") {
+        th.append(stockColumnHeader(col.label));
+      } else if (col.sortable) {
+        const sortBtn = node("button", undefined, "dg-th-sort-btn");
+        sortBtn.type = "button";
+        const arrow = sortKey === col.key ? (sortDir === "asc" ? " ▲" : " ▼") : "";
+        sortBtn.textContent = `${col.label}${arrow}`;
+        th.setAttribute("aria-sort", sortKey === col.key ? (sortDir === "asc" ? "ascending" : "descending") : "none");
+        sortBtn.addEventListener("click", () => {
+          if (sortKey === col.key) {
+            sortDir = sortDir === "asc" ? "desc" : "asc";
+          } else {
+            sortKey = col.key;
+            sortDir = "asc";
+          }
+          renderTable();
+        });
+        th.append(sortBtn);
+      } else {
+        th.textContent = col.label;
+      }
+
+      headTr.append(th);
+      leafCols.push({
+        th,
+        key: col.key,
+        label: col.label,
+        width: col.width,
+        minWidth: col.minWidth,
+        stretch: col.stretch,
+        resizable: col.key !== "selected",
+      });
+    }
+    thead.replaceChildren(headTr);
+
+    // Attach unified PC column resizers + stretch/width persistence
+    attachManualTableColumnResizers(tableEl, TABLE_ID, leafCols, {
+      title: "Ширина столбцов — Печать этикеток и ценников",
+    });
+
+    // Apply colgroup stretch widths properly so empty table doesn't collapse
+    const colgroup = tableEl.querySelector(":scope > colgroup");
+    if (colgroup) {
+      let hasStretched = false;
+      let totalMin = 0;
+      const colEls = [...colgroup.querySelectorAll("col")];
+      leafCols.forEach((col, i) => {
+        const colEl = colEls[i];
+        if (!colEl) return;
+        if (col.stretch) {
+          hasStretched = true;
+          colEl.style.width = "";
+          colEl.dataset.dgStretch = "1";
+          const minW = Math.max(col.minWidth || 120, col.width || 180);
+          colEl.style.minWidth = `${minW}px`;
+          totalMin += minW;
+        } else {
+          colEl.dataset.dgStretch = "0";
+          const w = col.width || 90;
+          colEl.style.width = `${w}px`;
+          totalMin += w;
+        }
+      });
+      if (hasStretched) {
+        tableEl.style.width = "100%";
+        tableEl.style.minWidth = `${totalMin}px`;
+      } else {
+        tableEl.style.width = `${totalMin}px`;
+        tableEl.style.minWidth = `${totalMin}px`;
+      }
+    }
+
+    // Render tbody
+    tbody.replaceChildren();
+    if (!displayed.length) {
+      const tr = document.createElement("tr");
+      const td = node("td", undefined, "lp-empty-cell");
+      td.colSpan = Math.max(1, visibleCols.length);
+      if (rows.length === 0) {
+        td.append(
+          node("div", "Список товаров для печати пуст", "lp-empty-cell__title"),
+          node("div", "Нажмите «Подобрать товары...», отсканируйте штрихкод или нажмите F7 для добавления позиций.", "lp-empty-cell__hint"),
+        );
+      } else {
+        td.append(node("div", "По фильтру поиска ничего не найдено.", "lp-empty-cell__hint"));
+      }
+      tbody.append(tr);
+      tr.append(td);
+      syncSelectionStyles();
+      updateFooterSummary();
+      return;
+    }
+
+    const fragment = document.createDocumentFragment();
+    displayed.forEach((row, index) => {
+      const tr = document.createElement("tr");
+      tr.dataset.rowUid = row.uid;
+      if (selectedUids.has(row.uid)) tr.classList.add("is-selected");
+      if (!row.selected) tr.classList.add("is-unchecked");
+      if (flashUids?.has(row.uid)) tr.classList.add("is-flash");
+
+      for (const col of visibleCols) {
+        const td = document.createElement("td");
+        td.dataset.colKey = col.key;
+
+        if (col.key === "selected") {
+          td.className = "lp-col-check";
+          const cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.className = "lp-check-input";
+          cb.checked = Boolean(row.selected);
+          cb.dataset.rowCheck = row.uid;
+          cb.setAttribute("aria-label", `Выбрать для печати: ${row.name}`);
+          td.append(cb);
+        } else if (col.key === "line") {
+          td.className = "lp-col-center";
+          td.textContent = String(index + 1);
+        } else if (col.key === "name") {
+          td.textContent = row.name;
+          td.title = row.name;
+        } else if (col.key === "article") {
+          td.textContent = row.article || "";
+          td.title = row.article || "";
+        } else if (col.key === "unit") {
+          td.className = "lp-col-center dg-cell-editable";
+          td.textContent = row.unit || "шт";
+        } else if (col.key === "barcode") {
+          td.className = "dg-cell-editable";
+          if (row.barcode) {
+            td.textContent = row.barcode;
+            td.title = row.barcode;
+          } else {
+            td.textContent = "—";
+            td.classList.add("lp-barcode-missing");
+            td.title = "Штрихкод не указан (двойной клик для ввода)";
+          }
+        } else if (col.key === "price") {
+          td.className = "lp-col-num dg-cell-editable";
+          td.textContent = formatPriceCell(row.price) || "—";
+          if (row.price === null || row.price === undefined) td.classList.add("lp-cell-missing");
+        } else if (col.key === "template") {
+          td.className = "dg-cell-editable";
+          td.textContent = row.template || "";
+          td.title = row.template || "Двойной клик для выбора шаблона печати";
+        } else if (col.key === "quantity") {
+          td.className = "lp-col-num dg-cell-editable";
+          td.textContent = qtyFmt.format(Number(row.quantity) || 0);
+        } else if (col.key === "party") {
+          td.className = "dg-cell-editable";
+          td.textContent = row.party || "";
+        } else if (col.key === "series") {
+          td.className = "dg-cell-editable";
+          td.textContent = row.series || "";
+        } else if (col.key === "stock") {
+          td.className = "lp-col-center";
+          if (row.stockDetails) {
+            const prodRef = {
+              id: row.productId,
+              name: row.name,
+              article: row.article,
+              stockDetails: row.stockDetails,
+              replacements: row.replacements || [],
+            };
+            td.append(stockQuantity(prodRef, row.stock ?? 0, stockPopover, catalogueUrl(prodRef)));
+            applyStockIndication(td, prodRef, row.stock ?? 0);
+          } else if (row.stock !== null && row.stock !== undefined) {
+            td.textContent = qtyFmt.format(row.stock);
+          } else {
+            td.textContent = "—";
+            td.classList.add("lp-cell-missing");
+          }
+        }
+
+        if (EDITABLE_KEYS.has(col.key)) {
+          attachPcCellEditTrigger(td, () => startInlineEdit(td, row, col.key));
+        }
+
+        tr.append(td);
+      }
+
+      fragment.append(tr);
+    });
+    tbody.append(fragment);
+    syncSelectionStyles();
+    updateFooterSummary();
+  };
+
+  // --- Row selection, keyboard nav, Delete, F2, F7, Ctrl+A, Context menu ---
+  attachPcRowSelectionGuard(tableEl);
+
+  const selectByDisplayedIndex = (idx) => {
+    const list = getDisplayedRows();
+    if (!list.length) return;
+    const clamped = Math.max(0, Math.min(list.length - 1, idx));
+    const target = list[clamped];
+    selectedUids.clear();
+    selectedUids.add(target.uid);
+    anchorUid = target.uid;
+    syncSelectionStyles();
+    const tr = tbody.querySelector(`tr[data-row-uid="${CSS.escape(target.uid)}"]`);
+    tr?.scrollIntoView({ block: "nearest" });
+  };
+
+  const moveSelection = (delta) => {
+    const list = getDisplayedRows();
+    if (!list.length) return;
+    const curIdx = list.findIndex((r) => r.uid === anchorUid);
+    if (curIdx < 0) selectByDisplayedIndex(delta > 0 ? 0 : list.length - 1);
+    else selectByDisplayedIndex(curIdx + delta);
+  };
+
+  const deleteSelectedRows = () => {
+    if (!selectedUids.size) return;
+    rows = rows.filter((r) => !selectedUids.has(r.uid));
+    selectedUids.clear();
+    anchorUid = rows[0]?.uid || null;
+    if (anchorUid) selectedUids.add(anchorUid);
+    renderTable();
+  };
+
+  // Delegated click & checkbox change on tbody
+  tbody.addEventListener("change", (event) => {
+    const cb = event.target.closest("input[data-row-check]");
+    if (!cb) return;
+    const row = rows.find((r) => r.uid === cb.dataset.rowCheck);
+    if (!row) return;
+    if (cb.checked && !canSelectRowForPrint(row)) {
+      cb.checked = false;
+      row.selected = false;
+      showBanner("Нельзя выбрать товар с нулевым количеством для печати.", "warn");
+      return;
+    }
+    row.selected = cb.checked;
+    const tr = cb.closest("tr");
+    tr?.classList.toggle("is-unchecked", !row.selected);
+    updateFooterSummary();
+  });
+
+  tbody.addEventListener("click", (event) => {
+    if (event.target.closest("input, button, a")) return;
+    if (hasActiveTextSelectionIn(tableEl)) return;
+    const tr = event.target.closest("tr[data-row-uid]");
+    if (!tr) return;
+    const displayed = getDisplayedRows();
+    const orderedIds = displayed.map((r) => r.uid);
+    const uid = tr.dataset.rowUid;
+    anchorUid = applyPcRowSelectionClick(event, {
+      id: uid,
+      orderedIds,
+      selectedSet: selectedUids,
+      anchorId: anchorUid,
+    });
+    syncSelectionStyles();
+  });
+
+  // Row context menu (ПКМ)
+  tbody.addEventListener("contextmenu", (event) => {
+    const tr = event.target.closest("tr[data-row-uid]");
+    if (!tr) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const uid = tr.dataset.rowUid;
+    if (!selectedUids.has(uid)) {
+      selectedUids.clear();
+      selectedUids.add(uid);
+      anchorUid = uid;
+      syncSelectionStyles();
+    }
+    const row = rows.find((r) => r.uid === uid);
+    if (!row) return;
+
+    const items = [];
+    if (row.productId) {
+      items.push({
+        label: "Открыть карточку товара",
+        icon: ICONS.externalLink,
+        onClick: () => {
+          const prod = { id: row.productId, name: row.name, article: row.article };
+          void openProductCard(prod, tr, catalogueUrl(prod));
+        },
+      });
+      if (canQuickEditNomenclature()) {
+        items.push({
+          label: "Быстрое редактирование (F2)",
+          icon: ICONS.pencil,
+          onClick: () => openQuickEditProductDialog({
+            id: row.productId,
+            name: row.name,
+            article: row.article,
+          }),
+        });
+      }
+      items.push({ divider: true });
+    }
+
+    items.push(
+      {
+        label: "Переместить вверх",
+        icon: ICONS.arrowUp,
+        disabled: rows.length < 2,
+        onClick: () => moveRows(-1),
+      },
+      {
+        label: "Переместить вниз",
+        icon: ICONS.arrowDown,
+        disabled: rows.length < 2,
+        onClick: () => moveRows(1),
+      },
+      {
+        label: "Дублировать строку",
+        icon: ICONS.copy,
+        onClick: () => {
+          const idx = rows.findIndex((r) => r.uid === row.uid);
+          const clone = { ...row, uid: `lp-${nextUid++}` };
+          rows.splice(idx + 1, 0, clone);
+          selectedUids.clear();
+          selectedUids.add(clone.uid);
+          anchorUid = clone.uid;
+          renderTable();
+        },
+      },
+    );
+
+    if (row.article) {
+      items.push({
+        label: "Скопировать артикул",
+        icon: ICONS.copy,
+        onClick: () => void copyText(row.article),
+      });
+    }
+    if (row.barcode) {
+      items.push({
+        label: "Скопировать штрихкод",
+        icon: ICONS.barcode,
+        onClick: () => void copyText(row.barcode),
+      });
+    }
+
+    items.push(
+      { divider: true },
+      {
+        label: selectedUids.size > 1 ? `Удалить выбранные (${selectedUids.size})` : "Удалить строку (Del)",
+        icon: ICONS.trash,
+        danger: true,
+        onClick: () => deleteSelectedRows(),
+      },
+    );
+
+    ctxMenu.open(event, items);
+  });
+
+  // Empty table area ПКМ menu
+  attachPcTableEmptyContextMenu(tableScroll, {
+    ctxCtrl: ctxMenu,
+    getItems: () => [
+      {
+        label: "Подобрать товары…",
+        icon: ICONS.box,
+        onClick: () => pickerModal.open(),
+      },
+      {
+        label: "Найти по штрихкоду (F7)",
+        icon: ICONS.barcode,
+        onClick: () => barcodeDialog.open(),
+      },
+    ],
+  });
+
+  // Keyboard navigation + Ctrl+A
+  attachPcListKeyboardNav({
+    isActive: () => active && isPcDesktopWorkspace() && !pickerModal.isOpen() && !barcodeDialog.isOpen() && !ctxMenu.isOpen(),
+    moveSelection: (dir) => {
+      if (dir === "top") selectByDisplayedIndex(0);
+      else if (dir === "end") selectByDisplayedIndex(getDisplayedRows().length - 1);
+      else moveSelection(dir === "up" ? -1 : 1);
+    },
+    openSelected: () => {
+      const row = rows.find((r) => r.uid === anchorUid);
+      if (row?.productId) {
+        const prod = { id: row.productId, name: row.name, article: row.article };
+        void openProductCard(prod, tableEl, catalogueUrl(prod));
+      }
+    },
+    onDelete: () => deleteSelectedRows(),
+    openOnF2: false,
+    onSelectAll: () => {
+      const displayed = getDisplayedRows();
+      if (!displayed.length) return;
+      selectedUids.clear();
+      for (const r of displayed) selectedUids.add(r.uid);
+      anchorUid = displayed[displayed.length - 1].uid;
+      syncSelectionStyles();
+    },
+  });
+
+  attachPcSelectAllShortcut({
+    isActive: () => active && isPcDesktopWorkspace() && !pickerModal.isOpen() && !barcodeDialog.isOpen(),
+    onSelectAll: () => {
+      const displayed = getDisplayedRows();
+      if (!displayed.length) return;
+      selectedUids.clear();
+      for (const r of displayed) selectedUids.add(r.uid);
+      anchorUid = displayed[displayed.length - 1].uid;
+      syncSelectionStyles();
+    },
+  });
+
+  // Global shortcuts F7 (barcode) & F2 (quick edit)
+  document.addEventListener("keydown", (event) => {
+    if (!active || pickerModal.isOpen() || barcodeDialog.isOpen()) return;
+    const tag = event.target?.tagName;
+    const inEditable = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || event.target?.isContentEditable;
+    if (event.key === "F7") {
+      event.preventDefault();
+      barcodeDialog.open();
+    } else if (event.key === "F2" && !inEditable && canQuickEditNomenclature()) {
+      const row = rows.find((r) => r.uid === anchorUid);
+      if (row?.productId) {
+        event.preventDefault();
+        openQuickEditProductDialog({ id: row.productId, name: row.name, article: row.article });
+      }
+    }
+  });
+
+  // Background USB HID barcode scanner (works on form & inside picker modal)
+  createHidBarcodeScanner({
+    isActive: () => active,
+    searchInput: () => tableSearch.input,
+    canScanWhenDialogOpen: (openDialog) => openDialog === pickerModal.dialog,
+    onScan: (code) => {
+      if (pickerModal.isOpen()) {
+        void handleBarcodeLookup(code, { onFound: (product) => pickerModal.addToBasket(product, 1) });
+      } else {
+        void handleBarcodeLookup(code);
+      }
+    },
+  });
+
+  // Live sync when product is renamed via F2 anywhere in Aggregator
+  document.addEventListener("aggregator-nomenclature-updated", (event) => {
+    const updated = event.detail;
+    if (!updated?.id) return;
+    let touched = false;
+    for (const row of rows) {
+      if (row.productId === updated.id) {
+        if (typeof updated.name === "string" && updated.name.trim()) row.name = updated.name.trim();
+        if (typeof updated.article === "string") row.article = updated.article.trim();
+        touched = true;
+      }
+    }
+    if (touched) renderTable();
+  });
+
+  // Sync when global form layouts finish loading
+  document.addEventListener("aggregator-form-layouts-loaded", () => {
+    colPrefs = loadColPrefs();
+    renderTable();
+  });
+
+  // Initial render (0 network calls on mount)
+  renderTable();
+
+  return {
+    setActive(isNowActive) {
+      active = Boolean(isNowActive);
+      if (active) {
+        colPrefs = loadColPrefs();
+        renderTable();
+      } else {
+        ctxMenu.close();
+        stockPopover.close();
+      }
+    },
+    addProducts(items) {
+      if (Array.isArray(items) && items.length) {
+        addOrMergeRows(items);
+      }
+    },
+  };
+}

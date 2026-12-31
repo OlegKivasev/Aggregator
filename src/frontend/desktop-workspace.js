@@ -192,6 +192,11 @@ const ICONS = {
     "M7.4 4.2v11.6",
     "M3.2 9.8h4.2",
   ],
+  printer: [
+    "M5.5 6.8V3.2h9v3.6",
+    "M5.5 14H4a1.4 1.4 0 0 1-1.4-1.4V8.2A1.4 1.4 0 0 1 4 6.8h12a1.4 1.4 0 0 1 1.4 1.4v4.4A1.4 1.4 0 0 1 16 14h-1.5",
+    "M5.5 11.4h9v5.4h-9Z",
+  ],
 };
 
 function createIcon(name, className = "dw-icon") {
@@ -228,6 +233,14 @@ const FUNCTION_META = {
   brands: { key: "brands", title: "Бренды", tabButtonId: "brands-function-tab", sectionId: "brands-function", icon: "tag" },
   receipts: { key: "receipts", title: "Приходные накладные", tabButtonId: "receipts-function-tab", sectionId: "receipts-function", icon: "purchasing" },
   inventory: { key: "inventory", title: "Инвентаризации запасов", tabButtonId: "inventory-function-tab", sectionId: "inventory-function", icon: "warehouse" },
+  "label-printing": {
+    key: "label-printing",
+    title: "Печать этикеток и ценников",
+    tabButtonId: "label-printing-function-tab",
+    permissionTabButtonId: "nomenclature-function-tab",
+    sectionId: "label-printing-function",
+    icon: "printer",
+  },
   purchasing: { key: "purchasing", title: "Заказы поставщикам", tabButtonId: "purchasing-function-tab", sectionId: "purchasing-function", icon: "purchasing" },
   repairs: { key: "repairs", title: "Заказ-наряды", tabButtonId: "repairs-function-tab", sectionId: "repairs-function", icon: "works" },
   customers: { key: "customers", title: "Покупатели", tabButtonId: "customers-function-tab", sectionId: "customers-function", icon: "customers" },
@@ -367,6 +380,14 @@ const FORM_ITEMS = {
     id: "fn:inventory", functionKey: "inventory", title: "Инвентаризации запасов",
     description: "Пересчёт остатков, сканирование и согласование по складу", icon: "warehouse", keywords: "инвентаризация запасы склад пересчет сканер остатки отклонения",
   },
+  "fn:label-printing": {
+    id: "fn:label-printing",
+    functionKey: "label-printing",
+    title: "Печать этикеток и ценников",
+    description: "Подбор товаров, сканирование штрихкодов и подготовка этикеток и ценников",
+    icon: "printer",
+    keywords: "печать этикеток ценников этикетки ценники штрихкод принтер склад сервис",
+  },
   "fn:purchasing": {
     id: "fn:purchasing",
     functionKey: "purchasing",
@@ -495,7 +516,7 @@ const UNIFIED_SECTIONS = [
       },
       {
         title: "Подбор и сервис",
-        items: ["fn:nomenclature:oil", "fn:nomenclature:oem", "act:oil-import"],
+        items: ["fn:nomenclature:oil", "fn:nomenclature:oem", "fn:label-printing", "act:oil-import"],
       },
     ],
   },

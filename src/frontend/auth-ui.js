@@ -301,6 +301,7 @@ const applyAccess = (user, options = {}) => {
   const salesTab = document.querySelector("#sales-function-tab");
   const rmkTab = document.querySelector("#rmk-function-tab");
   const batteriesTab = document.querySelector("#batteries-function-tab");
+  const labelPrintingTab = document.querySelector("#label-printing-function-tab");
   const customersTab = document.querySelector("#customers-function-tab");
   const vehiclePartsTab = document.querySelector("#vehicle-parts-function-tab");
   const personnelTab = document.querySelector("#personnel-function-tab");
@@ -329,6 +330,7 @@ const applyAccess = (user, options = {}) => {
   if (rmkTab) rmkTab.hidden = !canSales;
   // "Аккумуляторы", "Корзина" и "История заказов" не показываются в классической верхней панели вкладок (в ПК-режиме открываются отдельными вкладками рабочей области).
   if (batteriesTab) batteriesTab.hidden = true;
+  if (labelPrintingTab) labelPrintingTab.hidden = true;
   const cartTab = document.querySelector("#cart-function-tab");
   const historyTab = document.querySelector("#history-function-tab");
   if (cartTab) cartTab.hidden = true;
@@ -345,6 +347,8 @@ const applyAccess = (user, options = {}) => {
   if (salesSection) salesSection.hidden = !canSales;
   if (rmkSection && !canSales) rmkSection.hidden = true;
   if (batteriesSection && !canNomenclature) batteriesSection.hidden = true;
+  const labelPrintingSection = document.querySelector("#label-printing-function");
+  if (labelPrintingSection && !canNomenclature) labelPrintingSection.hidden = true;
   const cartSection = document.querySelector("#cart-function");
   const historySection = document.querySelector("#history-function");
   if (customersSection) customersSection.hidden = !canCustomers;

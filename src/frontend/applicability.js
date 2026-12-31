@@ -12,7 +12,8 @@ import { bootstrapPersonnel } from "./personnel-ui.js?v=personnel-3";
 import { bootstrapSales } from "./sales-certificates-ui.js?v=certs-2";
 import { bootstrapCustomers } from "./customers-ui.js?v=customers-10";
 import { bootstrapVehicleParts } from "./vehicle-parts-ui.js";
-import { bootstrapDesktopWorkspace } from "./desktop-workspace.js?v=dw-rmk-pin-1";
+import { bootstrapLabelPrinting } from "./label-printing-ui.js?v=label-print-1";
+import { bootstrapDesktopWorkspace } from "./desktop-workspace.js?v=dw-label-print-1";
 import { moveApplicabilityGroupRelative, moveApplicabilityTabIntoGroup, moveApplicabilityTabOutOfGroup, moveApplicabilityTabRelative, nextApplicabilityGroupNumber, normalizeApplicabilityGroupName, restoreApplicabilityGroups } from "./applicability-tab-groups.js";
 
 const markupFunction = document.querySelector("#markup-function");
@@ -92,11 +93,14 @@ const batteriesUi = bootstrapBatteries(document.getElementById("batteries-functi
 document.getElementById("nomenclature-batteries-open")?.addEventListener("click", () => {
   openBatteriesForProduct({});
 });
-const extraFunctions = ["brands", "receipts", "inventory", "rmk", "batteries", "cart", "history"].map((key) => {
+const extraFunctions = ["brands", "receipts", "inventory", "label-printing", "rmk", "batteries", "cart", "history"].map((key) => {
   const section = document.getElementById(key + "-function");
   const tab = document.getElementById(key + "-function-tab");
   tab.onclick = () => setActiveFunction(key);
   return [key, section, tab];
+});
+const labelPrintingUi = bootstrapLabelPrinting(document.getElementById("label-printing-function"), {
+  onClose: () => document.dispatchEvent(new CustomEvent("aggregator-dw-close-function", { detail: { functionKey: "label-printing" } })),
 });
 document.querySelectorAll("[data-directory]").forEach((button) => {
   button.onclick = () => {
@@ -282,7 +286,7 @@ let desktopWorkspace = null;
 
 const setActiveFunction = (name, options = {}) => {
   const user = window.aggregatorAuthState?.user;
-  const permissionFor = { markup: "markup", applicability: "applicability", repairs: "repairs", nomenclature: "nomenclature", purchasing: "purchasing", receipts: "purchasing", inventory: "admin", brands: "admin", sales: "sales", rmk: "sales", batteries: "nomenclature", cart: "markup", history: "markup", customers: "customers", "vehicle-parts": ["customers", "repairs", "nomenclature"], personnel: "personnel" };
+  const permissionFor = { markup: "markup", applicability: "applicability", repairs: "repairs", nomenclature: "nomenclature", purchasing: "purchasing", receipts: "purchasing", inventory: "admin", "label-printing": "nomenclature", brands: "admin", sales: "sales", rmk: "sales", batteries: "nomenclature", cart: "markup", history: "markup", customers: "customers", "vehicle-parts": ["customers", "repairs", "nomenclature"], personnel: "personnel" };
   const hasFnPerm = (key) => {
     const req = permissionFor[key];
     if (!req) return false;
@@ -326,6 +330,7 @@ const setActiveFunction = (name, options = {}) => {
   supplierOrdersUi.setActive(name, options);
   receiptUi.setActive(name, options);
   inventoryUi.setActive(name, options);
+  labelPrintingUi.setActive(name === "label-printing");
   rmkUi.setActive(name, options);
   batteriesUi.setActive(name, options);
   if (name === "brands" && !options?.skipSectionRefresh) brandsDirectory.open();
@@ -2203,7 +2208,7 @@ const makesReady = loadMakes();
 const apiKeyReady = loadApiKeyState();
 try {
   const savedFunction = localStorage.getItem(activeFunctionStorageKey);
-  setActiveFunction(["applicability", "repairs", "nomenclature", "purchasing", "receipts", "brands", "sales", "rmk", "cart", "history", "customers", "personnel"].includes(savedFunction) ? savedFunction : "markup");
+  setActiveFunction(["applicability", "repairs", "nomenclature", "purchasing", "receipts", "label-printing", "brands", "sales", "rmk", "cart", "history", "customers", "personnel"].includes(savedFunction) ? savedFunction : "markup");
 } catch {
   // The selected function is a convenience preference.
 }
@@ -2217,6 +2222,7 @@ const syncVisibleFunctions = (names) => {
   supplierOrdersUi.setActive(visible.has("purchasing") ? "purchasing" : null);
   receiptUi.setActive(visible.has("receipts") ? "receipts" : null);
   inventoryUi.setActive(visible.has("inventory") ? "inventory" : null);
+  labelPrintingUi.setActive(visible.has("label-printing"));
   rmkUi.setActive(visible.has("rmk") ? "rmk" : null);
   batteriesUi.setActive(visible.has("batteries") ? "batteries" : null);
   if (visible.has("brands")) brandsDirectory.open();
