@@ -29,6 +29,7 @@ import {
   localDate,
   localDay,
   formatShortDate,
+  loadAllowedEmployees,
   node,
   svgIcon,
   BOX_ICON_PATHS,
@@ -611,17 +612,16 @@ export function createSupplierOrderTab({
     }
     if (needed && !performersLoaded) {
       performersLoaded = true;
-      void fetch("/api/repairs/performers", { cache: "no-store" })
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data) => {
-          const items = Array.isArray(data?.items) ? data.items : [];
+      void loadAllowedEmployees()
+        .then((items) => {
+          const list = Array.isArray(items) ? items : [];
           if (!performerCombo.el.isConnected) return;
           if (model.performerId) {
-            const resolvedName = model.performerName || items.find((p) => p.id === model.performerId)?.name || "";
+            const resolvedName = model.performerName || list.find((p) => p.id === model.performerId)?.name || "";
             if (resolvedName && !model.performerName) model.performerName = resolvedName;
-            performerCombo.setOptions(items, model.performerId, resolvedName);
+            performerCombo.setOptions(list, model.performerId, resolvedName);
           } else {
-            performerCombo.setOptions(items);
+            performerCombo.setOptions(list);
           }
           performerCombo.el.classList.toggle("dg-required-empty", isWorkOrderLinked() && model.editable && !model.performerId);
         })

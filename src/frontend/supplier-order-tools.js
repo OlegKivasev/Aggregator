@@ -29,6 +29,7 @@ import {
   positionFloatingDropdown,
   createPickerCreateProductAction,
   syncTableEmptyState,
+  loadAllowedEmployees,
 } from "./onec-ui-kit.js?v=dg-kit-31";
 import { orderImportPayload, orderDeltaImportPayload } from "./order-copy.js?v=dg-so-2";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
@@ -118,25 +119,8 @@ function createSplitOrderUuid() {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-let cachedImportPerformers = null;
-let importPerformersPromise = null;
-
 async function loadImportPerformersOnce(signal) {
-  if (cachedImportPerformers) return cachedImportPerformers;
-  if (!importPerformersPromise) {
-    importPerformersPromise = fetch("/api/repairs/performers", { cache: "no-store", signal })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        const items = Array.isArray(data?.items) ? data.items : [];
-        if (items.length > 0) cachedImportPerformers = items;
-        return items;
-      })
-      .catch(() => [])
-      .finally(() => {
-        if (!cachedImportPerformers) importPerformersPromise = null;
-      });
-  }
-  return importPerformersPromise;
+  return loadAllowedEmployees({ signal });
 }
 
 function importOrderNeedsMechanic(ord) {

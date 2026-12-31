@@ -9,15 +9,15 @@ import {
   formatShortFio,
   readSharedClipboard,
   writeSharedClipboard,
+  getCachedAllowedEmployees,
+  loadAllowedEmployees,
+  resetAllowedEmployeesCache,
 } from "./onec-ui-kit.js?v=dg-kit-29";
 
 const numberFmt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const moneyFmt = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
 const tableMoneyFmt = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const missingDash = "—";
-
-let performersPromise = null;
-let cachedPerformers = null;
 
 const RECENT_PERFORMERS_STORAGE_KEY = "aggregator_recent_performers_v1";
 const MAX_RECENT_PERFORMERS = 5;
@@ -138,26 +138,11 @@ function matchesFilterText(filterNeedle, ...values) {
 }
 
 async function loadPerformersOnce(signal) {
-  if (cachedPerformers) return cachedPerformers;
-  if (!performersPromise) {
-    performersPromise = fetch("/api/repairs/performers", { cache: "no-store", signal })
-      .then(async (res) => {
-        const payload = await res.json().catch(() => null);
-        if (!res.ok || !Array.isArray(payload?.items)) return [];
-        cachedPerformers = payload.items;
-        return cachedPerformers;
-      })
-      .catch(() => [])
-      .finally(() => {
-        if (!cachedPerformers) performersPromise = null;
-      });
-  }
-  return performersPromise;
+  return loadAllowedEmployees({ signal });
 }
 
 export function resetPerformersCache() {
-  cachedPerformers = null;
-  performersPromise = null;
+  resetAllowedEmployeesCache();
 }
 
 /**
@@ -382,7 +367,7 @@ export function createOrderEditorController({
   };
 
   let serverDrafts = Array.isArray(initialDrafts) ? initialDrafts.map((d) => ({ ...d })) : [];
-  let performers = cachedPerformers ?? [];
+  let performers = getCachedAllowedEmployees() ?? [];
   let saving = false;
   let saveError = "";
   let saveSuccess = "";

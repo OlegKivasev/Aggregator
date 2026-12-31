@@ -5238,3 +5238,52 @@ export function createPersistedFormDraft(draftKey, { ttlMs = 7 * 24 * 60 * 60 * 
     },
   };
 }
+
+/**
+ * Единый UI Kit-загрузчик списка сотрудников для выбора в формах (ответственные, исполнители, механики).
+ * 1С возвращает только активных сотрудников из разрешённых групп:
+ * «Автомеханики», «Сотрудники магазина» и «Упрвление» («Управление»).
+ * Кэш общий на вкладку браузера, чтобы разные формы не дублировали запрос `/api/repairs/performers`.
+ */
+const ALLOWED_EMPLOYEES_CACHE_KEY = "__aggregatorAllowedEmployeesState";
+
+function getAllowedEmployeesState() {
+  const host = typeof window !== "undefined" ? window : globalThis;
+  if (!host[ALLOWED_EMPLOYEES_CACHE_KEY]) {
+    host[ALLOWED_EMPLOYEES_CACHE_KEY] = { items: null, promise: null };
+  }
+  return host[ALLOWED_EMPLOYEES_CACHE_KEY];
+}
+
+export function getCachedAllowedEmployees() {
+  const state = getAllowedEmployeesState();
+  return Array.isArray(state.items) ? state.items : null;
+}
+
+export function resetAllowedEmployeesCache() {
+  const state = getAllowedEmployeesState();
+  state.items = null;
+  state.promise = null;
+}
+
+export async function loadAllowedEmployees({ signal, force = false } = {}) {
+  const state = getAllowedEmployeesState();
+  if (!force && Array.isArray(state.items)) return state.items;
+  if (force || !state.promise) {
+    state.promise = fetch("/api/repairs/performers", { cache: "no-store", signal })
+      .then(async (res) => {
+        const payload = await res.json().catch(() => null);
+        if (!res.ok) return [];
+        const list = Array.isArray(payload?.items)
+          ? payload.items
+          : (Array.isArray(payload?.performers) ? payload.performers : []);
+        if (list.length > 0) state.items = list;
+        return list;
+      })
+      .catch(() => [])
+      .finally(() => {
+        if (!Array.isArray(state.items)) state.promise = null;
+      });
+  }
+  return state.promise;
+}

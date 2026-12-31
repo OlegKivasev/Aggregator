@@ -21,6 +21,7 @@ import {
   attachManualTableColumnResizers,
   compareGridValues, createVatModeDropdown,
   createRefreshIconButton, createMoreMenuButton, createMoreMenuDeletionItem, createFormCloseButton, createToolbarSearch, createCollapsibleFilterRail,
+  loadAllowedEmployees,
   createTableActionButton, createClipboardButtons, createTableToolbar, createTableSectionTabs,
   acquireDocumentLock, createDocumentLockBanner, applyDocumentLockState,
   positionFloatingDropdown, createPickerCreateProductAction,
@@ -1140,13 +1141,9 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
 
     let performersList = [];
     if (workOrder) {
-      fetch("/api/repairs/performers", { cache: "no-store" })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data) => {
-          if (Array.isArray(data?.items)) performersList = data.items;
-          else if (Array.isArray(data?.performers)) performersList = data.performers;
-        })
-        .catch(() => {});
+      void loadAllowedEmployees().then((items) => {
+        if (Array.isArray(items)) performersList = items;
+      });
     }
 
     const lineSearchCtrl = createToolbarSearch({
