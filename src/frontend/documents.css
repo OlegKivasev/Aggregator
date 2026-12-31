@@ -8202,6 +8202,13 @@ html.desktop-workspace #customers-pc-mount .dg-customers-journal .dg-table-wrap:
   margin: 4px 6px;
   background: var(--dg-rule, #e2e8f0);
 }
+.dg-more-menu__item.is-danger {
+  color: #b91c1c;
+}
+.dg-more-menu__item.is-danger:hover:not(:disabled) {
+  background: #fef2f2;
+  color: #991b1b;
+}
 
 /* Unified top-right close button for every open form/document (.dg-form-close-btn) */
 .dg-form-close-btn {

@@ -2512,7 +2512,8 @@ export function createMoreMenuButton({
         frag.append(node("div", undefined, "dg-more-menu__divider"));
         continue;
       }
-      const itemBtn = node("button", undefined, "dg-dropdown__item dg-more-menu__item");
+      const itemCls = `dg-dropdown__item dg-more-menu__item${entry.danger ? " is-danger" : ""}`;
+      const itemBtn = node("button", undefined, itemCls);
       itemBtn.type = "button";
       itemBtn.setAttribute("role", "menuitem");
       if (entry.disabled) itemBtn.disabled = true;
