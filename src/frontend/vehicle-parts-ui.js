@@ -805,7 +805,9 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
       renderTable();
     } catch (err) {
       if (ctrl.signal.aborted) return;
+      loading = false;
       setStatus(err instanceof Error ? err.message : "Не удалось выполнить поиск по авто.", "error");
+      renderTable();
     } finally {
       if (activeController === ctrl) {
         loading = false;
