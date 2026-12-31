@@ -6505,6 +6505,15 @@ export function bootstrapReceipts(section) {
   }
 
   // --- 8. Related Documents ("Связанные документы": ПК-вкладка как в 1С + мобильный диалог) ---
+  function formatRelatedActionError(err) {
+    if (typeof err === "string") return err.trim();
+    if (!err || typeof err !== "object") return String(err ?? "").trim();
+    const msg = String(err.message || err.error || "").trim();
+    const num = String(err.number || "").trim();
+    if (num && msg) return `№ ${num}: ${msg}`;
+    return msg || (num ? `№ ${num}: Не удалось выполнить действие.` : "Не удалось выполнить действие.");
+  }
+
   function openRelatedDocsView(receiptId, receiptTitle, options = {}) {
     if (isDesktopWorkspace() && document.getElementById("dw-related-host")) {
       return openRelatedDocsDesktopTab(receiptId, receiptTitle, options);
@@ -6952,16 +6961,18 @@ export function bootstrapReceipts(section) {
           }
         }
         const okCount = (res.updated || []).length;
-        const errList = res.errors || [];
+        const errList = Array.isArray(res.errors) ? res.errors : [];
         if (errList.length) {
+          const errText = errList.slice(0, 2).map(formatRelatedActionError).filter(Boolean).join("; ")
+            || "Не удалось выполнить действие.";
           relBanner.textContent = okCount
-            ? `Выполнено: ${okCount}. Ошибки: ${errList.slice(0, 2).join("; ")}`
-            : errList.slice(0, 2).join("; ");
+            ? `Выполнено: ${okCount}. Ошибки: ${errText}`
+            : errText;
           relBanner.dataset.tone = "error";
         } else {
           const okLabel = command === "post" ? "Проведено." : command === "unpost" ? "Проведение отменено." : "Пометка удаления изменена.";
           relBanner.textContent = targets.length > 1 ? `${okLabel} (${okCount})` : okLabel;
-          relBanner.dataset.tone = "ok";
+          relBanner.dataset.tone = "success";
         }
       } catch (error) {
         if (openRelatedTabs.has(tabKey)) {
@@ -7667,9 +7678,10 @@ export function bootstrapReceipts(section) {
           }
           document.dispatchEvent(new Event("orders-updated"));
         }
-        const errs = res.errors || [];
+        const errs = Array.isArray(res.errors) ? res.errors : [];
         if (errs.length) {
-          relBanner.textContent = errs.map(e => `${e.number ? `№ ${e.number}: ` : ""}${e.message}`).join(" · ");
+          relBanner.textContent = errs.map(formatRelatedActionError).filter(Boolean).join(" · ")
+            || "Не удалось выполнить действие.";
           relBanner.dataset.tone = "error";
         } else {
           const okN = (res.updated || []).length;

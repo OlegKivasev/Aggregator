@@ -211,6 +211,18 @@ test("Связанные документы: 14 заказов поставщи�
             },
           });
         }
+        if (job.operation === "relatedAction") {
+          return route.fulfill({
+            json: {
+              updated: [],
+              errors: [{
+                id: job.targets?.[0]?.id || supplierOrderIds[5],
+                number: "НФНФ-000805",
+                message: "Пометка на удаление запрещена в 1С.",
+              }],
+            },
+          });
+        }
         return route.fulfill({ json: {} });
       }
 
@@ -303,8 +315,18 @@ test("Связанные документы: 14 заказов поставщи�
     assert.equal(await openBtn.isDisabled(), true);
     await relTab.locator(".dg-search__input").fill("805");
     assert.equal(await relTab.locator(".dg-related-table tbody tr").count(), 1);
-    await relTab.locator(".dg-related-table tbody tr").first().locator("td").nth(2).click();
+    const filteredRow = relTab.locator(".dg-related-table tbody tr").first();
+    await filteredRow.locator("td").nth(2).click();
     assert.equal(await openBtn.isDisabled(), false);
+
+    // 5.5. Ошибка relatedAction в формате { id, number, message } отображается читаемым текстом, а не [object Object]
+    await filteredRow.locator("td").nth(2).click({ button: "right" });
+    await page.locator(".dg-ctx-menu .dg-ctx-menu__item", { hasText: "Пометить на удаление" }).click();
+    const banner = relTab.locator('.dg-banner[data-tone="error"]');
+    await banner.waitFor({ state: "visible" });
+    const bannerText = (await banner.textContent() || "").trim();
+    assert.doesNotMatch(bannerText, /\[object Object\]/);
+    assert.equal(bannerText, "№ НФНФ-000805: Пометка на удаление запрещена в 1С.");
 
     // 6. Закрытие вкладки крестиком × возвращает к приходной накладной
     await relTab.locator(".dg-form-close-btn").click();
