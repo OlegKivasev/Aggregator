@@ -181,7 +181,6 @@ export function openRepairHeader(view, stage) {
   lookup("responsibleId", "Ответственный", card.responsibleFio);
   field("mileage", "Пробег, км", data.mileage, "number", { min: 0, max: 9999999999, required: true });
   field("keySlot", "Ячейка для ключей", data.keySlot, "number", { min: 0, max: 999999, required: true });
-  field("cashPayment", "Оплата наличными", data.cashPayment, "checkbox");
   field("startedAt", "Старт", data.header?.startedAt, "datetime-local", { step: 1 });
   field("finishedAt", "Финиш", data.header?.finishedAt, "datetime-local", { step: 1, readOnly: !isFullAdmin });
   field("paidAt", "Оплата", data.header?.paidAt, "datetime-local", { step: 1, readOnly: !isFullAdmin });
@@ -270,7 +269,6 @@ export function openRepairHeader(view, stage) {
       set(key, value.length === 16 ? value + ":00" : value, key === "date" ? view.card.date : view.data.header?.[key] || "");
     }
     for (const key of ["mileage", "keySlot"]) set(key, inputs[key].valueAsNumber, view.data[key]);
-    set("cashPayment", inputs.cashPayment.checked, view.data.cashPayment);
     const oldPhone = view.card.contactPhone || "";
     const oldVin = view.data.vin || "";
     set("phone", inputs.phone.disabled ? oldPhone : inputs.phone.value.trim(), oldPhone);

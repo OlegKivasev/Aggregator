@@ -100,6 +100,7 @@ test("work rows apply +5% on card payment, toggle with cashPayment, skip legal e
         performer: "Петров Алексей",
         performerId: perf2Id,
         price: 1050,
+        basePrice: 1000,
         hours: 1,
         multiplier: 1,
         total: 1050,
@@ -280,9 +281,26 @@ test("work rows apply +5% on card payment, toggle with cashPayment, skip legal e
     await physRow.dblclick();
     await page.waitForSelector("dialog.repair-order[open]", { timeout: 10000 });
 
+    // Header must NOT have the old «Оплата наличными» checkbox; only footer toggle is used
+    assert.equal(await page.locator('.dg-ro-header label.dg-checkbox-field input[type="checkbox"]').count(), 0, "Cash payment checkbox must be removed from PC header");
+    const payCashBtn = page.locator('dialog.repair-order[open] .repair-order-footer .repair-order-payment [data-payment="cash"]');
+    const payCardBtn = page.locator('dialog.repair-order[open] .repair-order-footer .repair-order-payment [data-payment="card"]');
+    assert.equal(await payCashBtn.isVisible(), true);
+    assert.equal(await payCardBtn.getAttribute("aria-pressed"), "true");
+
     // Switch to Работы tab
     await page.locator('dialog.repair-order[open] .dg-tab', { hasText: "Работы" }).click();
     await page.waitForSelector('#repair-order-work [data-order-add-row="work"]', { timeout: 5000 });
+
+    // Committed work row starts at 1 050,00 under card -> toggling Наличными strips +5% to 1 000,00!
+    const initCommittedRow = page.locator('#repair-order-work tr.order-committed-row').first();
+    assert.equal((await initCommittedRow.locator('td[data-dg-edit-cell="price"]').innerText()).replace(/\u00a0/g, " ").trim(), "1 050,00");
+    await payCashBtn.click();
+    assert.equal(await payCashBtn.getAttribute("aria-pressed"), "true");
+    assert.equal((await page.locator('#repair-order-work tr.order-committed-row').first().locator('td[data-dg-edit-cell="price"]').innerText()).replace(/\u00a0/g, " ").trim(), "1 000,00", "Switching to cash toggle must strip +5% from committed work row");
+    await payCardBtn.click();
+    assert.equal(await payCardBtn.getAttribute("aria-pressed"), "true");
+    assert.equal((await page.locator('#repair-order-work tr.order-committed-row').first().locator('td[data-dg-edit-cell="price"]').innerText()).replace(/\u00a0/g, " ").trim(), "1 050,00", "Switching back to card toggle must restore +5% on committed work row");
 
     // Add work #1 (catalog price = 0)
     await page.click('#repair-order-work [data-order-add-row="work"]');
@@ -292,13 +310,12 @@ test("work rows apply +5% on card payment, toggle with cashPayment, skip legal e
 
     const row1 = page.locator('#repair-order-work tr.order-inline-row').first();
     const perfCell1 = row1.locator('td[data-dg-edit-cell="performer"]');
-    // After picking a work, 1C-style inline chain immediately opens Performer combobox (empty, NOT Ответственный)
+    // After picking a work, 1C-style inline chain immediately opens Performer combobox (empty, NO «Не указан» option)
     const perfComboInput = perfCell1.locator('[data-order-performer-input="true"]');
     await perfComboInput.waitFor({ state: "visible" });
     assert.equal(await perfComboInput.inputValue(), "", "New work performer must be empty, NOT Ответственный");
     assert.equal(await perfComboInput.getAttribute("placeholder"), "Выберите исполнителя");
-    const defaultOptText = await perfCell1.locator('.order-performer-combo__option.is-default').innerText();
-    assert.equal(defaultOptText.trim(), "Не указан");
+    assert.equal(await perfCell1.locator('.order-performer-combo__option.is-default').count(), 0, "Work performer dropdown must not offer empty «Не указан» option");
     await perfComboInput.press("Escape");
     assert.equal((await perfCell1.innerText()).trim(), "—", "New work performer must be empty dash, NOT Ответственный");
     assert.equal(await perfCell1.evaluate((el) => el.classList.contains("dg-cell-required")), true, "Closing combobox without picking must keep red empty highlight");
@@ -326,20 +343,22 @@ test("work rows apply +5% on card payment, toggle with cashPayment, skip legal e
     await page.locator('.order-composer__option:visible').first().click();
 
     const row2 = page.locator('#repair-order-work tr.order-inline-row').first();
-    const row1After = page.locator('#repair-order-work tr.order-inline-row').nth(1);
     assert.equal((await row2.locator('td[data-dg-edit-cell="price"]').innerText()).trim(), "210,00", "Catalog work price 200 must show 210,00 for card payment");
+    // Press Escape to leave work #2 performer empty briefly for toggle check
+    await row2.locator('td[data-dg-edit-cell="performer"] [data-order-performer-input="true"]').press("Escape");
     assert.equal((await row2.locator('td[data-dg-edit-cell="performer"]').innerText()).trim(), "—");
 
-    // Toggle «Оплата наличными» ON -> both staged works drop back to base prices (200,00 and 100,00)
-    const cashCheckbox = page.locator('.dg-ro-header label.dg-checkbox-field input[type="checkbox"]');
-    await cashCheckbox.check();
+    // Toggle «Наличными» ON via footer toggle -> both staged works AND committed work drop back to base prices!
+    await payCashBtn.click();
     assert.equal((await page.locator('#repair-order-work tr.order-inline-row').first().locator('td[data-dg-edit-cell="price"]').innerText()).trim(), "200,00", "Switching to cash must remove +5% from work #2");
     assert.equal((await page.locator('#repair-order-work tr.order-inline-row').nth(1).locator('td[data-dg-edit-cell="price"]').innerText()).trim(), "100,00", "Switching to cash must remove +5% from work #1");
+    assert.equal((await page.locator('#repair-order-work tr.order-committed-row').first().locator('td[data-dg-edit-cell="price"]').innerText()).replace(/\u00a0/g, " ").trim(), "1 000,00", "Switching to cash must remove +5% from committed work");
 
-    // Toggle «Оплата наличными» OFF -> returns to 210,00 and 105,00
-    await cashCheckbox.uncheck();
+    // Toggle «Картой» back ON -> returns to 210,00, 105,00 and 1 050,00
+    await payCardBtn.click();
     assert.equal((await page.locator('#repair-order-work tr.order-inline-row').first().locator('td[data-dg-edit-cell="price"]').innerText()).trim(), "210,00");
     assert.equal((await page.locator('#repair-order-work tr.order-inline-row').nth(1).locator('td[data-dg-edit-cell="price"]').innerText()).trim(), "105,00");
+    assert.equal((await page.locator('#repair-order-work tr.order-committed-row').first().locator('td[data-dg-edit-cell="price"]').innerText()).replace(/\u00a0/g, " ").trim(), "1 050,00");
 
     // Enter manual Total = 300 on work #2 -> final sale total stays 300,00 (no second +5% like in 1C)
     const totalCell2 = page.locator('#repair-order-work tr.order-inline-row').first().locator('td[data-dg-edit-cell="total"]');
@@ -350,7 +369,7 @@ test("work rows apply +5% on card payment, toggle with cashPayment, skip legal e
     assert.equal((await page.locator('#repair-order-work tr.order-inline-row').first().locator('td[data-dg-edit-cell="price"]').innerText()).trim(), "300,00");
     assert.equal((await page.locator('#repair-order-work tr.order-inline-row').first().locator('td[data-dg-edit-cell="total"]').innerText()).trim(), "300,00");
 
-    // Edit committed work row: change price to 400 -> becomes 420,00, clear performer -> shows «—»
+    // Edit committed work row: change price to 400 -> becomes 420,00
     const committedRow = page.locator('#repair-order-work tr.order-committed-row').first();
     const committedPrice = committedRow.locator('td[data-dg-edit-cell="price"]');
     await committedPrice.dblclick();
@@ -365,10 +384,20 @@ test("work rows apply +5% on card payment, toggle with cashPayment, skip legal e
 
     const committedPerf = committedRow.locator('td[data-dg-edit-cell="performer"]');
     assert.equal(await committedPerf.evaluate((el) => el.classList.contains("dg-cell-required")), false, "Assigned committed work performer must not have red highlight");
-    await committedPerf.dblclick();
-    await committedPerf.locator('.order-performer-combo__option.is-default').click();
-    assert.equal((await committedPerf.innerText()).trim(), "—", "Cleared committed work performer must display dash, NOT Ответственный");
-    assert.equal(await committedPerf.evaluate((el) => el.classList.contains("dg-cell-required")), true, "Cleared committed work performer must turn red as unfilled");
+
+    // Trying to post while work #1 / #2 have empty performer MUST be blocked!
+    await page.click("[data-order-pc-save='post']");
+    await page.waitForFunction(
+      () => /Укажите исполнителя/u.test(document.querySelector(".dg-ro-banner")?.textContent || ""),
+      { timeout: 5000 },
+    );
+    assert.equal(applyCalls.length, 0, "Posting must be blocked when a work has empty performer");
+
+    // Assign performers to both new works
+    await page.locator('#repair-order-work tr.order-inline-row').first().locator('td[data-dg-edit-cell="performer"]').dblclick();
+    await page.locator('#repair-order-work tr.order-inline-row').first().locator('.order-performer-combo__option', { hasText: "Мусин Максим Владимирович" }).click();
+    await page.locator('#repair-order-work tr.order-inline-row').nth(1).locator('td[data-dg-edit-cell="performer"]').dblclick();
+    await page.locator('#repair-order-work tr.order-inline-row').nth(1).locator('.order-performer-combo__option', { hasText: "Петров Алексей" }).click();
 
     // Post and check payload sent to 1C
     await page.click("[data-order-pc-save='post']");
@@ -383,14 +412,25 @@ test("work rows apply +5% on card payment, toggle with cashPayment, skip legal e
     const addedZero = call.addItems.find((i) => i.productId === workZeroPriceId);
     const addedPriced = call.addItems.find((i) => i.productId === workPricedId);
     assert.equal(addedZero.price, 105);
-    assert.equal(addedZero.performerId, undefined, "Must not auto-send performerId when unassigned");
+    assert.equal(addedZero.performerId, perf2Id);
     assert.equal(addedPriced.price, 300);
-    assert.equal(addedPriced.performerId, undefined);
+    assert.equal(addedPriced.performerId, perf1Id);
     assert.equal(call.updateItems.length, 1);
     assert.equal(call.updateItems[0].price, 420);
-    assert.equal(call.updateItems[0].performerId, "");
 
-    // 2. Legal entity work order: NO +5% markup even when cashPayment=false!
+    // Toggle «Наличными» and save -> sends header.cashPayment = true to 1C!
+    await payCashBtn.click();
+    assert.equal(await payCashBtn.getAttribute("aria-pressed"), "true");
+    assert.equal((await page.locator('#repair-order-work tr.order-committed-row').first().locator('td[data-dg-edit-cell="price"]').innerText()).replace(/\u00a0/g, " ").trim(), "1 000,00");
+    await page.click("[data-order-pc-save='post']");
+    await page.waitForFunction(
+      () => document.querySelector("[data-order-pc-save='post']")?.disabled,
+      { timeout: 10000 },
+    );
+    assert.equal(applyCalls.length, 2);
+    assert.equal(applyCalls[1].header?.cashPayment, true, "Toggling Наличными and posting must send header.cashPayment=true to 1C");
+
+    // 2. Legal entity work order: NO +5% markup even when cashPayment=false, and payment toggle is hidden!
     await page.locator('#dw-sections-nav [data-dw-section-id="works"]').click();
     await page.locator('#dw-flyout-grid [data-dw-catalog-id="fn:repairs"]').click();
     const legalRow = page.locator(`#repairs-pc-mount tbody tr.dg-row[data-repair-document-id="${legalOrderId}"]`);
@@ -400,6 +440,7 @@ test("work rows apply +5% on card payment, toggle with cashPayment, skip legal e
       () => [...document.querySelectorAll('.dg-ro-header input')].some((el) => el.value === "НФНФ-002537"),
       { timeout: 10000 },
     );
+    assert.equal(await page.locator('dialog.repair-order[open] .repair-order-footer .repair-order-payment').isVisible(), false, "Payment toggle must be hidden for legal entity");
 
     await page.locator('dialog.repair-order[open] .dg-tab', { hasText: "Работы" }).click();
     await page.click('#repair-order-work [data-order-add-row="work"]');
@@ -407,6 +448,7 @@ test("work rows apply +5% on card payment, toggle with cashPayment, skip legal e
     await page.locator('.order-composer__option:visible').first().click();
 
     const legalWorkRow = page.locator('#repair-order-work tr.order-inline-row').first();
+    await legalWorkRow.locator('td[data-dg-edit-cell="performer"] [data-order-performer-input="true"]').press("Escape");
     assert.equal((await legalWorkRow.locator('td[data-dg-edit-cell="performer"]').innerText()).trim(), "—");
     const legalPriceCell = legalWorkRow.locator('td[data-dg-edit-cell="price"]');
     await legalPriceCell.dblclick();

@@ -715,17 +715,6 @@ export function buildPcOrderHeader({
   }
   const statusSel = statusCtrl.el;
 
-  const isLegal = Boolean(card.counterpartyName || data.isLegalEntity);
-  const cashLabel = node("label", undefined, "dg-checkbox-field");
-  const cashChk = document.createElement("input");
-  cashChk.type = "checkbox";
-  cashChk.checked = Boolean(data.cashPayment);
-  cashChk.disabled = !canEdit || isLegal;
-  if (canEdit && !isLegal) {
-    cashChk.addEventListener("change", () => patchField("cashPayment", cashChk.checked));
-  }
-  cashLabel.append(cashChk, node("span", "Оплата наличными"));
-
   const clientGroup = createDocHeaderGroup({
     title: "Клиент и договор",
     className: "dg-ro-group--client",
@@ -748,7 +737,6 @@ export function buildPcOrderHeader({
 
   const docGroup = createDocHeaderGroup({
     title: "Документ и статус",
-    headerRight: cashLabel,
     className: "dg-ro-group--doc",
     fields: [
       makeField("Состояние", statusSel),

@@ -1201,18 +1201,20 @@ test("Desktop PC workspace mode unifies 1C sections, places grouped open tabs be
     assert.equal(await selector.getAttribute("data-value"), "Готов к проверке", "Admin can change individual order status");
     assert.equal(await pcHeader.locator('[data-ro-field="mileage"]').inputValue(), "0");
     assert.doesNotMatch(await pcHeader.locator(".dg-doc-extra__summary").innerText(), /ИП Кивасёв/);
-    // Individual work order: "Оплата наличными" checkbox must be clickable and IMMEDIATELY update footer total (like 1C)
-    const cashChk = pcHeader.locator('label.dg-checkbox-field input[type="checkbox"]');
-    assert.equal(await cashChk.isDisabled(), false, "Cash payment checkbox must be enabled for individual client");
+    // Individual work order: no «Оплата наличными» checkbox in header; footer «Наличными / Картой» toggle updates footer total immediately (like 1C)
+    assert.equal(await pcHeader.locator('label.dg-checkbox-field input[type="checkbox"]').count(), 0, "Cash payment checkbox must be removed from PC header");
+    const payCashBtn = form.locator('.repair-order-footer .repair-order-payment [data-payment="cash"]');
+    const payCardBtn = form.locator('.repair-order-footer .repair-order-payment [data-payment="card"]');
+    assert.equal(await payCashBtn.isDisabled(), false, "Cash payment toggle must be enabled for individual client");
     const totalEl = form.locator(".repair-order-footer .repair-order-total-item dd");
     const totalBeforeCashToggle = (await totalEl.textContent()).trim();
-    const wasCashChecked = await cashChk.isChecked();
-    await cashChk.click();
-    assert.equal(await cashChk.isChecked(), !wasCashChecked);
+    const wasCashPressed = (await payCashBtn.getAttribute("aria-pressed")) === "true";
+    await (wasCashPressed ? payCardBtn : payCashBtn).click();
+    assert.equal(await payCashBtn.getAttribute("aria-pressed"), String(!wasCashPressed));
     const totalAfterCashToggle = (await totalEl.textContent()).trim();
-    assert.notEqual(totalAfterCashToggle, totalBeforeCashToggle, "Clicking Оплата наличными must immediately update footer total before posting");
+    assert.notEqual(totalAfterCashToggle, totalBeforeCashToggle, "Clicking payment toggle must immediately update footer total before posting");
     // Toggle back to leave Order #2 clean
-    await cashChk.click();
+    await (wasCashPressed ? payCashBtn : payCardBtn).click();
     assert.equal((await totalEl.textContent()).trim(), totalBeforeCashToggle);
     // Hover over Заказ-наряды tab -> grouped hover popover shows Список first, then both open orders!
     await page.locator('#dw-open-tabs-list [data-dw-tab-key="repairs"]').hover();

@@ -1310,15 +1310,27 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     if (discountBar) totals.before(discountBar);
     const isOrder = documentType === "order";
     const isLegal = isOrder || Boolean(card.counterpartyName) || card.isLegalEntity === true;
+    const canEditPayment = Boolean(isDesktopRepair() && !isOrder && !isLegal && view.canEditHeader && view.editor?.isAdmin && !view.editor?.isSaving());
     const amounts = paymentAmounts(card, data);
     const reduction = discount(data);
     paymentGroup.hidden = isLegal;
     footerLedger.classList.toggle("repair-order-footer__ledger--single", isLegal);
-    paymentNote.hidden = isLegal || (amounts.totals.cash != null && amounts.totals.card != null);
-    previewPayment = (mode) => {
+    paymentNote.hidden = isLegal || canEditPayment || (amounts.totals.cash != null && amounts.totals.card != null);
+    previewPayment = (mode, { fromUser = false } = {}) => {
+      if (fromUser && canEditPayment) {
+        const nextCash = mode === "cash";
+        const draft = structuredClone(view.headerDraft ?? { patch: {}, names: {} });
+        if (nextCash === Boolean(view.data?.cashPayment)) {
+          delete draft.patch.cashPayment;
+        } else {
+          draft.patch.cashPayment = nextCash;
+        }
+        setHeaderDraft(view, draft);
+        return;
+      }
       if (!isLegal) {
         for (const button of paymentButtons) {
-          button.disabled = amounts.totals[button.dataset.payment] == null;
+          button.disabled = !canEditPayment && amounts.totals[button.dataset.payment] == null;
           button.setAttribute("aria-pressed", String(button.dataset.payment === mode));
         }
       }
@@ -1336,7 +1348,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       const showAdvance = customerAdvance > 0;
       const showDue = effectiveDue != null && (effectiveDue > 0 || (showAdvance && totalForMode > 0))
         && (card.paymentStatus === "partially_paid" || effectivePaid > 0 || showAdvance);
-      const showBreakdown = isLegal || mode === amounts.selected;
+      const showBreakdown = isLegal || canEditPayment || mode === amounts.selected;
       const isOwnGoods = Boolean(view.ownGoodsScope);
       const breakdown = showBreakdown && !isOrder
         ? [
@@ -1363,10 +1375,10 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     const desiredMode = hasDraftCash
       ? (view.headerDraft.patch.cashPayment ? "cash" : "card")
       : amounts.selected;
-    const initialMode = !isLegal && amounts.totals[desiredMode] != null ? desiredMode : amounts.selected;
+    const initialMode = !isLegal && (canEditPayment || amounts.totals[desiredMode] != null) ? desiredMode : amounts.selected;
     previewPayment(initialMode);
   };
-  for (const button of paymentButtons) button.addEventListener("click", () => previewPayment?.(button.dataset.payment));
+  for (const button of paymentButtons) button.addEventListener("click", () => previewPayment?.(button.dataset.payment, { fromUser: true }));
 
   const renderFacts = (card, data, requestId, canOpenCustomers) => {
     const customerLabel = data.customer || card.counterpartyName || card.vehicleName || missing;
@@ -3634,24 +3646,45 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
 
   const computeDisplayFinancials = (view) => {
     const { card, data, editor, documentType } = view;
-    if (editor?.isAdmin && (editor.hasItemChanges() || editor.isHeaderVatChanged?.())) {
+    const hasHeaderCashChange = Boolean(view.headerDraft?.patch && "cashPayment" in view.headerDraft.patch);
+    const effCashPayment = hasHeaderCashChange ? Boolean(view.headerDraft.patch.cashPayment) : Boolean(data.cashPayment);
+    const hasItemsOrVatChanges = Boolean(editor?.isAdmin && (editor.hasItemChanges() || editor.isHeaderVatChanged?.()));
+    if (editor?.isAdmin && (hasItemsOrVatChanges || hasHeaderCashChange)) {
       const live = editor.computeLiveTotals();
       const origTotal = Number(data.total) || 0;
-      const delta = live.grandTotal - origTotal;
-      const shiftMoney = (val) => (val == null ? val : Math.max(0, Math.round((val + delta) * 100) / 100));
       const isLegal = documentType === "order" || Boolean(card.counterpartyName) || card.isLegalEntity === true;
       const shouldRoundCash = !isLegal && live.goodsTotal > 0;
-      const rawCashTotal = shiftMoney(data.cashTotal);
-      const nextCashTotal = rawCashTotal == null
-        ? rawCashTotal
-        : (shouldRoundCash ? roundCashTotal(rawCashTotal) : rawCashTotal);
-      const rawCardTotal = shiftMoney(data.cardTotal);
-      const nextCardTotal = rawCardTotal != null && nextCashTotal != null && !isLegal
-        ? Math.max(rawCardTotal, nextCashTotal)
-        : rawCardTotal;
-      const nextTotal = data.cashPayment && shouldRoundCash
-        ? roundCashTotal(live.grandTotal)
-        : live.grandTotal;
+      let nextTotal;
+      let nextCashTotal;
+      let nextCardTotal;
+      let displayGoodsTotal = live.goodsTotal;
+      if (!hasItemsOrVatChanges && hasHeaderCashChange) {
+        const serverModeTotal = effCashPayment ? data.cashTotal : data.cardTotal;
+        if (data.goods.length > 0 && serverModeTotal != null) {
+          nextTotal = serverModeTotal;
+          displayGoodsTotal = Math.max(0, Math.round((nextTotal - live.workTotal) * 100) / 100);
+        } else {
+          nextTotal = effCashPayment && shouldRoundCash ? roundCashTotal(live.grandTotal) : live.grandTotal;
+        }
+        nextCashTotal = effCashPayment ? nextTotal : (data.cashTotal ?? null);
+        nextCardTotal = !effCashPayment ? nextTotal : (data.cardTotal ?? null);
+      } else {
+        const delta = live.grandTotal - origTotal;
+        const shiftMoney = (val) => (val == null ? val : Math.max(0, Math.round((val + delta) * 100) / 100));
+        const rawCashTotal = shiftMoney(data.cashTotal);
+        nextCashTotal = rawCashTotal == null
+          ? rawCashTotal
+          : (shouldRoundCash ? roundCashTotal(rawCashTotal) : rawCashTotal);
+        const rawCardTotal = shiftMoney(data.cardTotal);
+        nextCardTotal = rawCardTotal != null && nextCashTotal != null && !isLegal
+          ? Math.max(rawCardTotal, nextCashTotal)
+          : rawCardTotal;
+        nextTotal = effCashPayment && shouldRoundCash
+          ? roundCashTotal(live.grandTotal)
+          : live.grandTotal;
+        if (effCashPayment) nextCashTotal = nextTotal;
+        else nextCardTotal = nextTotal;
+      }
       const paid = data.paidAmount ?? (card.amountDue > 0 ? origTotal - card.amountDue : undefined);
       const liveCard = {
         ...card,
@@ -3661,9 +3694,10 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       };
       const liveData = {
         ...data,
+        cashPayment: effCashPayment,
         total: nextTotal,
-        cashTotal: data.cashPayment ? nextTotal : nextCashTotal,
-        cardTotal: !data.cashPayment ? (nextCardTotal ?? nextTotal) : nextCardTotal,
+        cashTotal: nextCashTotal,
+        cardTotal: nextCardTotal,
         discountAmount: live.discountAmount,
         discountPercent: live.discountPercent,
       };
@@ -3671,7 +3705,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         card: liveCard,
         data: liveData,
         discountSummary: live.discountSummary,
-        goodsTotal: live.goodsTotal,
+        goodsTotal: displayGoodsTotal,
         workTotal: live.workTotal,
       };
     }
@@ -4502,6 +4536,12 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
           ? Boolean(patch.cashPayment)
           : Boolean(view.data?.cashPayment);
         return !cashPayment;
+      },
+      getInitialWorkCardMarkup: () => {
+        if (view.documentType !== "workOrder") return false;
+        const isLegal = Boolean(view.card?.counterpartyName || view.data?.isLegalEntity === true || view.card?.isLegalEntity === true);
+        if (isLegal) return false;
+        return !Boolean(view.data?.cashPayment);
       },
       onResetHeader() {
         if (!view.headerDraft) return;

@@ -144,15 +144,21 @@ test("Новый заказ-наряд: Договор + Пробег в одн�
     await form.locator(".dg-ctx-menu:not([hidden]) .dg-ctx-menu__item").first().click();
     assert.equal(await form.locator(".dg-doc-scroll tbody tr.dg-row").count(), 1);
 
-    // Возвращаем физлицо (по умолчанию «Оплата наличными» снята -> на работы действует +5% за карту)
+    // Возвращаем физлицо (в футере единый тумблер Наличными/Картой, по умолчанию Картой -> +5% на работы)
+    assert.equal(await form.locator('.dg-checkbox-field input[type="checkbox"]').count(), 0, "Cash checkbox must be removed from new work order header");
+    const payCashBtn = form.locator('.dg-footer .repair-order-payment [data-payment="cash"]');
+    const payCardBtn = form.locator('.dg-footer .repair-order-payment [data-payment="card"]');
+    // Для юрлица тумблер оплаты скрыт
+    assert.equal(await payCashBtn.isVisible(), false, "Payment toggle must be hidden for legal entity");
+
     await partyInput.click();
     await partyInput.fill("Lada");
     await page.locator(".doc-choices").getByText("Lada Vesta | A123BC163").click();
-    const cashCheckbox = form.locator('.dg-checkbox-field input[type="checkbox"]');
-    assert.equal(await cashCheckbox.isVisible(), true);
-    assert.equal(await cashCheckbox.isChecked(), false);
+    assert.equal(await payCashBtn.isVisible(), true);
+    assert.equal(await payCardBtn.getAttribute("aria-pressed"), "true");
+    assert.equal(await payCashBtn.getAttribute("aria-pressed"), "false");
 
-    // 6. На вкладке «Работы»: выбор работы -> автопереход на Исполнитель -> Цена (+5% за карту) -> Кратность
+    // 6. На вкладке «Работы»: выбор работы -> автопереход на Исполнитель (без «Не указан») -> Цена (+5% за карту) -> Кратность
     await form.locator(".dg-tab", { hasText: "Работы" }).click();
     await form.locator(".dg-doc-scroll").click({ button: "right" });
     await form.locator(".dg-ctx-menu:not([hidden])").waitFor({ state: "visible" });
@@ -162,10 +168,11 @@ test("Новый заказ-наряд: Договор + Пробег в одн�
     const workRow = form.locator(".dg-doc-scroll tbody tr.dg-row").first();
     await workRow.waitFor({ state: "visible" });
 
-    // Выбираем работу -> фокус автоматически переходит в «Исполнитель»
+    // Выбираем работу -> фокус автоматически переходит в «Исполнитель» (без пустого варианта «Не указан»)
     await workRow.locator(".doc-choices").getByText("Адаптация генератора").click();
     const perfInput = workRow.locator('td[data-dg-edit-cell="performer"] input');
     await perfInput.waitFor({ state: "visible" });
+    assert.equal(await workRow.locator('.order-performer-combo__option.is-default').count(), 0, "Work performer dropdown must not show «Не указан»");
     await workRow.locator('.order-performer-combo__option', { hasText: "Петров Пётр Петрович" }).click();
 
     // После выбора исполнителя фокус автоматически переходит в «Цена»
@@ -184,12 +191,14 @@ test("Новый заказ-наряд: Договор + Пробег в одн�
     await multInput.press("Enter");
     assert.match((await workRow.locator('td[data-dg-edit-cell="sum"]').textContent() || "").replace(/\u00a0/g, " "), /21 000,00/);
 
-    // Переключение «Оплата наличными» сразу снимает +5% (10 000 x 2 = 20 000), снятие — возвращает 21 000
-    await cashCheckbox.check();
+    // Переключение тумблера на «Наличными» сразу снимает +5% (10 000 x 2 = 20 000), «Картой» — возвращает 21 000
+    await payCashBtn.click();
+    assert.equal(await payCashBtn.getAttribute("aria-pressed"), "true");
     const workRowCash = form.locator(".dg-doc-scroll tbody tr.dg-row").first();
     assert.match((await workRowCash.locator('td[data-dg-edit-cell="price"]').textContent() || "").replace(/\u00a0/g, " "), /10 000,00/);
     assert.match((await workRowCash.locator('td[data-dg-edit-cell="sum"]').textContent() || "").replace(/\u00a0/g, " "), /20 000,00/);
-    await cashCheckbox.uncheck();
+    await payCardBtn.click();
+    assert.equal(await payCardBtn.getAttribute("aria-pressed"), "true");
     const workRowCard = form.locator(".dg-doc-scroll tbody tr.dg-row").first();
     assert.match((await workRowCard.locator('td[data-dg-edit-cell="price"]').textContent() || "").replace(/\u00a0/g, " "), /10 500,00/);
     assert.match((await workRowCard.locator('td[data-dg-edit-cell="sum"]').textContent() || "").replace(/\u00a0/g, " "), /21 000,00/);

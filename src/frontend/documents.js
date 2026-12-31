@@ -730,15 +730,38 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
     };
     let onWorkCardMarkupChanged = () => {};
 
-    const cashLabel = node("label", undefined, "dg-checkbox-field");
-    const cashChk = document.createElement("input");
-    cashChk.type = "checkbox";
-    cashChk.checked = Boolean(model.cashPayment);
-    cashChk.addEventListener("change", () => {
-      model.cashPayment = Boolean(cashChk.checked);
+    const paymentToggleGroup = node("div", undefined, "repair-order-payment");
+    paymentToggleGroup.setAttribute("role", "group");
+    paymentToggleGroup.setAttribute("aria-label", "Способ оплаты");
+    const paymentCashBtn = node("button", "Наличными");
+    paymentCashBtn.type = "button";
+    paymentCashBtn.dataset.payment = "cash";
+    const paymentCardBtn = node("button", "Картой");
+    paymentCardBtn.type = "button";
+    paymentCardBtn.dataset.payment = "card";
+    paymentToggleGroup.append(paymentCashBtn, paymentCardBtn);
+    const syncPaymentToggleUi = () => {
+      if (!workOrder || customerIsLegal) {
+        paymentToggleGroup.hidden = true;
+        return;
+      }
+      paymentToggleGroup.hidden = false;
+      paymentCashBtn.setAttribute("aria-pressed", String(Boolean(model.cashPayment)));
+      paymentCardBtn.setAttribute("aria-pressed", String(!model.cashPayment));
+    };
+    paymentCashBtn.addEventListener("click", () => {
+      if (customerIsLegal || model.cashPayment) return;
+      model.cashPayment = true;
+      syncPaymentToggleUi();
       onWorkCardMarkupChanged();
     });
-    cashLabel.append(cashChk, node("span", "Оплата наличными"));
+    paymentCardBtn.addEventListener("click", () => {
+      if (customerIsLegal || !model.cashPayment) return;
+      model.cashPayment = false;
+      syncPaymentToggleUi();
+      onWorkCardMarkupChanged();
+    });
+    syncPaymentToggleUi();
 
     const mileageInput = input("number", "", (v) => { model.mileage = v; });
     mileageInput.min = "0";
@@ -768,9 +791,6 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
       customerIsLegal = isLegal;
       if (isLegal) {
         model.cashPayment = false;
-        cashChk.checked = false;
-        cashChk.disabled = true;
-        cashLabel.hidden = true;
         phoneField.hidden = true;
         legalContactRow.hidden = false;
         mechanicField.hidden = false;
@@ -782,8 +802,6 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
         mechanicInput.value = mechName;
         mechPhoneInput.value = mechPhone;
       } else {
-        cashChk.disabled = false;
-        cashLabel.hidden = false;
         legalContactRow.hidden = true;
         mechanicField.hidden = true;
         mechPhoneField.hidden = true;
@@ -794,6 +812,7 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
         model.phone = custPhone;
         phoneInput.value = custPhone;
       }
+      syncPaymentToggleUi();
       if (isWorkCardMarkupEnabled() !== prevMarkup) {
         onWorkCardMarkupChanged();
       }
@@ -848,7 +867,6 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
         contractMileageRow,
         field("Ответственный", responsiblePicker),
         contactSlot,
-        cashLabel,
       );
       syncContactFieldsForCustomer(null);
     } else {
@@ -1278,6 +1296,7 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
     const footer = node("footer", undefined, "dg-footer");
     const footerLeft = node("div", undefined, "dg-footer__left");
     const footerCount = node("span", "Позиций: 0", "dg-footer__meta");
+    if (workOrder) footerLeft.append(paymentToggleGroup);
     footerLeft.append(footerCount);
     const footerRight = node("div", undefined, "dg-footer__right");
     const footerTotal = node("span", "Всего: 0,00 ₽", "dg-footer__sum");
@@ -1789,14 +1808,18 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
             tdPerf.dataset.dgEditCell = "performer";
             const paintPerf = () => {
               tdPerf.classList.remove("dg-cell-editing");
+              const missingWorkPerf = isWorksTab && !rowObj.performerId;
+              tdPerf.classList.toggle("dg-cell-required", missingWorkPerf);
               tdPerf.textContent = rowObj.performerName ? formatShortFio(rowObj.performerName) : "—";
-              if (rowObj.performerName) tdPerf.title = rowObj.performerName;
+              if (missingWorkPerf) tdPerf.title = "Укажите исполнителя работы";
+              else if (rowObj.performerName) tdPerf.title = rowObj.performerName;
               else tdPerf.removeAttribute("title");
             };
             paintPerf();
             attachPcCellEditTrigger(tdPerf, () => {
               if (activeCell?.td === tdPerf) return;
               closeActiveCell(true);
+              tdPerf.classList.remove("dg-cell-required");
               tdPerf.classList.add("dg-cell-editing");
               const wrap = node("div", undefined, "order-performer-combo");
               const inp = document.createElement("input");
@@ -1821,7 +1844,7 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
                 rowObj.performerId = opt.id;
                 rowObj.performerName = opt.isDefault ? "" : opt.name;
                 finish();
-                if (isWorksTab) {
+                if (isWorksTab && opt.id) {
                   stepPcRowCellEditor(tr, "performer", 1, { fieldOrder: rowStepOrder, wrapToNextRow: false });
                 }
               };
@@ -1835,7 +1858,7 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
               };
               const renderOpts = (q = "") => {
                 const needle = q.trim().toLowerCase();
-                const opts = [{ id: "", name: activeLinesTab === "works" ? "Не указан" : "Не распределён", isDefault: true }];
+                const opts = isWorksTab ? [] : [{ id: "", name: "Не распределён", isDefault: true }];
                 for (const p of performersList) {
                   if (!needle || String(p.name || "").toLowerCase().includes(needle)) {
                     opts.push({ id: p.id, name: p.name, isDefault: false });
@@ -1843,21 +1866,25 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
                 }
                 currentOpts = opts;
                 const matchedIdx = opts.findIndex((o) => o.id && o.id === (rowObj.performerId || ""));
-                activeOptIdx = matchedIdx >= 0 ? matchedIdx : (opts.length > 1 ? 1 : 0);
+                activeOptIdx = matchedIdx >= 0 ? matchedIdx : (isWorksTab ? 0 : (opts.length > 1 ? 1 : 0));
                 const frag = document.createDocumentFragment();
-                opts.forEach((opt, i) => {
-                  const b = node("button", opt.name, `order-performer-combo__option${opt.isDefault ? " is-default" : ""}${opt.id === (rowObj.performerId || "") ? " is-selected" : ""}${i === activeOptIdx ? " is-active" : ""}`);
-                  b.type = "button";
-                  b.setAttribute("role", "option");
-                  b.setAttribute("aria-selected", String(i === activeOptIdx));
-                  b.addEventListener("mousedown", (me) => me.preventDefault());
-                  b.addEventListener("mouseenter", () => {
-                    activeOptIdx = i;
-                    syncActiveOpt();
+                if (!opts.length) {
+                  frag.append(node("div", "Сотрудники не найдены", "order-composer__status"));
+                } else {
+                  opts.forEach((opt, i) => {
+                    const b = node("button", opt.name, `order-performer-combo__option${opt.isDefault ? " is-default" : ""}${opt.id === (rowObj.performerId || "") ? " is-selected" : ""}${i === activeOptIdx ? " is-active" : ""}`);
+                    b.type = "button";
+                    b.setAttribute("role", "option");
+                    b.setAttribute("aria-selected", String(i === activeOptIdx));
+                    b.addEventListener("mousedown", (me) => me.preventDefault());
+                    b.addEventListener("mouseenter", () => {
+                      activeOptIdx = i;
+                      syncActiveOpt();
+                    });
+                    b.addEventListener("click", () => pickPerformerOption(opt));
+                    frag.append(b);
                   });
-                  b.addEventListener("click", () => pickPerformerOption(opt));
-                  frag.append(b);
-                });
+                }
                 drop.replaceChildren(frag);
                 const w = Math.round(wrap.getBoundingClientRect().width) || 240;
                 positionFloatingDropdown(drop, wrap, { minWidth: Math.max(240, w), maxWidth: Math.max(w, window.innerWidth - 16), preferredMaxHeight: 280 });
@@ -2121,6 +2148,20 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
           price: Number(r.price) || 0,
           ...(r.performerId ? { performerId: r.performerId } : {}),
         }));
+      if (workOrder) {
+        const missingWorkPerf = model.works.find((r) => r.productId && !r.performerId);
+        if (missingWorkPerf) {
+          if (activeLinesTab !== "works") {
+            activeLinesTab = "works";
+            renderRows();
+          }
+          setBanner(`Укажите исполнителя для работы «${missingWorkPerf.product || "без названия"}».`, "error");
+          const targetTr = [...rowMap.entries()].find(([, r]) => r === missingWorkPerf)?.[0];
+          const perfTd = targetTr?.querySelector('td[data-dg-edit-cell="performer"]');
+          if (perfTd) requestAnimationFrame(() => triggerPcCellEdit(perfTd));
+          return;
+        }
+      }
 
       const shouldPost = submitMode === "post" || submitMode === "postAndClose";
       setBanner(shouldPost ? "Проводим заказ в 1С…" : "Записываем в 1С…", "info");

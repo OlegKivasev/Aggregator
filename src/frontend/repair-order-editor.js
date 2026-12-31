@@ -193,6 +193,7 @@ export function createOrderEditorController({
   onSaveBarChanged,
   getHeaderChanges = () => null,
   getWorkCardMarkupEnabled = null,
+  getInitialWorkCardMarkup = null,
   loadVatRates = null,
   onResetHeader,
   onRequestCancelRow = null,
@@ -251,6 +252,28 @@ export function createOrderEditorController({
     const patch = getHeaderChanges?.();
     const cash = patch && "cashPayment" in patch ? Boolean(patch.cashPayment) : taxSettings?.cashPayment;
     return cash === false;
+  };
+  const isInitialWorkCardMarkupEnabled = () => {
+    if (typeof getInitialWorkCardMarkup === "function") return Boolean(getInitialWorkCardMarkup());
+    if (documentType !== "workOrder" || taxSettings?.isLegalEntity === true) return false;
+    return taxSettings?.cashPayment === false;
+  };
+  const resolveCommittedWorkBasePrice = (row) => {
+    if (typeof row?.basePrice === "number" && Number.isFinite(row.basePrice) && row.basePrice > 0) {
+      return row.basePrice;
+    }
+    const origPrice = Number(row?.price) || 0;
+    return isInitialWorkCardMarkupEnabled() ? origPrice / WORK_CARD_MARKUP_FACTOR : origPrice;
+  };
+  const getEffectiveCommittedWorkPrice = (row, patch = null) => {
+    if (patch && (patch.priceEditedByUser || patch.changedProduct)) {
+      return patch.price;
+    }
+    const origPrice = Number(row?.price) || 0;
+    const curMarkup = isWorkCardMarkupEnabled();
+    if (curMarkup === isInitialWorkCardMarkupEnabled()) return origPrice;
+    const base = resolveCommittedWorkBasePrice(row);
+    return curMarkup ? roundMoney(base * WORK_CARD_MARKUP_FACTOR) : roundMoney(base);
   };
   const applyWorkCardMarkup = (basePrice) => {
     const clean = parseNonNegativeMoney(basePrice, 0);
@@ -722,7 +745,7 @@ export function createOrderEditorController({
     const nextMarkup = isWorkCardMarkupEnabled();
     if (nextMarkup === lastWorkCardMarkup) return false;
     lastWorkCardMarkup = nextMarkup;
-    let changed = false;
+    let changed = (getCommittedRows().work || []).length > 0;
     for (const row of stagedNewRows) {
       if (row.itemType === "work" && typeof row.basePrice === "number") {
         const nextPrice = nextMarkup ? roundMoney(row.basePrice * WORK_CARD_MARKUP_FACTOR) : roundMoney(row.basePrice);
@@ -915,8 +938,10 @@ export function createOrderEditorController({
     const computeOptions = (rawQuery) => {
       const q = String(rawQuery ?? "").trim().toLocaleLowerCase("ru-RU");
       const words = q ? q.split(/\s+/).filter(Boolean) : [];
-      const defaultLabel = panelItemType === "goods" ? "Не распределён" : "Не указан";
-      const defaultMatches = !words.length || words.every((w) => defaultLabel.toLocaleLowerCase("ru-RU").includes(w));
+      const allowEmptyOption = panelItemType === "goods";
+      const defaultLabel = "Не распределён";
+      const defaultMatches = allowEmptyOption
+        && (!words.length || words.every((w) => defaultLabel.toLocaleLowerCase("ru-RU").includes(w)));
       const defaultOpt = defaultMatches ? { id: "", name: defaultLabel, isDefault: true, isRecent: false, isLastUsed: false } : null;
 
       const recentIds = getRecentPerformerIds();
@@ -1014,7 +1039,7 @@ export function createOrderEditorController({
     input.addEventListener("focus", () => {
       if (disabled) return;
       open = true;
-      activeIndex = -1;
+      activeIndex = panelItemType === "work" && !currentId ? 0 : -1;
       renderList();
       if (input.value) input.select();
     });
@@ -1023,7 +1048,7 @@ export function createOrderEditorController({
       if (disabled) return;
       if (!open) {
         open = true;
-        activeIndex = -1;
+        activeIndex = panelItemType === "work" && !currentId ? 0 : -1;
         renderList();
       }
     });
@@ -1032,7 +1057,7 @@ export function createOrderEditorController({
       if (disabled) return;
       open = true;
       activeIndex = 0;
-      if (input.value.trim() === "" && currentId !== "") {
+      if (panelItemType === "goods" && input.value.trim() === "" && currentId !== "") {
         currentId = "";
         committedText = "";
         onChange("", "");
@@ -1936,7 +1961,13 @@ export function createOrderEditorController({
           stepRowCellEditor(tr, cellKey, e.shiftKey ? -1 : 1, { fieldOrder: stepOrder });
         }
       });
-      input.addEventListener("blur", () => finish(true));
+      input.addEventListener("blur", (e) => {
+        if (e.relatedTarget instanceof Element && e.relatedTarget.closest(".dg-ro-toolbar, .order-save-bar, .repair-order-payment")) {
+          setTimeout(() => finish(true), 0);
+          return;
+        }
+        finish(true);
+      });
 
       activeCellEditor = { td: cell, finish };
       cell.replaceChildren(input);
@@ -4393,15 +4424,16 @@ export function createOrderEditorController({
     const goodsSummary = computeGoodsDiscountSummary();
     const committed = getCommittedRows();
     const committedWork = committed.work || [];
+    const workMarkupChanged = isWorkCardMarkupEnabled() !== isInitialWorkCardMarkupEnabled();
     let workNetTotal = 0;
     for (let fullIndex = 0; fullIndex < committedWork.length; fullIndex += 1) {
       const row = committedWork[fullIndex];
       const key = committedRowKey("work", row, fullIndex);
       if (stagedCommittedDeletions.has(key) || stagedCommittedCancellations.has(key)) continue;
       const patch = stagedCommittedUpdates.get(key);
-      if (patch || isHeaderVatChanged()) {
+      if (patch || isHeaderVatChanged() || workMarkupChanged) {
         const qtyVal = patch ? (patch.quantity > 0 ? patch.quantity : 1) : (row.multiplier > 0 ? row.multiplier : 1);
-        const priceVal = patch ? patch.price : (Number(row.price) || 0);
+        const priceVal = getEffectiveCommittedWorkPrice(row, patch);
         const mult = (row.hours > 0 ? row.hours : 1) * qtyVal;
         const effVat = resolveRowVat(row, patch);
         workNetTotal = Math.round((workNetTotal + grossTotal(Math.round(priceVal * mult * 100) / 100, effVat.rate)) * 100) / 100;
@@ -4853,7 +4885,8 @@ export function createOrderEditorController({
         article: row.article || "",
         stock: row.stock,
         quantity: origQty,
-        price: Number(row.price) || 0,
+        price: panelItemType === "work" ? getEffectiveCommittedWorkPrice(row, null) : (Number(row.price) || 0),
+        ...(panelItemType === "work" ? { basePrice: resolveCommittedWorkBasePrice(row), priceEditedByUser: false } : {}),
         performerId: row.performerId || "",
         performerName: row.performer || "",
         discountPercent: Number(row.discountPercent) || 0,
@@ -4874,7 +4907,9 @@ export function createOrderEditorController({
     const patch = stagedCommittedUpdates.get(key);
     if (!patch) return;
     const sameProduct = !patch.changedProduct;
-    const samePrice = Math.abs(patch.price - patch.origPrice) < 0.005;
+    const samePrice = patch.itemType === "work"
+      ? (!patch.priceEditedByUser || (isWorkCardMarkupEnabled() === isInitialWorkCardMarkupEnabled() && Math.abs(patch.price - patch.origPrice) < 0.005))
+      : Math.abs(patch.price - patch.origPrice) < 0.005;
     const sameQty = Math.abs(patch.quantity - patch.origQuantity) < 0.0001;
     const samePerf = (patch.performerId || "") === (patch.origPerformerId || "");
     const sameDiscPct = Math.abs((patch.discountPercent || 0) - (patch.origDiscountPercent || 0)) < 0.005;
@@ -4921,6 +4956,7 @@ export function createOrderEditorController({
 
     const getEffPrice = () => {
       const p = stagedCommittedUpdates.get(key);
+      if (isWorkRow) return getEffectiveCommittedWorkPrice(row, p);
       return p ? p.price : (Number(row.price) || 0);
     };
     const getEffQty = () => {
@@ -4955,7 +4991,8 @@ export function createOrderEditorController({
     const getEffVat = () => resolveRowVat(row, stagedCommittedUpdates.get(key) || null);
     const calcEffSum = () => {
       const p = stagedCommittedUpdates.get(key);
-      if (!p) {
+      const workMarkupChanged = isWorkRow && isWorkCardMarkupEnabled() !== isInitialWorkCardMarkupEnabled();
+      if (!p && !workMarkupChanged) {
         if (row.noAccounting) return 0;
         if (typeof row.sum === "number" && Number.isFinite(row.sum)) return row.sum;
         const mult = isWorkRow
@@ -4966,19 +5003,24 @@ export function createOrderEditorController({
         if (gross > 0 || disc > 0) return Math.max(0, roundMoney(gross - disc));
         return Number(row.total) || 0;
       }
-      if (p.noAccounting) return 0;
-      const mult = isWorkRow ? ((row.hours > 0 ? row.hours : 1) * p.quantity) : p.quantity;
-      const gross = Math.round(p.price * mult * 100) / 100;
-      const disc = p.discountMode === "amount"
-        ? Math.min(p.discountAmount || 0, gross)
-        : (p.discountPercent > 0
-          ? Math.round(gross * p.discountPercent) / 100
-          : Math.min(p.discountAmount || 0, gross));
+      if (p ? p.noAccounting : row.noAccounting) return 0;
+      const effQtyNow = p ? p.quantity : (isWorkRow ? (row.multiplier > 0 ? row.multiplier : 1) : (Number(row.quantity) || 0));
+      const effPriceNow = getEffPrice();
+      const mult = isWorkRow ? ((row.hours > 0 ? row.hours : 1) * effQtyNow) : effQtyNow;
+      const gross = Math.round(effPriceNow * mult * 100) / 100;
+      const disc = p
+        ? (p.discountMode === "amount"
+          ? Math.min(p.discountAmount || 0, gross)
+          : (p.discountPercent > 0
+            ? Math.round(gross * p.discountPercent) / 100
+            : Math.min(p.discountAmount || 0, gross)))
+        : (Number(row.discountAmount) || 0);
       return Math.max(0, Math.round((gross - disc) * 100) / 100);
     };
     const calcEffTax = () => {
       const p = stagedCommittedUpdates.get(key);
-      if (!p && !isHeaderVatChanged()) {
+      const workMarkupChanged = isWorkRow && isWorkCardMarkupEnabled() !== isInitialWorkCardMarkupEnabled();
+      if (!p && !isHeaderVatChanged() && !workMarkupChanged) {
         if (!taxSettings?.vat) return 0;
         return Number(row.tax) || 0;
       }
@@ -4986,7 +5028,8 @@ export function createOrderEditorController({
     };
     const calcEffTotal = () => {
       const p = stagedCommittedUpdates.get(key);
-      if (!p && !isHeaderVatChanged()) {
+      const workMarkupChanged = isWorkRow && isWorkCardMarkupEnabled() !== isInitialWorkCardMarkupEnabled();
+      if (!p && !isHeaderVatChanged() && !workMarkupChanged) {
         return Number(row.total) || 0;
       }
       const lineSum = calcEffSum();
@@ -5086,6 +5129,7 @@ export function createOrderEditorController({
                 if (isWorkRow) {
                   p.basePrice = pickedPrice;
                   p.price = applyWorkCardMarkup(pickedPrice);
+                  p.priceEditedByUser = true;
                 } else {
                   p.price = pickedPrice;
                 }
@@ -5194,6 +5238,7 @@ export function createOrderEditorController({
                 if (isWorkRow) {
                   p.basePrice = pickedPrice;
                   p.price = applyWorkCardMarkup(pickedPrice);
+                  p.priceEditedByUser = true;
                 } else {
                   p.price = pickedPrice;
                 }
@@ -5339,6 +5384,7 @@ export function createOrderEditorController({
                 if (isWorkRow) {
                   p.basePrice = entered;
                   p.price = applyWorkCardMarkup(entered);
+                  p.priceEditedByUser = true;
                 } else {
                   p.price = entered;
                   if (p.discountPercent > 0 && p.discountMode !== "amount") {
@@ -5361,6 +5407,7 @@ export function createOrderEditorController({
                 if (isWorkRow) {
                   p.basePrice = entered;
                   p.price = applyWorkCardMarkup(entered);
+                  p.priceEditedByUser = true;
                 } else {
                   p.price = entered;
                   if (p.discountPercent > 0 && p.discountMode !== "amount") {
@@ -5599,6 +5646,7 @@ export function createOrderEditorController({
                   const mult = (row.hours > 0 ? row.hours : 1) * (p.quantity > 0 ? p.quantity : 1);
                   p.price = roundMoney(nextSum / mult);
                   p.basePrice = unapplyWorkCardMarkup(p.price);
+                  p.priceEditedByUser = true;
                 } else {
                   const qty = p.quantity > 0 ? p.quantity : 1;
                   p.price = calcGoodsPriceFromSum(nextSum, qty, p.discountPercent, p.discountAmount, p.discountMode);
@@ -5619,6 +5667,7 @@ export function createOrderEditorController({
                   const mult = (row.hours > 0 ? row.hours : 1) * (p.quantity > 0 ? p.quantity : 1);
                   p.price = roundMoney(nextSum / mult);
                   p.basePrice = unapplyWorkCardMarkup(p.price);
+                  p.priceEditedByUser = true;
                 } else {
                   const qty = p.quantity > 0 ? p.quantity : 1;
                   p.price = calcGoodsPriceFromSum(nextSum, qty, p.discountPercent, p.discountAmount, p.discountMode);
@@ -5835,6 +5884,7 @@ export function createOrderEditorController({
                   const mult = (row.hours > 0 ? row.hours : 1) * (p.quantity > 0 ? p.quantity : 1);
                   p.price = netPrice(nextTotal, mult, rowRate);
                   p.basePrice = unapplyWorkCardMarkup(p.price);
+                  p.priceEditedByUser = true;
                 } else {
                   const qty = p.quantity > 0 ? p.quantity : 1;
                   p.price = calcGoodsPriceFromTotal(nextTotal, qty, p.discountPercent, p.discountAmount, p.discountMode, rowRate);
@@ -5859,6 +5909,7 @@ export function createOrderEditorController({
                   const mult = (row.hours > 0 ? row.hours : 1) * (p.quantity > 0 ? p.quantity : 1);
                   p.price = netPrice(nextTotal, mult, rowRate);
                   p.basePrice = unapplyWorkCardMarkup(p.price);
+                  p.priceEditedByUser = true;
                 } else {
                   const qty = p.quantity > 0 ? p.quantity : 1;
                   p.price = calcGoodsPriceFromTotal(nextTotal, qty, p.discountPercent, p.discountAmount, p.discountMode, rowRate);
@@ -5906,6 +5957,7 @@ export function createOrderEditorController({
               const mult = (row.hours > 0 ? row.hours : 1) * (p.quantity > 0 ? p.quantity : 1);
               p.price = netPrice(nextTotal, mult, rowRate);
               p.basePrice = unapplyWorkCardMarkup(p.price);
+              p.priceEditedByUser = true;
             } else {
               const qty = p.quantity > 0 ? p.quantity : 1;
               p.price = calcGoodsPriceFromTotal(nextTotal, qty, p.discountPercent, p.discountAmount, p.discountMode, rowRate);
@@ -6088,6 +6140,42 @@ export function createOrderEditorController({
         return false;
       }
     }
+    if (documentType === "workOrder" && !isCancelling) {
+      const missingNewWork = getValidNewRows().find((r) => r.itemType === "work" && !r.performerId);
+      if (missingNewWork) {
+        saveError = `Укажите исполнителя для работы «${missingNewWork.name || "без названия"}».`;
+        onSwitchTab?.("work");
+        notifySaveBar();
+        return false;
+      }
+      if (isAdmin) {
+        for (const draft of serverDrafts) {
+          if (draft.itemType !== "work") continue;
+          const dec = adminDraftDecisions.get(draft.id);
+          if (dec?.mode === "approve" && !(dec.performerId || draft.performerId)) {
+            saveError = `Укажите исполнителя для работы «${draft.name || "без названия"}».`;
+            onSwitchTab?.("work");
+            notifySaveBar();
+            return false;
+          }
+        }
+        const committedWork = getCommittedRows().work || [];
+        for (let fullIndex = 0; fullIndex < committedWork.length; fullIndex += 1) {
+          const row = committedWork[fullIndex];
+          const key = committedRowKey("work", row, fullIndex);
+          if (stagedCommittedDeletions.has(key) || stagedCommittedCancellations.has(key)) continue;
+          const patch = stagedCommittedUpdates.get(key);
+          const effPerfId = patch ? (patch.performerId || "") : (row.performerId || "");
+          const effPerfName = patch ? (patch.performerName || "") : (row.performer || "");
+          if (!effPerfId && !effPerfName && (post !== false || Boolean(patch))) {
+            saveError = `Укажите исполнителя для работы «${(patch?.name || row.name) || "без названия"}».`;
+            onSwitchTab?.("work");
+            notifySaveBar();
+            return false;
+          }
+        }
+      }
+    }
 
     saving = true;
     clearFeedback();
@@ -6264,13 +6352,16 @@ export function createOrderEditorController({
             || Math.abs((patch.discountAmount || 0) - (patch.origDiscountAmount || 0)) >= 0.005
           );
           const vatRateChanged = (patch.vatRateId || "") !== (patch.origVatRateId || "");
+          const priceChanged = patch.itemType === "work"
+            ? Boolean(patch.priceEditedByUser && (isWorkCardMarkupEnabled() !== isInitialWorkCardMarkupEnabled() || Math.abs(patch.price - patch.origPrice) >= 0.005))
+            : Math.abs(patch.price - patch.origPrice) >= 0.005;
           const entry = {
             itemType: patch.itemType,
             ...(patch.rowId ? { rowId: patch.rowId } : {}),
             ...(patch.lineNumber ? { lineNumber: patch.lineNumber } : {}),
             ...(patch.changedProduct && patch.productId ? { productId: patch.productId } : {}),
             ...(Math.abs(patch.quantity - patch.origQuantity) >= 0.0001 ? { quantity: patch.quantity } : {}),
-            ...(Math.abs(patch.price - patch.origPrice) >= 0.005 ? { price: patch.price } : {}),
+            ...(priceChanged ? { price: patch.price } : {}),
             ...(documentType === "workOrder" && (patch.performerId || "") !== (patch.origPerformerId || "")
               ? { performerId: patch.performerId || "" }
               : {}),

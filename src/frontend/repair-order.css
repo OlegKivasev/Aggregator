@@ -641,6 +641,7 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
 }
 
 .repair-order-payment { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px; }
+.repair-order-payment[hidden] { display: none; }
 .repair-order-payment button {
   min-height: 40px;
   padding: 0 14px;

@@ -108,7 +108,7 @@ function parseGoods(value: unknown) {
 }
 
 function parseWork(value: unknown) {
-  const row = object(value, ["rowId", "lineNumber", "productId", "performerId", "name", "performer", "price", "hours", "multiplier", "sum", "total", "seller", "addedAt", "tax", "rate", "vatRateId", "vatRateName", "vatCalc"]);
+  const row = object(value, ["rowId", "lineNumber", "productId", "performerId", "name", "performer", "price", "basePrice", "hours", "multiplier", "sum", "total", "seller", "addedAt", "tax", "rate", "vatRateId", "vatRateName", "vatCalc"]);
   if (row.vatCalc !== undefined && typeof row.vatCalc !== "boolean") invalid();
   const rowId = optionalUuid(row.rowId);
   const lineNumber = optionalLineNumber(row.lineNumber);
@@ -120,6 +120,7 @@ function parseWork(value: unknown) {
   return {
     ...(row.tax === undefined ? {} : { tax: numeric(row.tax), rate: numeric(row.rate) }),
     ...(row.sum === undefined ? {} : { sum: numeric(row.sum) }),
+    ...(row.basePrice === undefined ? {} : { basePrice: numeric(row.basePrice) }),
     ...(vatRateId !== undefined ? { vatRateId } : {}),
     ...(vatRateName !== undefined ? { vatRateName } : {}),
     ...(row.vatCalc === undefined ? {} : { vatCalc: row.vatCalc }),
