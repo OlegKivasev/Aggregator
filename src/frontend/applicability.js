@@ -12,7 +12,7 @@ import { bootstrapPersonnel } from "./personnel-ui.js?v=personnel-3";
 import { bootstrapSales } from "./sales-certificates-ui.js?v=certs-2";
 import { bootstrapCustomers } from "./customers-ui.js?v=customers-10";
 import { bootstrapVehicleParts } from "./vehicle-parts-ui.js";
-import { bootstrapLabelPrinting } from "./label-printing-ui.js?v=label-print-3";
+import { bootstrapLabelPrinting } from "./label-printing-ui.js?v=label-print-4";
 import { bootstrapDesktopWorkspace } from "./desktop-workspace.js?v=dw-label-print-1";
 import { moveApplicabilityGroupRelative, moveApplicabilityTabIntoGroup, moveApplicabilityTabOutOfGroup, moveApplicabilityTabRelative, nextApplicabilityGroupNumber, normalizeApplicabilityGroupName, restoreApplicabilityGroups } from "./applicability-tab-groups.js";
 
@@ -101,6 +101,15 @@ const extraFunctions = ["brands", "receipts", "inventory", "label-printing", "rm
 });
 const labelPrintingUi = bootstrapLabelPrinting(document.getElementById("label-printing-function"), {
   onClose: () => document.dispatchEvent(new CustomEvent("aggregator-dw-close-function", { detail: { functionKey: "label-printing" } })),
+});
+document.addEventListener("aggregator-open-label-printing", (event) => {
+  const detail = event.detail || {};
+  setActiveFunction("label-printing");
+  document.dispatchEvent(new CustomEvent("aggregator-dw-open-function", { detail: { functionKey: "label-printing" } }));
+  labelPrintingUi.openWithProducts(Array.isArray(detail.items) ? detail.items : [], {
+    replace: Boolean(detail.replace),
+    sourceTitle: typeof detail.sourceTitle === "string" ? detail.sourceTitle : "",
+  });
 });
 document.querySelectorAll("[data-directory]").forEach((button) => {
   button.onclick = () => {
@@ -286,7 +295,7 @@ let desktopWorkspace = null;
 
 const setActiveFunction = (name, options = {}) => {
   const user = window.aggregatorAuthState?.user;
-  const permissionFor = { markup: "markup", applicability: "applicability", repairs: "repairs", nomenclature: "nomenclature", purchasing: "purchasing", receipts: "purchasing", inventory: "admin", "label-printing": "nomenclature", brands: "admin", sales: "sales", rmk: "sales", batteries: "nomenclature", cart: "markup", history: "markup", customers: "customers", "vehicle-parts": ["customers", "repairs", "nomenclature"], personnel: "personnel" };
+  const permissionFor = { markup: "markup", applicability: "applicability", repairs: "repairs", nomenclature: "nomenclature", purchasing: "purchasing", receipts: "purchasing", inventory: "admin", "label-printing": ["nomenclature", "purchasing"], brands: "admin", sales: "sales", rmk: "sales", batteries: "nomenclature", cart: "markup", history: "markup", customers: "customers", "vehicle-parts": ["customers", "repairs", "nomenclature"], personnel: "personnel" };
   const hasFnPerm = (key) => {
     const req = permissionFor[key];
     if (!req) return false;

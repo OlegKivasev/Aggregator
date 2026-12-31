@@ -129,6 +129,37 @@ test("label printing form opens in desktop workspace, picks goods, scans barcode
           continue;
         }
 
+        if (job.options?.productEdit?.action === "labelPrintGoods") {
+          const reqIds = Array.isArray(job.options.productEdit.productIds) ? job.options.productEdit.productIds : [];
+          const items = reqIds
+            .map((pid) => allStock.find((p) => p.id === pid))
+            .filter(Boolean)
+            .map((p) => ({
+              productId: p.id,
+              unit: p.price?.unit || "шт",
+              barcode: p.barcodes[0] || "",
+              price: p.price?.amount ?? null,
+              templateId: tplLabelId,
+              template: "Этикетка 58×40",
+            }));
+          const lpgBody = {
+            requestId: job.id,
+            leaseId: job.leaseId,
+            status: "completed",
+            products: [],
+            hasMore: false,
+            productEdit: { action: "labelPrintGoods", items },
+          };
+          const lpgRes = await fetch(`${origin}/api/integration/1c/nomenclature/stock-results`, {
+            method: "POST",
+            ...json(lpgBody, nomWorkerHeader),
+          });
+          if (!lpgRes.ok) {
+            console.error("MOCK WORKER labelPrintGoods failed:", lpgRes.status, await lpgRes.text());
+          }
+          continue;
+        }
+
         if (job.options?.productEdit?.action === "labelTemplates") {
           templateRequestsCount += 1;
           const tplBody = {
@@ -386,6 +417,159 @@ test("label printing form opens in desktop workspace, picks goods, scans barcode
     if (process.env.LABEL_PRINT_SCREENSHOT_DIR) {
       await page.screenshot({ path: join(process.env.LABEL_PRINT_SCREENSHOT_DIR, "label-printing-main.png") });
     }
+
+    // Verify receipt form printer PNG dropdown -> "Печать этикеток" -> mixed shop/order choice -> transfer to label printing
+    const receiptId = randomUUID();
+    const buyerOrderId = randomUUID();
+    const partyId = randomUUID();
+    const contractId = randomUUID();
+    const orgId = randomUUID();
+    const whId = randomUUID();
+
+    await page.route("**/api/purchasing/documents", async (route) => {
+      const reqBody = route.request().postDataJSON();
+      if (reqBody?.operation === "list") {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            view: "documents",
+            operation: "list",
+            items: [{
+              id: receiptId,
+              number: "НФНФ-000912",
+              incomingNumber: "УПД-771",
+              date: "2026-12-31T10:15:00",
+              party: "ООО АвтоСнаб",
+              warehouse: "Основной склад",
+              organization: "ИП Кивасёв",
+              sum: 2500,
+              posted: true,
+              deletionMark: false,
+            }],
+            hasMore: false,
+          }),
+        });
+        return;
+      }
+      if (reqBody?.operation === "get" && reqBody?.documentId === receiptId) {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            view: "documents",
+            operation: "get",
+            documentId: receiptId,
+            document: {
+              number: "НФНФ-000912",
+              date: "2026-12-31T10:15:00",
+              posted: true,
+              editable: true,
+              partyId,
+              party: "ООО АвтоСнаб",
+              contractId,
+              contract: "Основной договор",
+              organizationId: orgId,
+              organization: "ИП Кивасёв",
+              warehouseId: whId,
+              warehouse: "Основной склад",
+              supplierOrderId: "",
+              supplierOrder: "",
+              incomingNumber: "УПД-771",
+              incomingDate: "2026-12-31",
+              upd: true,
+              vat: false,
+              vatIncluded: true,
+              comment: "",
+              total: 2500,
+              rows: [
+                {
+                  line: 1,
+                  productId: prodWithBc,
+                  name: "Эмаль для дисков чёрная (аэрозоль) | Kerry",
+                  article: "KR-960.3",
+                  service: false,
+                  quantity: 3,
+                  price: 290,
+                  discount: 0,
+                  sum: 870,
+                  total: 870,
+                  tax: 0,
+                  rate: 0,
+                  buyer: "",
+                },
+                {
+                  line: 2,
+                  productId: prodThird,
+                  name: "Электровентилятор отопителя 2108-2115 | LUZAR",
+                  article: "LFH 12031",
+                  service: false,
+                  quantity: 1,
+                  price: 1630,
+                  discount: 0,
+                  sum: 1630,
+                  total: 1630,
+                  tax: 0,
+                  rate: 0,
+                  buyer: "Иванов И.И.",
+                  buyerOrderId,
+                },
+              ],
+            },
+          }),
+        });
+        return;
+      }
+      await route.continue();
+    });
+
+    // Open Приходные накладные and open the receipt document
+    await page.locator("#dw-sections-nav .dw-section-btn", { hasText: "Закупки" }).click();
+    await page.waitForSelector("#dw-section-flyout:not([hidden])");
+    await page.locator("#dw-section-flyout button", { hasText: "Приходные накладные" }).click();
+    await page.waitForSelector("#receipts-function:not([hidden]) tbody tr");
+    await page.locator("#receipts-function tbody tr").first().dblclick();
+    await page.waitForSelector(".dg-doc-form .dg-print-btn");
+
+    // Verify black printer PNG loaded cleanly
+    const printerImgOk = await page.evaluate(() => {
+      const img = document.querySelector(".dg-doc-form .dg-print-btn img.dg-print-btn__img");
+      return Boolean(img && img.complete && img.naturalWidth > 0 && img.getAttribute("src") === "/printer.png");
+    });
+    assert.equal(printerImgOk, true, "Printer button must render loaded black /printer.png");
+
+    // Click printer dropdown -> screenshot -> click "Печать этикеток"
+    await page.locator(".dg-doc-form .dg-print-btn").click();
+    const printMenuItem = page.locator('.dg-doc-form .dg-dropdown__menu button[role="menuitem"]', { hasText: "Печать этикеток" });
+    await printMenuItem.waitFor({ state: "visible" });
+    if (process.env.LABEL_PRINT_SCREENSHOT_DIR) {
+      await page.screenshot({ path: join(process.env.LABEL_PRINT_SCREENSHOT_DIR, "receipt-print-menu.png") });
+    }
+    await printMenuItem.click();
+
+    // Mixed shop/order dialog (1C АС_ПечатьЭтикетокКлиент) appears -> choose "Только для товаров в магазине (1)"
+    const modeDialog = page.locator("dialog.dg-price-mode-dialog[open]");
+    await modeDialog.waitFor({ state: "visible" });
+    await modeDialog.locator("button", { hasText: "Только для товаров в магазине (1)" }).click();
+
+    // Label printing form opens automatically with the shop item enriched from 1C (qty 3, retail price 420, barcode, template)
+    await page.waitForSelector("#label-printing-function:not([hidden]) .lp-table tbody tr[data-row-uid]");
+    const transferred = await page.evaluate(() => {
+      const rows = [...document.querySelectorAll("#label-printing-function .lp-table tbody tr[data-row-uid]")];
+      return rows.map((tr) => ({
+        name: tr.querySelector('td[data-col-key="name"]')?.textContent?.trim(),
+        barcode: tr.querySelector('td[data-col-key="barcode"]')?.textContent?.trim(),
+        price: tr.querySelector('td[data-col-key="price"]')?.textContent?.trim(),
+        template: tr.querySelector('td[data-col-key="template"]')?.textContent?.trim(),
+        qty: tr.querySelector('td[data-col-key="quantity"]')?.textContent?.trim(),
+      }));
+    });
+    assert.equal(transferred.length, 1);
+    assert.match(transferred[0].name, /Kerry/i);
+    assert.equal(transferred[0].barcode, "2000077811033");
+    assert.match(transferred[0].price, /420,00/);
+    assert.equal(transferred[0].template, "Этикетка 58×40");
+    assert.equal(transferred[0].qty, "3");
 
     assert.deepEqual(jsErrors, [], `Unexpected JS errors: ${jsErrors.join("; ")}`);
 

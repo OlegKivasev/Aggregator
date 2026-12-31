@@ -182,6 +182,15 @@ export interface LabelTemplateOption {
   templateType?: string;
 }
 
+export interface LabelPrintGoodsItem {
+  productId: string;
+  unit: string;
+  barcode: string;
+  price: number | null;
+  templateId: string;
+  template: string;
+}
+
 export interface BrandOption extends ReferenceOption {
   synonyms?: string;
   normalizeName?: boolean;
@@ -212,6 +221,7 @@ export type ProductEditRequest =
   | { action: "updateBrand"; brandId: string; name: string; synonyms: string; normalizeName: boolean; actionId: string }
   | { action: "categories" }
   | { action: "labelTemplates" }
+  | { action: "labelPrintGoods"; productIds: string[] }
   | { action: "categoryRules" }
   | { action: "saveCategoryRules"; rules: CategoryRuleInput[]; actionId: string }
   | { action: "resetCategoryRules"; actionId: string }
@@ -544,6 +554,7 @@ export type ProductEditResult =
   }
   | { action: "categories"; items: ReferenceOption[] }
   | { action: "labelTemplates"; items: LabelTemplateOption[] }
+  | { action: "labelPrintGoods"; items: LabelPrintGoodsItem[] }
   | { action: "categoryRules"; rules: CategoryRule[] }
   | { action: "saveCategoryRules"; ok: boolean; error?: string; rules?: CategoryRule[] }
   | { action: "resetCategoryRules"; ok: boolean; error?: string; rules?: CategoryRule[]; missingCount?: number }
@@ -1569,6 +1580,46 @@ function parseReferenceList(value: unknown, limit: number): ReferenceOption[] {
   });
 }
 
+export function parseLabelPrintGoodsInput(value: unknown): { productIds: string[] } {
+  const fields = objectFields(value, ["productIds"]);
+  if (!Array.isArray(fields.productIds) || fields.productIds.length === 0 || fields.productIds.length > categoriesMaxResults) {
+    throw new NomenclatureError(400, "invalid_label_print_goods", "Укажите от 1 до 500 идентификаторов товаров.");
+  }
+  const seen = new Set<string>();
+  const productIds: string[] = [];
+  for (const rawId of fields.productIds) {
+    const id = parseUuid(rawId);
+    if (!seen.has(id)) {
+      seen.add(id);
+      productIds.push(id);
+    }
+  }
+  return { productIds };
+}
+
+function parseLabelPrintGoodsList(value: unknown, limit: number): LabelPrintGoodsItem[] {
+  if (!Array.isArray(value) || value.length > limit) return invalid();
+  const seen = new Set<string>();
+  return value.map((item) => {
+    const row = objectFields(item, ["productId", "unit", "barcode", "price", "templateId", "template"]);
+    const productId = parseUuid(row.productId);
+    if (seen.has(productId)) return invalid();
+    seen.add(productId);
+    const unit = row.unit === undefined || row.unit === null ? "" : text(row.unit, 50, true);
+    const barcode = row.barcode === undefined || row.barcode === null ? "" : text(row.barcode, 200, true);
+    let price: number | null = null;
+    if (row.price !== undefined && row.price !== null) {
+      if (typeof row.price !== "number" || !Number.isFinite(row.price) || row.price < 0 || row.price > 1e12) return invalid();
+      price = Math.round(row.price * 100) / 100;
+    }
+    const templateId = row.templateId === undefined || row.templateId === null || row.templateId === ""
+      ? ""
+      : parseUuid(row.templateId);
+    const template = row.template === undefined || row.template === null ? "" : text(row.template, 150, true);
+    return { productId, unit, barcode, price, templateId, template };
+  });
+}
+
 function parseLabelTemplateList(value: unknown, limit: number): LabelTemplateOption[] {
   if (!Array.isArray(value) || value.length > limit) return invalid();
   const seen = new Set<string>();
@@ -2196,7 +2247,7 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
     }
     return { action: "saveCategoryRules", ok: true, rules };
   }
-  if (action === "brands" || action === "categories" || action === "labelTemplates") {
+  if (action === "brands" || action === "categories" || action === "labelTemplates" || action === "labelPrintGoods") {
     if (fields.productId !== undefined || fields.ok !== undefined || fields.error !== undefined
       || fields.name !== undefined || fields.article !== undefined || fields.brand !== undefined
       || fields.brandId !== undefined || fields.category !== undefined || fields.categoryId !== undefined
@@ -2207,6 +2258,7 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
     }
     if (action === "brands") return { action: "brands", items: parseBrandList(fields.items, brandSearchMaxResults) };
     if (action === "labelTemplates") return { action: "labelTemplates", items: parseLabelTemplateList(fields.items, categoriesMaxResults) };
+    if (action === "labelPrintGoods") return { action: "labelPrintGoods", items: parseLabelPrintGoodsList(fields.items, categoriesMaxResults) };
     return { action: "categories", items: parseReferenceList(fields.items, categoriesMaxResults) };
   }
   if (action === "getBrand") {

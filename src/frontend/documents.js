@@ -2424,7 +2424,68 @@ export function bootstrapReceipts(section) {
   colsToggleBtn.title = "Показать или скрыть колонки «Склад» и «Организация» в таблице";
   colsToggleBtn.append(svgIcon(["M2.5 3h11v10h-11Z", "M6.5 3v10", "M10 3v10"], "dg-btn__icon"), node("span", "Склад и орг."));
 
-  toolLeft.append(titleEl, createBtn, colsToggleBtn);
+  const listPrintWrap = node("div", undefined, "dg-dropdown");
+  const listPrintBtn = node("button", undefined, "dg-btn dg-btn--outline dg-print-btn");
+  listPrintBtn.type = "button";
+  listPrintBtn.title = "Печать";
+  listPrintBtn.setAttribute("aria-label", "Печать");
+  listPrintBtn.setAttribute("aria-haspopup", "menu");
+  listPrintBtn.setAttribute("aria-expanded", "false");
+  const listPrintImg = document.createElement("img");
+  listPrintImg.src = "/printer.png";
+  listPrintImg.alt = "";
+  listPrintImg.width = 15;
+  listPrintImg.height = 15;
+  listPrintImg.className = "dg-print-btn__img";
+  listPrintImg.setAttribute("aria-hidden", "true");
+  listPrintBtn.append(listPrintImg, svgIcon(ICONS.chevronDown, "dg-btn__icon"));
+
+  const listPrintMenu = node("div", undefined, "dg-dropdown__menu");
+  listPrintMenu.setAttribute("role", "menu");
+  listPrintMenu.hidden = true;
+  const closeListPrintMenu = () => {
+    listPrintMenu.hidden = true;
+    listPrintBtn.setAttribute("aria-expanded", "false");
+  };
+  const listPrintLabelsItem = node("button", undefined, "dg-ctx-menu__item");
+  listPrintLabelsItem.type = "button";
+  listPrintLabelsItem.setAttribute("role", "menuitem");
+  listPrintLabelsItem.append(
+    svgIcon(ICONS.priceTag, "dg-ctx-menu__icon"),
+    node("span", "Печать этикеток", "dg-ctx-menu__label"),
+  );
+  listPrintLabelsItem.onclick = () => {
+    closeListPrintMenu();
+    const selId = lastSelectedId || [...selectedIds][0];
+    const selItem = selId ? loadedItems.find((it) => it.id === selId) : null;
+    if (!selItem) {
+      void dgConfirmDialog({
+        title: "Печать этикеток",
+        text: "Выберите приходную накладную в списке.",
+        confirmLabel: "Понятно",
+        alertOnly: true,
+      });
+      return;
+    }
+    void openLabelPrintingFromReceiptId(selItem.id, `Приходная накладная № ${selItem.number || ""}`);
+  };
+  listPrintMenu.append(listPrintLabelsItem);
+  listPrintBtn.onclick = (e) => {
+    e.stopPropagation();
+    const nextOpen = listPrintMenu.hidden;
+    closeContextMenu();
+    listPrintMenu.hidden = !nextOpen;
+    listPrintBtn.setAttribute("aria-expanded", String(nextOpen));
+  };
+  listPrintWrap.append(listPrintBtn, listPrintMenu);
+  document.addEventListener("pointerdown", (e) => {
+    if (!listPrintMenu.hidden && !listPrintWrap.contains(e.target)) closeListPrintMenu();
+  }, true);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !listPrintMenu.hidden) closeListPrintMenu();
+  }, true);
+
+  toolLeft.append(titleEl, createBtn, listPrintWrap, colsToggleBtn);
 
   // Right side of toolbar: Search + Icon-only Refresh button (right of search)
   const searchCtrl = createToolbarSearch({
@@ -3039,6 +3100,11 @@ export function bootstrapReceipts(section) {
     if (items.length === 1 && !item.deletionMark) {
       addSep();
       addItem({
+        label: "Печать этикеток",
+        icon: ICONS.printer,
+        onClick: () => { void openLabelPrintingFromReceiptId(item.id, `Приходная накладная № ${item.number || ""}`); },
+      });
+      addItem({
         label: "Создать на основании → Установка цен",
         icon: ["M2.5 8.5 8.5 2.5h5v5l-6 6Z", "M10.5 5.5h.01"],
         onClick: () => { void startPriceSettingFromReceipt(item.id); },
@@ -3631,12 +3697,62 @@ export function bootstrapReceipts(section) {
       cmdLeft.append(node("span", "Только просмотр", "dg-pill dg-pill--readonly"));
     }
 
-    // "Создать на основании ▾" dropdown + "Связанные документы" tree button (matching 1C toolbar)
+    // Print dropdown [🖨 ▾] + "Создать на основании ▾" + "Связанные документы" (matching 1C toolbar)
+    let printMenuEl = null;
+    const closePrintMenu = () => {
+      if (printMenuEl) {
+        printMenuEl.hidden = true;
+        printMenuEl.previousElementSibling?.setAttribute("aria-expanded", "false");
+      }
+    };
     let baseMenuEl = null;
     const closeBaseMenu = () => { if (baseMenuEl) baseMenuEl.hidden = true; };
     const priceStatusChip = node("button", "", "dg-price-status-chip");
     priceStatusChip.type = "button";
     priceStatusChip.hidden = true;
+
+    const printWrap = node("div", undefined, "dg-dropdown");
+    const printBtn = node("button", undefined, "dg-btn dg-btn--outline dg-print-btn");
+    printBtn.type = "button";
+    printBtn.title = "Печать";
+    printBtn.setAttribute("aria-label", "Печать");
+    printBtn.setAttribute("aria-haspopup", "menu");
+    printBtn.setAttribute("aria-expanded", "false");
+    const printImg = document.createElement("img");
+    printImg.src = "/printer.png";
+    printImg.alt = "";
+    printImg.width = 15;
+    printImg.height = 15;
+    printImg.className = "dg-print-btn__img";
+    printImg.setAttribute("aria-hidden", "true");
+    printBtn.append(printImg, svgIcon(ICONS.chevronDown, "dg-btn__icon"));
+    printMenuEl = node("div", undefined, "dg-dropdown__menu");
+    printMenuEl.setAttribute("role", "menu");
+    printMenuEl.hidden = true;
+    const printLabelsMenuItem = node("button", undefined, "dg-ctx-menu__item");
+    printLabelsMenuItem.type = "button";
+    printLabelsMenuItem.setAttribute("role", "menuitem");
+    printLabelsMenuItem.append(
+      svgIcon(ICONS.priceTag, "dg-ctx-menu__icon"),
+      node("span", "Печать этикеток", "dg-ctx-menu__label"),
+    );
+    printLabelsMenuItem.onclick = () => {
+      closePrintMenu();
+      const docTitle = saved.documentId
+        ? `${isCustomerReturn ? "Возврат от покупателя" : "Приходная накладная"} № ${model.number}`
+        : "Новая приходная накладная";
+      void openLabelPrintingFromReceiptRows(model.rows, docTitle);
+    };
+    printMenuEl.append(printLabelsMenuItem);
+    printBtn.onclick = (e) => {
+      e.stopPropagation();
+      closeBaseMenu();
+      const nextOpen = printMenuEl.hidden;
+      printMenuEl.hidden = !nextOpen;
+      printBtn.setAttribute("aria-expanded", String(nextOpen));
+    };
+    printWrap.append(printBtn, printMenuEl);
+    cmdLeft.append(printWrap);
 
     if (saved.documentId) {
       const baseWrap = node("div", undefined, "dg-dropdown");
@@ -3660,6 +3776,7 @@ export function bootstrapReceipts(section) {
       baseMenuEl.append(setPricesMenuItem);
       baseBtn.onclick = (e) => {
         e.stopPropagation();
+        closePrintMenu();
         baseMenuEl.hidden = !baseMenuEl.hidden;
       };
       baseWrap.append(baseBtn, baseMenuEl);
@@ -3670,6 +3787,7 @@ export function bootstrapReceipts(section) {
       relatedBtn.setAttribute("aria-label", "Связанные документы");
       relatedBtn.append(svgIcon(["M3 3h4v3H3Z", "M9 6.5h4v3H9Z", "M9 11h4v3H9Z", "M5 6v6.5h4", "M5 8h4"], "dg-btn__icon"));
       relatedBtn.onclick = () => {
+        closePrintMenu();
         closeBaseMenu();
         void openRelatedDocsView(saved.documentId, `Приходная накладная № ${model.number}`);
       };
@@ -4209,6 +4327,9 @@ export function bootstrapReceipts(section) {
       if (!rowCtxMenu.hidden && !rowCtxMenu.contains(event.target)) {
         closeRowCtxMenu();
       }
+      if (printMenuEl && !printMenuEl.hidden && !printMenuEl.parentElement.contains(event.target)) {
+        closePrintMenu();
+      }
       if (baseMenuEl && !baseMenuEl.hidden && !baseMenuEl.parentElement.contains(event.target)) {
         closeBaseMenu();
       }
@@ -4224,6 +4345,11 @@ export function bootstrapReceipts(section) {
         if (!rowCtxMenu.hidden) {
           event.preventDefault();
           closeRowCtxMenu();
+          return;
+        }
+        if (printMenuEl && !printMenuEl.hidden) {
+          event.preventDefault();
+          closePrintMenu();
           return;
         }
         if (baseMenuEl && !baseMenuEl.hidden) {
@@ -4301,6 +4427,7 @@ export function bootstrapReceipts(section) {
     };
     const detachEditorShortcuts = () => {
       closeRowCtxMenu();
+      closePrintMenu();
       closeBaseMenu();
       closeVatMenu();
       document.removeEventListener("pointerdown", onEditorDocPointerDown, true);
@@ -7857,6 +7984,147 @@ export function bootstrapReceipts(section) {
   }
 
   // --- 9. Price Setting ("Установка цен" on basis of Приходная накладная) ---
+  function chooseReceiptLabelModeDialog({ shopCount, orderCount, totalCount }) {
+    return new Promise((resolve) => {
+      const dialog = node("dialog", undefined, "dg-confirm-dialog dg-price-mode-dialog");
+      const head = node("header", undefined, "dg-confirm-dialog__head");
+      const closeBtn = node("button", "×", "dg-confirm-dialog__close");
+      closeBtn.type = "button";
+      closeBtn.setAttribute("aria-label", "Закрыть");
+      head.append(node("h3", "Печать этикеток", "dg-confirm-dialog__title"), closeBtn);
+
+      const body = node(
+        "div",
+        `В приходной накладной есть товары для заказов покупателей (${orderCount}) и товары для магазина (${shopCount}). Для каких товаров напечатать этикетки?`,
+        "dg-confirm-dialog__body",
+      );
+      const actions = node("footer", undefined, "dg-confirm-dialog__actions dg-price-mode-actions");
+
+      let settled = false;
+      const finish = (choice) => {
+        if (settled) return;
+        settled = true;
+        if (dialog.open) dialog.close();
+        dialog.remove();
+        resolve(choice);
+      };
+
+      const shopBtn = node("button", `Только для товаров в магазине (${shopCount})`, "dg-btn dg-btn--outline");
+      shopBtn.type = "button";
+      shopBtn.onclick = () => finish("shop");
+
+      const allBtn = node("button", `Для всех товаров (${totalCount})`, "dg-btn dg-btn--primary");
+      allBtn.type = "button";
+      allBtn.onclick = () => finish("all");
+
+      const cancelBtn = node("button", "Отмена", "dg-btn dg-btn--ghost");
+      cancelBtn.type = "button";
+      cancelBtn.onclick = () => finish(null);
+
+      closeBtn.onclick = () => finish(null);
+      dialog.addEventListener("cancel", (e) => { e.preventDefault(); finish(null); });
+      dialog.addEventListener("click", (e) => { if (e.target === dialog) finish(null); });
+
+      actions.append(cancelBtn, shopBtn, allBtn);
+      dialog.append(head, body, actions);
+      document.body.append(dialog);
+      dialog.showModal();
+      allBtn.focus();
+    });
+  }
+
+  async function openLabelPrintingFromReceiptRows(rawRows, receiptTitle) {
+    const goodsRows = (Array.isArray(rawRows) ? rawRows : []).filter(
+      (r) => r && !r.service && r.productId && Number(r.quantity) > 0,
+    );
+    if (!goodsRows.length) {
+      await dgConfirmDialog({
+        title: "Печать этикеток",
+        text: "В приходной накладной нет товаров для печати этикеток.",
+        confirmLabel: "Понятно",
+        alertOnly: true,
+      });
+      return;
+    }
+
+    const shopRows = goodsRows.filter((r) => !r.buyerOrderId);
+    const orderRows = goodsRows.filter((r) => Boolean(r.buyerOrderId));
+    let selectedRows = goodsRows;
+
+    if (shopRows.length > 0 && orderRows.length > 0) {
+      const choice = await chooseReceiptLabelModeDialog({
+        shopCount: shopRows.length,
+        orderCount: orderRows.length,
+        totalCount: goodsRows.length,
+      });
+      if (!choice) return;
+      selectedRows = choice === "shop" ? shopRows : goodsRows;
+    }
+
+    // Batch-enrich barcodes, units, retail prices, and default 1C templates (single 1C roundtrip; graceful fallback)
+    const uniqueProductIds = [...new Set(selectedRows.map((r) => r.productId).filter(Boolean))];
+    const enrichedById = new Map();
+    if (uniqueProductIds.length > 0) {
+      try {
+        const res = await fetch("/api/nomenclature/label-print-goods", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ productIds: uniqueProductIds }),
+          cache: "no-store",
+          signal: AbortSignal.timeout(20_000),
+        });
+        if (res.ok) {
+          const payload = await res.json().catch(() => null);
+          for (const entry of (Array.isArray(payload?.items) ? payload.items : [])) {
+            if (entry?.productId) enrichedById.set(entry.productId, entry);
+          }
+        }
+      } catch {
+        // Fallback: still transfer receipt rows immediately even if 1C enrichment failed.
+      }
+    }
+
+    const items = selectedRows.map((r) => {
+      const info = enrichedById.get(r.productId);
+      const qtyRaw = Number(r.quantity) || 1;
+      const qty = Math.max(1, Math.ceil(qtyRaw));
+      return {
+        productId: r.productId,
+        name: r.name || "",
+        article: r.article || "",
+        quantity: qty,
+        unit: info?.unit || "шт",
+        barcode: info?.barcode || "",
+        price: info?.price ?? null,
+        templateId: info?.templateId || "",
+        template: info?.template || "",
+        stock: Number.isFinite(Number(r.stockOrig)) ? Number(r.stockOrig) : null,
+        stockDetails: r.stockDetails || null,
+      };
+    });
+
+    document.dispatchEvent(new CustomEvent("aggregator-open-label-printing", {
+      detail: { items, replace: true, sourceTitle: receiptTitle || "Приходная накладная" },
+    }));
+  }
+
+  async function openLabelPrintingFromReceiptId(receiptId, receiptTitle) {
+    if (!receiptId) return;
+    try {
+      const data = await api(true, { operation: "get", documentId: receiptId });
+      const doc = data?.document;
+      const title = receiptTitle || `Приходная накладная № ${doc?.number || ""}`;
+      await openLabelPrintingFromReceiptRows(doc?.rows || [], title);
+    } catch (error) {
+      await dgConfirmDialog({
+        title: "Печать этикеток",
+        text: error?.message || "Не удалось загрузить товары приходной накладной.",
+        confirmLabel: "Понятно",
+        alertOnly: true,
+      });
+    }
+  }
+
   function choosePriceModeDialog({ shopCount, orderCount, totalCount }) {
     return new Promise((resolve) => {
       const dialog = node("dialog", undefined, "dg-confirm-dialog dg-price-mode-dialog");

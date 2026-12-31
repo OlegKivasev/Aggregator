@@ -11202,3 +11202,28 @@ dialog.dg-repl-picker-dialog::backdrop {
 .dg-auto-hide-empty[hidden] {
   display: none !important;
 }
+
+/* Printer icon dropdown button (black PNG icon + chevron, matching 1C receipt toolbar) */
+.dg-print-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 9px;
+}
+
+.dg-print-btn__img {
+  display: block;
+  width: 15px;
+  height: 15px;
+  object-fit: contain;
+  flex: 0 0 15px;
+}
+
+.dg-print-menu__item-img {
+  display: block;
+  width: 14px;
+  height: 14px;
+  object-fit: contain;
+  flex: 0 0 14px;
+  opacity: 0.85;
+}

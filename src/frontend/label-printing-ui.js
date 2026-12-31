@@ -2471,5 +2471,23 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
         addOrMergeRows(items);
       }
     },
+    openWithProducts(items, { replace = false, sourceTitle = "" } = {}) {
+      if (replace) {
+        rows = [];
+        selectedUids.clear();
+        anchorUid = null;
+        searchFilter = "";
+        tableSearch.setValue?.("");
+        if (tableSearch.input) tableSearch.input.value = "";
+      }
+      if (Array.isArray(items) && items.length) {
+        addOrMergeRows(items);
+        if (sourceTitle) {
+          showBanner(`Перенесено товаров из документа «${sourceTitle}»: ${rows.length}`, "info", 4200);
+        }
+      } else {
+        renderTable();
+      }
+    },
   };
 }

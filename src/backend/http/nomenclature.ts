@@ -28,6 +28,7 @@ import {
   parseCreateBrandInput,
   parseCreateProductInput,
   parseDeleteSearchSynonymInput,
+  parseLabelPrintGoodsInput,
   parseLookupByPartRequest,
   parseMergeContextInput,
   parseMergeProductsInput,
@@ -694,10 +695,18 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
       return true;
     }
 
+    const ensureLabelPrintAccess = () => {
+      if (!readCurrentUser) return;
+      const current = readCurrentUser();
+      if (!current || current.id !== owner || (!current.isAdmin && !current.permissions.includes("nomenclature") && !current.permissions.includes("purchasing"))) {
+        throw new NomenclatureError(403, "forbidden", "Нет доступа к печати этикеток.");
+      }
+    };
+
     if (url.pathname === "/api/nomenclature/label-templates") {
       onlyMethod("GET");
       if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
-      ensureNomenclatureAccess();
+      ensureLabelPrintAccess();
       const controller = new AbortController();
       const abort = () => controller.abort();
       response.once("close", abort);
@@ -705,9 +714,29 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
       try {
         const result = await service.loadProductEdit({ action: "labelTemplates" }, controller.signal);
         if (response.destroyed) return true;
-        ensureNomenclatureAccess();
+        ensureLabelPrintAccess();
         if (result.action !== "labelTemplates") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует чтению шаблонов этикеток и ценников.");
         response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="labelTemplates"`);
+        serveJson(response, 200, { items: result.items });
+      } finally { response.removeListener("close", abort); }
+      return true;
+    }
+
+    if (url.pathname === "/api/nomenclature/label-print-goods") {
+      onlyMethod("POST");
+      if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+      ensureLabelPrintAccess();
+      const input = parseLabelPrintGoodsInput(await jsonBody(64 * 1024));
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      response.once("close", abort);
+      const started = performance.now();
+      try {
+        const result = await service.loadProductEdit({ action: "labelPrintGoods", productIds: input.productIds }, controller.signal);
+        if (response.destroyed) return true;
+        ensureLabelPrintAccess();
+        if (result.action !== "labelPrintGoods") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует чтению товаров для печати этикеток.");
+        response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="labelPrintGoods"`);
         serveJson(response, 200, { items: result.items });
       } finally { response.removeListener("close", abort); }
       return true;
