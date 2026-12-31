@@ -2447,6 +2447,25 @@ export function createRefreshIconButton({
 }
 
 /**
+ * Builds a unified "Пометить на удаление" / "Снять пометку на удаление" entry
+ * for createMoreMenuButton(...) in every open PC document and reference card form.
+ */
+export function createMoreMenuDeletionItem({
+  deletionMark = false,
+  disabled = false,
+  onClick,
+} = {}) {
+  const isDeleted = Boolean(deletionMark);
+  return {
+    label: isDeleted ? "Снять пометку на удаление" : "Пометить на удаление",
+    icon: ICONS.trash,
+    danger: !isDeleted,
+    disabled: Boolean(disabled),
+    onClick,
+  };
+}
+
+/**
  * Unified 1C "Ещё ▾" dropdown menu button for UI Kit toolbars.
  * Always includes "Обновить" (when onRefresh is provided) instead of a standalone
  * refresh icon button hanging to the right of search.

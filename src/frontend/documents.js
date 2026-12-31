@@ -20,7 +20,7 @@ import {
   createContextMenu, createListNavCluster, createDataGridTable, openColumnOrderDialog, getCachedGlobalFormLayout, saveGlobalFormLayout, isPcDesktopWorkspace,
   attachManualTableColumnResizers,
   compareGridValues, createVatModeDropdown,
-  createRefreshIconButton, createMoreMenuButton, createFormCloseButton, createToolbarSearch, createCollapsibleFilterRail,
+  createRefreshIconButton, createMoreMenuButton, createMoreMenuDeletionItem, createFormCloseButton, createToolbarSearch, createCollapsibleFilterRail,
   createTableActionButton, createClipboardButtons, createTableToolbar, createTableSectionTabs,
   acquireDocumentLock, createDocumentLockBanner, applyDocumentLockState,
   positionFloatingDropdown, createPickerCreateProductAction,
@@ -3876,11 +3876,23 @@ export function bootstrapReceipts(section) {
         : (isCustomerReturn ? "Новый возврат от покупателя" : "Новая приходная накладная"),
       "dg-doc-title",
     );
-    const statusPill = node(
-      "span",
-      saved.documentId ? (model.posted ? "Проведена" : "Не проведена") : "Новый документ",
-      saved.documentId ? (model.posted ? "dg-pill dg-pill--posted" : "dg-pill dg-pill--draft") : "dg-pill dg-pill--new",
-    );
+    const syncReceiptStatusPill = () => {
+      if (!saved.documentId) {
+        statusPill.textContent = "Новый документ";
+        statusPill.className = "dg-pill dg-pill--new";
+      } else if (model.deletionMark) {
+        statusPill.textContent = "Помечена на удаление";
+        statusPill.className = "dg-pill is-danger";
+      } else if (model.posted) {
+        statusPill.textContent = "Проведена";
+        statusPill.className = "dg-pill dg-pill--posted";
+      } else {
+        statusPill.textContent = "Не проведена";
+        statusPill.className = "dg-pill dg-pill--draft";
+      }
+    };
+    const statusPill = node("span", "", "dg-pill");
+    syncReceiptStatusPill();
     cmdLeft.append(backBtn, docHeading, statusPill);
     if (isCustomerReturn && model.baseOrderTitle) {
       cmdLeft.append(node("span", `Основание: ${model.baseOrderTitle}`, "dg-pill dg-pill--draft"));
@@ -3995,6 +4007,123 @@ export function bootstrapReceipts(section) {
         cmdRight.append(submit);
       }
     }
+    if (saved.documentId) {
+      const authUser = window.aggregatorAuthState?.user;
+      const isFullAdmin = !authUser || Boolean(authUser.isAdmin);
+      const hasPurchasing = isFullAdmin || Boolean(!authUser?.readOnly && authUser?.permissions?.includes("purchasing"));
+      const ordRestr = authUser?.repairSettings?.orderRestrictions;
+      const canDeleteReceipt = isCustomerReturn
+        ? (isFullAdmin || Boolean(!authUser?.readOnly && ordRestr?.canEditOrders && ordRestr?.forbidDeletionMark === false))
+        : hasPurchasing;
+      let receiptDeletionBusy = false;
+
+      const reloadReceiptDoc = async () => {
+        if (receiptDeletionBusy) return;
+        if (tabDirty) {
+          const ok = await dgConfirmDialog({
+            title: "Обновить документ из 1С?",
+            text: "Несохранённые изменения будут потеряны. Продолжить?",
+            confirmLabel: "Обновить",
+            cancelLabel: "Отмена",
+          });
+          if (!ok) return;
+        }
+        message.textContent = "Обновление документа из 1С…";
+        message.dataset.tone = "loading";
+        try {
+          const refreshed = await api(!isCustomerReturn, { operation: "get", documentId: saved.documentId });
+          if (Array.isArray(refreshed?.document?.rows)) goodsCache.set(saved.documentId, refreshed.document.rows);
+          lockHandedOff = true;
+          edit(refreshed, "Документ обновлён из 1С.", targetKey, lockSession);
+        } catch (error) {
+          message.textContent = error?.message || "Не удалось обновить документ из 1С.";
+          message.dataset.tone = "error";
+        }
+      };
+
+      const toggleReceiptDeletionMark = async () => {
+        if (receiptDeletionBusy) return;
+        const curDeleted = Boolean(model.deletionMark);
+        const docLabel = `${isCustomerReturn ? "Возврат от покупателя" : "Приходная накладная"} № ${model.number || ""}`.trim();
+        const confirmed = await dgConfirmDialog({
+          title: curDeleted ? "Снять пометку на удаление" : "Пометить на удаление",
+          text: curDeleted
+            ? `Снять пометку на удаление с документа «${docLabel}» в 1С?`
+            : `Пометить документ «${docLabel}» на удаление в 1С?`,
+          confirmLabel: curDeleted ? "Снять пометку" : "Пометить на удаление",
+          cancelLabel: "Отмена",
+          danger: !curDeleted,
+        });
+        if (!confirmed) return;
+
+        receiptDeletionBusy = true;
+        const overlay = showDocPostingOverlay(form, {
+          title: curDeleted ? "Снятие пометки на удаление" : "Пометка на удаление",
+          subtitle: "Выполнение операции в 1С…",
+        });
+        try {
+          const res = isCustomerReturn
+            ? await api(false, {
+              operation: "relatedAction",
+              command: "toggleDeletionMark",
+              targets: [{ id: saved.documentId, kind: "receipt" }],
+            })
+            : await api(true, {
+              operation: "batchAction",
+              command: "toggleDeletionMark",
+              documentIds: [saved.documentId],
+            });
+          const errs = Array.isArray(res?.errors) ? res.errors : [];
+          if (errs.length) {
+            throw new Error(errs.map(formatRelatedActionError).filter(Boolean).join("; ") || "Ошибка в 1С.");
+          }
+          const updated = Array.isArray(res?.updated) ? res.updated[0] : null;
+          model.deletionMark = updated ? Boolean(updated.deletionMark) : !curDeleted;
+          if (updated && "posted" in updated) model.posted = Boolean(updated.posted);
+          syncReceiptStatusPill();
+          const listItem = loadedItems.find((x) => x.id === saved.documentId);
+          if (listItem) {
+            listItem.posted = Boolean(model.posted);
+            listItem.deletionMark = Boolean(model.deletionMark);
+            const listRow = rowById.get(saved.documentId);
+            if (listRow) updateReceiptRowVisuals(listRow, listItem);
+            if (activePreviewId === saved.documentId) renderInspector(listItem);
+          }
+          goodsCache.delete(saved.documentId);
+          stale = true;
+          message.textContent = model.deletionMark
+            ? "Документ помечен на удаление в 1С."
+            : "Пометка удаления снята в 1С.";
+          message.dataset.tone = "success";
+          window.dispatchEvent(new CustomEvent("aggregator-nomenclature-stock-changed", {
+            detail: { source: "receipt-form-deletion", documentIds: [saved.documentId] },
+          }));
+          if (isCustomerReturn) {
+            document.dispatchEvent(new Event("orders-updated"));
+          }
+        } catch (error) {
+          message.textContent = error?.message || "Не удалось изменить пометку удаления.";
+          message.dataset.tone = "error";
+        } finally {
+          overlay?.close();
+          receiptDeletionBusy = false;
+        }
+      };
+
+      const receiptMoreBtn = createMoreMenuButton({
+        title: "Ещё команды формы",
+        onRefresh: () => void reloadReceiptDoc(),
+        items: () => (canDeleteReceipt
+          ? [createMoreMenuDeletionItem({
+            deletionMark: Boolean(model.deletionMark),
+            disabled: receiptDeletionBusy,
+            onClick: () => void toggleReceiptDeletionMark(),
+          })]
+          : []),
+      });
+      cmdRight.append(receiptMoreBtn);
+    }
+
     const closeDocBtn = node("button", "×", "dg-btn dg-btn--ghost dg-doc-close-btn");
     closeDocBtn.type = "button";
     closeDocBtn.title = "Закрыть накладную (Alt+W)";
@@ -8454,6 +8583,7 @@ export function bootstrapReceipts(section) {
       number: pd.number || "",
       date: pd.date || localDate(),
       posted: Boolean(pd.posted),
+      deletionMark: Boolean(pd.deletionMark),
       editable: pd.editable !== false,
       comment: pd.comment || "",
       baseReceiptId: pd.baseReceiptId || "",
@@ -8479,11 +8609,23 @@ export function bootstrapReceipts(section) {
     };
 
     const docHeading = node("h3", model.priceDocId ? `Установка цен № ${model.number}` : "Установка цен (создание)", "dg-doc-title");
-    const statusPill = node(
-      "span",
-      model.priceDocId ? (model.posted ? "Проведена" : "Не проведена") : "Новый документ",
-      model.priceDocId ? (model.posted ? "dg-pill dg-pill--posted" : "dg-pill dg-pill--draft") : "dg-pill dg-pill--new",
-    );
+    const syncPriceDocStatusPill = () => {
+      if (!model.priceDocId) {
+        statusPill.textContent = "Новый документ";
+        statusPill.className = "dg-pill dg-pill--new";
+      } else if (model.deletionMark) {
+        statusPill.textContent = "Помечена на удаление";
+        statusPill.className = "dg-pill is-danger";
+      } else if (model.posted) {
+        statusPill.textContent = "Проведена";
+        statusPill.className = "dg-pill dg-pill--posted";
+      } else {
+        statusPill.textContent = "Не проведена";
+        statusPill.className = "dg-pill dg-pill--draft";
+      }
+    };
+    const statusPill = node("span", "", "dg-pill");
+    syncPriceDocStatusPill();
     cmdLeft.append(backBtn, docHeading, statusPill);
 
     if (model.editable) {
@@ -8494,6 +8636,104 @@ export function bootstrapReceipts(section) {
         cmdRight.append(submit);
       }
     }
+    if (model.priceDocId) {
+      const authUser = window.aggregatorAuthState?.user;
+      const canDeletePriceDoc = !authUser || Boolean(authUser.isAdmin)
+        || Boolean(!authUser.readOnly && authUser.permissions?.includes("purchasing"));
+      let priceDeletionBusy = false;
+
+      const reloadPriceDoc = async () => {
+        if (priceDeletionBusy) return;
+        if (tabDirty) {
+          const ok = await dgConfirmDialog({
+            title: "Обновить установку цен из 1С?",
+            text: "Несохранённые изменения будут потеряны. Продолжить?",
+            confirmLabel: "Обновить",
+            cancelLabel: "Отмена",
+          });
+          if (!ok) return;
+        }
+        message.textContent = "Обновление документа из 1С…";
+        message.dataset.tone = "loading";
+        try {
+          const refreshed = await api(true, { operation: "pricePrepare", priceDocId: model.priceDocId, mode: "all" });
+          lockHandedOff = true;
+          openPriceSettingTab(refreshed, "Документ обновлён из 1С.", targetKey, lockSession);
+        } catch (error) {
+          message.textContent = error?.message || "Не удалось обновить установку цен из 1С.";
+          message.dataset.tone = "error";
+        }
+      };
+
+      const togglePriceDocDeletionMark = async () => {
+        if (priceDeletionBusy) return;
+        const curDeleted = Boolean(model.deletionMark);
+        const docLabel = `Установка цен № ${model.number || ""}`.trim();
+        const confirmed = await dgConfirmDialog({
+          title: curDeleted ? "Снять пометку на удаление" : "Пометить на удаление",
+          text: curDeleted
+            ? `Снять пометку на удаление с документа «${docLabel}» в 1С?`
+            : `Пометить документ «${docLabel}» на удаление в 1С?`,
+          confirmLabel: curDeleted ? "Снять пометку" : "Пометить на удаление",
+          cancelLabel: "Отмена",
+          danger: !curDeleted,
+        });
+        if (!confirmed) return;
+
+        priceDeletionBusy = true;
+        const overlay = showDocPostingOverlay(form, {
+          title: curDeleted ? "Снятие пометки на удаление" : "Пометка на удаление",
+          subtitle: "Выполнение операции в 1С…",
+        });
+        try {
+          const res = await api(true, {
+            operation: "relatedAction",
+            command: "toggleDeletionMark",
+            targets: [{ id: model.priceDocId, kind: "priceSetting" }],
+          });
+          const errs = Array.isArray(res?.errors) ? res.errors : [];
+          if (errs.length) {
+            throw new Error(errs.map(formatRelatedActionError).filter(Boolean).join("; ") || "Ошибка в 1С.");
+          }
+          const updated = Array.isArray(res?.updated) ? res.updated[0] : null;
+          model.deletionMark = updated ? Boolean(updated.deletionMark) : !curDeleted;
+          if (updated && "posted" in updated) model.posted = Boolean(updated.posted);
+          syncPriceDocStatusPill();
+          stale = true;
+          if (model.baseReceiptId && openTabs.has(model.baseReceiptId)) {
+            openTabs.get(model.baseReceiptId).onPriceDocSaved?.({
+              priceDocId: model.deletionMark ? "" : model.priceDocId,
+              number: model.number,
+              posted: Boolean(model.posted && !model.deletionMark),
+            });
+          }
+          message.textContent = model.deletionMark
+            ? "Установка цен помечена на удаление в 1С."
+            : "Пометка удаления снята в 1С.";
+          message.dataset.tone = "success";
+        } catch (error) {
+          message.textContent = error?.message || "Не удалось изменить пометку удаления.";
+          message.dataset.tone = "error";
+        } finally {
+          overlay?.close();
+          priceDeletionBusy = false;
+        }
+      };
+
+      const priceDocMoreBtn = createMoreMenuButton({
+        title: "Ещё команды формы",
+        onRefresh: () => void reloadPriceDoc(),
+        items: () => (canDeletePriceDoc
+          ? [createMoreMenuDeletionItem({
+            deletionMark: Boolean(model.deletionMark),
+            disabled: priceDeletionBusy,
+            onClick: () => void togglePriceDocDeletionMark(),
+          })]
+          : []),
+      });
+      cmdRight.append(priceDocMoreBtn);
+    }
+
     const closeDocBtn = node("button", "×", "dg-btn dg-btn--ghost dg-doc-close-btn");
     closeDocBtn.type = "button";
     closeDocBtn.title = "Закрыть установку цен (Alt+W)";

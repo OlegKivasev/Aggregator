@@ -18,6 +18,8 @@ import {
   createTableSectionTabs,
   createTableToolbar,
   createTableActionButton,
+  createMoreMenuButton,
+  createMoreMenuDeletionItem,
   createUiKitSelect,
   acquireDocumentLock,
   createDocumentLockBanner,
@@ -647,6 +649,125 @@ function createPaymentTabController({ key, kind, initialPayload, onReturnToSourc
     });
     postBtn.dataset.paySave = "post";
     tbRight.append(postBtn);
+
+    const reloadPaymentDoc = async () => {
+      if (!documentId || saving) return;
+      if (dirty) {
+        const ok = await dgConfirmDialog({
+          title: "Обновить документ из 1С?",
+          text: "Несохранённые изменения будут потеряны. Продолжить?",
+          confirmLabel: "Обновить",
+          cancelLabel: "Отмена",
+        });
+        if (!ok) return;
+      }
+      saving = true;
+      feedback = { tone: "info", text: "Обновление документа из 1С…" };
+      render();
+      try {
+        const refreshed = await paymentApi({
+          operation: "paymentPrepare",
+          kind: model.kind,
+          documentId,
+        }, controller.signal);
+        version = refreshed.version || version;
+        model = structuredClone(refreshed.paymentDoc);
+        dirty = false;
+        feedback = { tone: "success", text: "Документ обновлён из 1С." };
+        notifyTabsChanged();
+      } catch (err) {
+        feedback = { tone: "error", text: err?.message || "Не удалось обновить документ из 1С." };
+      } finally {
+        saving = false;
+        render();
+      }
+    };
+
+    const togglePaymentDeletionMark = async () => {
+      if (!documentId || saving) return;
+      const curDeleted = Boolean(model.deletionMark);
+      const confirmed = await dgConfirmDialog({
+        title: curDeleted ? "Снять пометку на удаление" : "Пометить на удаление",
+        text: curDeleted
+          ? `Снять пометку на удаление с документа «${title}» в 1С?`
+          : `Пометить документ «${title}» на удаление в 1С?`,
+        confirmLabel: curDeleted ? "Снять пометку" : "Пометить на удаление",
+        cancelLabel: "Отмена",
+        danger: !curDeleted,
+      });
+      if (!confirmed) return;
+
+      saving = true;
+      feedback = null;
+      render();
+      const overlay = showDocPostingOverlay(root, {
+        title: curDeleted ? "Снятие пометки на удаление" : "Пометка на удаление",
+        subtitle: "Выполнение операции в 1С…",
+      });
+      try {
+        const res = await paymentApi({
+          operation: "relatedAction",
+          command: "toggleDeletionMark",
+          targets: [{ id: documentId, kind: model.kind }],
+        }, controller.signal);
+        const errs = Array.isArray(res?.errors) ? res.errors : [];
+        if (errs.length) {
+          const msg = errs
+            .map((e) => (typeof e === "string" ? e : `${e?.number ? `№ ${e.number}: ` : ""}${e?.message || "Ошибка в 1С."}`))
+            .join("; ");
+          throw new Error(msg);
+        }
+        const updated = Array.isArray(res?.updated) ? res.updated[0] : null;
+        model.deletionMark = updated ? Boolean(updated.deletionMark) : !curDeleted;
+        if (updated && "posted" in updated) model.posted = Boolean(updated.posted);
+        feedback = {
+          tone: "success",
+          text: model.deletionMark ? "Документ помечен на удаление в 1С." : "Пометка удаления снята в 1С.",
+        };
+        const affectedOrderIds = new Set();
+        if (model.baseDocumentId) affectedOrderIds.add(String(model.baseDocumentId));
+        for (const r of (model.rows || [])) {
+          if (r?.orderId) affectedOrderIds.add(String(r.orderId));
+        }
+        for (const orderId of affectedOrderIds) {
+          document.dispatchEvent(new CustomEvent("aggregator-orders-refresh", {
+            detail: { documentId: orderId, source: "payment", paymentKind: model.kind, posted: Boolean(model.posted) },
+          }));
+        }
+        document.dispatchEvent(new Event("orders-updated"));
+        notifyTabsChanged();
+      } catch (err) {
+        feedback = { tone: "error", text: err?.message || "Не удалось изменить пометку удаления." };
+      } finally {
+        overlay?.close();
+        saving = false;
+        render();
+      }
+    };
+
+    if (documentId) {
+      const authUser = window.aggregatorAuthState?.user;
+      const isFullAdmin = !authUser || Boolean(authUser.isAdmin);
+      const ordRestr = authUser?.repairSettings?.orderRestrictions;
+      const canDeletePayment = isFullAdmin || Boolean(
+        !authUser?.readOnly
+        && ordRestr?.canEditOrders
+        && ordRestr?.forbidDeletionMark === false
+        && ordRestr?.forbidEditCreatedPayments === false,
+      );
+      const payMoreBtn = createMoreMenuButton({
+        title: "Ещё команды формы",
+        onRefresh: () => void reloadPaymentDoc(),
+        items: () => (canDeletePayment
+          ? [createMoreMenuDeletionItem({
+            deletionMark: Boolean(model.deletionMark),
+            disabled: saving,
+            onClick: () => void togglePaymentDeletionMark(),
+          })]
+          : []),
+      });
+      tbRight.append(payMoreBtn);
+    }
 
     const closeBtn = node("button", "×", "dg-btn dg-btn--outline dg-ro-close-btn");
     closeBtn.type = "button";

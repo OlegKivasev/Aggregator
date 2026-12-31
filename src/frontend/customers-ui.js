@@ -406,7 +406,7 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
   };
 
   const handleDeleteCustomer = async (item) => {
-    if (!item?.id) return;
+    if (!item?.id) return false;
     const confirmed = await dgConfirmDialog({
       title: "Пометить на удаление",
       text: `Пометить покупателя «${item.name || "—"}» на удаление в 1С?`,
@@ -414,7 +414,7 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
       cancelLabel: "Отмена",
       danger: true,
     });
-    if (!confirmed) return;
+    if (!confirmed) return false;
     try {
       const res = await fetch(`/api/customers/${encodeURIComponent(item.id)}/deletion-mark`, {
         method: "POST",
@@ -429,8 +429,14 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
       if (typeof listTotalCount === "number" && listTotalCount > 0) listTotalCount -= 1;
       setListFeedback(listItems.length ? "" : "Покупатели не найдены.");
       renderList();
+      return true;
     } catch (error) {
-      setListFeedback(error?.message || "Не удалось пометить покупателя на удаление.", "error");
+      const msg = error?.message || "Не удалось пометить покупателя на удаление.";
+      setListFeedback(msg, "error");
+      if (mode === "detail") {
+        await dgConfirmDialog({ title: "Пометка на удаление", text: msg, confirmLabel: "Понятно", alertOnly: true });
+      }
+      return false;
     }
   };
 
@@ -1046,6 +1052,13 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
       renderCardHero(currentCard.customer);
       renderContracts();
       return { ...currentCard, contractId: data.contractId || contractId || "" };
+    },
+    onDeleteCustomer: async (customer) => {
+      const ok = await handleDeleteCustomer(customer);
+      if (ok && mode === "detail") {
+        mode = "list";
+        syncMode();
+      }
     },
     onDeleteContract: async ({ customerId, contract }) => {
       const res = await fetch(

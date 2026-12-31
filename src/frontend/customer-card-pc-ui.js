@@ -19,6 +19,7 @@ import {
   openColumnOrderDialog,
   compareGridValues,
   createMoreMenuButton,
+  createMoreMenuDeletionItem,
   createFormCloseButton,
   createToolbarSearch,
   createTableSectionTabs,
@@ -175,6 +176,7 @@ export function createCustomerCardPcView({
   onLoadHistory,
   onOpenDocument,
   onSaveCustomer,
+  onDeleteCustomer,
   onSaveContract,
   onDeleteContract,
   onAfterSaveAndClose,
@@ -310,13 +312,33 @@ export function createCustomerCardPcView({
       }
     },
     items: () => {
+      const list = [];
       if (!contractMode && activeTab === "contracts") {
-        return [{ label: "Изменить форму", icon: ICONS.columns, onClick: () => openContractsColDialog() }];
+        list.push({ label: "Изменить форму", icon: ICONS.columns, onClick: () => openContractsColDialog() });
+      } else if ((contractMode && contractSubTab === "history") || (!contractMode && activeTab === "history")) {
+        list.push({ label: "Изменить форму", icon: ICONS.columns, onClick: () => openHistoryColDialog() });
       }
-      if ((contractMode && contractSubTab === "history") || (!contractMode && activeTab === "history")) {
-        return [{ label: "Изменить форму", icon: ICONS.columns, onClick: () => openHistoryColDialog() }];
+      const authUser = window.aggregatorAuthState?.user;
+      const canDeleteRef = !authUser || Boolean(authUser.isAdmin) || Boolean(!authUser.readOnly);
+      if (canDeleteRef) {
+        if (contractMode && !isNewContract && editingContractId) {
+          const curContract = currentContracts.find((c) => c.id === editingContractId);
+          if (curContract) {
+            if (list.length) list.push({ divider: true });
+            list.push(createMoreMenuDeletionItem({
+              deletionMark: false,
+              onClick: () => void handleDeleteContract(curContract),
+            }));
+          }
+        } else if (!contractMode && !isNew && currentCustomer?.id && typeof onDeleteCustomer === "function") {
+          if (list.length) list.push({ divider: true });
+          list.push(createMoreMenuDeletionItem({
+            deletionMark: false,
+            onClick: () => void onDeleteCustomer(currentCustomer),
+          }));
+        }
       }
-      return [];
+      return list;
     },
   });
 

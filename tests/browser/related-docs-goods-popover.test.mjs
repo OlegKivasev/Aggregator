@@ -333,6 +333,15 @@ test("Связанные документы: 14 заказов поставщи�
     assert.equal(await page.locator('#dw-open-tabs-list .dw-open-tab[data-dw-tab-kind="related"]').count(), 0);
     await form.waitFor({ state: "visible" });
 
+    // 7. В открытой Приходной накладной в меню «Ещё ▾» есть «Обновить» и «Пометить на удаление»
+    const receiptMoreBtn = form.locator(".dg-doc-toolbar .dg-more-menu__btn");
+    await receiptMoreBtn.click();
+    const receiptMoreList = form.locator(".dg-doc-toolbar .dg-more-menu__list:not([hidden])");
+    await receiptMoreList.waitFor({ state: "visible" });
+    assert.equal(await receiptMoreList.locator(".dg-more-menu__item", { hasText: "Обновить" }).count(), 1);
+    assert.equal(await receiptMoreList.locator(".dg-more-menu__item.is-danger", { hasText: "Пометить на удаление" }).count(), 1);
+    await page.keyboard.press("Escape");
+
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

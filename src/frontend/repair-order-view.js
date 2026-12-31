@@ -38,6 +38,7 @@ import {
   createClipboardButtons,
   createToolbarSearch,
   createMoreMenuButton,
+  createMoreMenuDeletionItem,
   createBatchModifyBar,
   createUiKitSelect,
   createSearchableCombobox,
@@ -51,6 +52,7 @@ import {
   attachPcTableEmptyContextMenu,
   formatShortFio,
   syncDocPostingOverlay,
+  showDocPostingOverlay,
   syncTableEmptyState,
 } from "./onec-ui-kit.js?v=dg-kit-31";
 
@@ -1143,6 +1145,83 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     }
   };
 
+  const toggleOrderDeletionMark = async (view) => {
+    const docId = view?.card?.documentId;
+    if (!docId || view.deletionBusy) return;
+    const isOrder = view.documentType === "order";
+    const docLabel = isOrder ? "заказ покупателя" : "заказ-наряд";
+    const numStr = view.card?.number ? ` № ${view.card.number}` : "";
+    const curDeleted = Boolean(view.deletionMark ?? view.data?.deletionMark);
+    const confirmed = await dgConfirmDialog({
+      title: curDeleted ? "Снять пометку на удаление" : "Пометить на удаление",
+      text: curDeleted
+        ? `Снять пометку на удаление с документа «${docLabel}${numStr}» в 1С?`
+        : `Пометить ${docLabel}${numStr} на удаление в 1С?`,
+      confirmLabel: curDeleted ? "Снять пометку" : "Пометить на удаление",
+      cancelLabel: "Отмена",
+      danger: !curDeleted,
+    });
+    if (!confirmed) return;
+
+    view.deletionBusy = true;
+    if (current === view) paintHeader(view);
+    const overlay = showDocPostingOverlay(dialog, {
+      title: curDeleted ? "Снятие пометки на удаление" : "Пометка на удаление",
+      subtitle: "Выполнение операции в 1С…",
+    });
+    try {
+      const res = await fetch("/api/repairs/documents", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          operation: "relatedAction",
+          command: "toggleDeletionMark",
+          targets: [{ id: docId, kind: isOrder ? "customerOrder" : "workOrder" }],
+        }),
+        signal: AbortSignal.timeout(30_000),
+      });
+      const payload = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(typeof payload?.message === "string" ? payload.message : "Не удалось изменить пометку удаления.");
+      }
+      const errs = Array.isArray(payload?.errors) ? payload.errors : [];
+      if (errs.length) {
+        const msg = errs
+          .map((e) => (typeof e === "string" ? e : `${e?.number ? `№ ${e.number}: ` : ""}${e?.message || "Ошибка в 1С."}`))
+          .join("; ");
+        throw new Error(msg);
+      }
+      const updated = Array.isArray(payload?.updated) ? payload.updated[0] : null;
+      const nextDeleted = updated ? Boolean(updated.deletionMark) : !curDeleted;
+      view.deletionMark = nextDeleted;
+      if (view.data) {
+        view.data.deletionMark = nextDeleted;
+        if (updated && "posted" in updated) view.data.posted = Boolean(updated.posted);
+      }
+      if (view.card) view.card.deletionMark = nextDeleted;
+      document.dispatchEvent(new Event("orders-updated"));
+      await dgConfirmDialog({
+        title: nextDeleted ? "Помечен на удаление" : "Пометка удаления снята",
+        text: nextDeleted
+          ? `Документ «${docLabel}${numStr}» помечен на удаление в 1С.`
+          : `Пометка удаления с документа «${docLabel}${numStr}» снята в 1С.`,
+        confirmLabel: "ОК",
+        alertOnly: true,
+      });
+    } catch (error) {
+      await dgConfirmDialog({
+        title: "Пометка на удаление",
+        text: error instanceof Error ? error.message : "Не удалось изменить пометку удаления.",
+        confirmLabel: "Понятно",
+        alertOnly: true,
+      });
+    } finally {
+      overlay?.close();
+      view.deletionBusy = false;
+      if (current === view) paintHeader(view);
+    }
+  };
+
   mobileStatusLockBtn?.addEventListener("click", () => {
     if (current) void toggleOrderStatusLock(current);
   });
@@ -1674,15 +1753,29 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       right.append(saveDraftsBtn);
     }
 
-    const isAdminUser = Boolean(window.aggregatorAuthState?.user?.isAdmin);
+    const authUser = window.aggregatorAuthState?.user;
+    const isAdminUser = !authUser || Boolean(authUser.isAdmin);
+    const ordRestr = authUser?.repairSettings?.orderRestrictions;
+    const canToggleDeletion = Boolean(
+      view.card?.documentId
+      && (isAdminUser || (!authUser?.readOnly && ordRestr?.canEditOrders && ordRestr?.forbidDeletionMark === false)),
+    );
     const docMoreItems = [];
-    if (isAdminUser && view.card?.documentId) {
+    if (Boolean(authUser?.isAdmin) && view.card?.documentId) {
       docMoreItems.push({
         label: view.statusLocked ? "Разблокировать статус" : "Заблокировать статус",
         icon: ICONS.lock,
         disabled: Boolean(view.statusLockBusy),
         onClick: () => void toggleOrderStatusLock(view),
       });
+    }
+    if (canToggleDeletion) {
+      if (docMoreItems.length) docMoreItems.push({ divider: true });
+      docMoreItems.push(createMoreMenuDeletionItem({
+        deletionMark: Boolean(view.deletionMark ?? view.data?.deletionMark),
+        disabled: Boolean(view.deletionBusy || saving),
+        onClick: () => void toggleOrderDeletionMark(view),
+      }));
     }
     const docMoreBtn = createMoreMenuButton({
       title: "Ещё команды формы",

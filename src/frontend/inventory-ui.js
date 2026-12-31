@@ -10,7 +10,7 @@ import {
   copyText, dgConfirmDialog,
   createContextMenu, createListNavCluster, createDataGridTable, openColumnOrderDialog, isPcDesktopWorkspace,
   compareGridValues,
-  createMoreMenuButton, createToolbarSearch, createCollapsibleFilterRail,
+  createMoreMenuButton, createMoreMenuDeletionItem, createToolbarSearch, createCollapsibleFilterRail,
   createTableActionButton, createClipboardButtons, createTableSectionTabs, createTableToolbar,
   acquireDocumentLock, createDocumentLockBanner, applyDocumentLockState,
   positionFloatingDropdown, createPickerCreateProductAction,
@@ -1225,6 +1225,85 @@ export function bootstrapInventory(section) {
     saveBtn.type = "button";
     saveBtn.onclick = () => { void saveDocument({ closeAfter: false, isAuto: false }); };
 
+    let deletionBusy = false;
+    const toggleInventoryDeletionMark = async () => {
+      if (!docId || !doc || deletionBusy || saving) return;
+      const curDeleted = Boolean(doc.deletionMark);
+      const docLabel = getTitle();
+      const confirmed = await dgConfirmDialog({
+        title: curDeleted ? "Снять пометку на удаление" : "Пометить на удаление",
+        text: curDeleted
+          ? `Снять пометку на удаление с документа «${docLabel}» в 1С?`
+          : `Пометить документ «${docLabel}» на удаление в 1С?`,
+        confirmLabel: curDeleted ? "Снять пометку" : "Пометить на удаление",
+        cancelLabel: "Отмена",
+        danger: !curDeleted,
+      });
+      if (!confirmed) return;
+
+      deletionBusy = true;
+      const overlay = showDocPostingOverlay(root, {
+        title: curDeleted ? "Снятие пометки на удаление" : "Пометка на удаление",
+        subtitle: "Выполнение операции в 1С…",
+      });
+      try {
+        const res = await invApi({
+          operation: "batchAction",
+          command: "toggleDeletionMark",
+          documentIds: [docId],
+        });
+        const errs = Array.isArray(res?.errors) ? res.errors : [];
+        if (errs.length) {
+          throw new Error(errs.map((e) => (typeof e === "string" ? e : (e?.message || "Ошибка в 1С."))).join("; "));
+        }
+        const updated = Array.isArray(res?.updated) ? res.updated[0] : null;
+        doc.deletionMark = updated ? Boolean(updated.deletionMark) : !curDeleted;
+        const listRow = listItems.find((x) => x.id === docId);
+        if (listRow) listRow.deletionMark = Boolean(doc.deletionMark);
+        syncHeaderState();
+        renderLocalTabStrip();
+        notifyWorkspace();
+        showToast(
+          doc.deletionMark ? "Инвентаризация помечена на удаление в 1С." : "Пометка удаления снята в 1С.",
+          "success",
+        );
+      } catch (error) {
+        showToast(error?.message || "Не удалось изменить пометку удаления.", "error", 7000);
+      } finally {
+        overlay?.close();
+        deletionBusy = false;
+      }
+    };
+
+    const docMoreBtn = createMoreMenuButton({
+      title: "Ещё команды формы",
+      onRefresh: async () => {
+        if (!docId || saving || deletionBusy) return;
+        if (dirty) {
+          const ok = await dgConfirmDialog({
+            title: "Обновить документ из 1С?",
+            text: "Несохранённые изменения будут потеряны. Продолжить?",
+            confirmLabel: "Обновить",
+            cancelLabel: "Отмена",
+          });
+          if (!ok) return;
+        }
+        void load(true);
+      },
+      items: () => {
+        if (!docId || !doc) return [];
+        const authUser = window.aggregatorAuthState?.user;
+        const canDeleteInv = !authUser || Boolean(authUser.isAdmin) || Boolean(!authUser.readOnly);
+        if (!canDeleteInv) return [];
+        return [createMoreMenuDeletionItem({
+          deletionMark: Boolean(doc.deletionMark),
+          disabled: deletionBusy || saving,
+          onClick: () => void toggleInventoryDeletionMark(),
+        })];
+      },
+    });
+    docMoreBtn.hidden = !docId;
+
     const closeBtn = node("button", "×", "dg-btn dg-btn--ghost dg-btn--close");
     closeBtn.type = "button";
     closeBtn.title = "Закрыть вкладку";
@@ -1232,7 +1311,7 @@ export function bootstrapInventory(section) {
     closeBtn.onclick = () => { void closeTab(key); };
 
     const tbRight = node("div", undefined, "dg-toolbar__group dg-toolbar__group--right");
-    tbRight.append(autosaveWrap, saveCloseBtn, saveBtn, closeBtn);
+    tbRight.append(autosaveWrap, saveCloseBtn, saveBtn, docMoreBtn, closeBtn);
     toolbar.append(tbLeft, tbRight);
 
     // Live toast / feedback banner (non-blocking red error toast for unknown barcode + scan info)
@@ -3308,6 +3387,7 @@ export function bootstrapInventory(section) {
     function syncHeaderState() {
       titleEl.textContent = getTitle();
       relatedBtn.hidden = !docId;
+      docMoreBtn.hidden = !docId;
       if (!doc) {
         statusPill.textContent = "Загрузка…";
         statusPill.className = "dg-pill";

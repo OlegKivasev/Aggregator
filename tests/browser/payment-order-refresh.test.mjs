@@ -372,7 +372,7 @@ test("Оплата из открытого З-П и З-Н (Поступлени�
     const coReadsBeforeCash = coReads;
 
     // Create partial Поступление в кассу for 2000 ₽ -> Провести и закрыть
-    await orderForm.locator(".dg-ro-toolbar .dg-dropdown > button").click();
+    await orderForm.locator('.dg-ro-toolbar button', { hasText: "Создать на основании" }).click();
     await orderForm.locator('[data-order-base-action="cashReceipt"]').click();
     const cashTab = page.locator('#dw-payment-host .dg-payment-doc-tab[data-payment-kind="cashReceipt"]:not([hidden])');
     await cashTab.waitFor({ state: "visible" });
@@ -392,7 +392,7 @@ test("Оплата из открытого З-П и З-Н (Поступлени�
 
     // Now create Поступление на счёт (Сбербанк) for remaining 3000 ₽ -> Провести (without close) -> click "← Назад"
     const coReadsBeforeBank = coReads;
-    await orderForm.locator(".dg-ro-toolbar .dg-dropdown > button").click();
+    await orderForm.locator('.dg-ro-toolbar button', { hasText: "Создать на основании" }).click();
     await orderForm.locator('[data-order-base-action="bankReceipt"]').click();
     const targetDialog = page.locator("dialog.dg-payment-target-dialog[open]");
     await targetDialog.waitFor({ state: "visible" });
@@ -401,6 +401,13 @@ test("Оплата из открытого З-П и З-Н (Поступлени�
     await bankTab.waitFor({ state: "visible" });
     await bankTab.locator('[data-pay-save="post"]').click();
     await bankTab.locator('.dg-ro-banner[data-tone="success"]').waitFor({ state: "visible" });
+    // В открытом сохранённом «Поступлении на счёт» есть «Ещё ▾» -> «Обновить» и «Пометить на удаление»
+    await bankTab.locator(".dg-ro-toolbar .dg-more-menu__btn").click();
+    const payMoreMenu = bankTab.locator(".dg-ro-toolbar .dg-more-menu__list:not([hidden])");
+    await payMoreMenu.waitFor({ state: "visible" });
+    assert.equal(await payMoreMenu.locator(".dg-more-menu__item", { hasText: "Обновить" }).count(), 1);
+    assert.equal(await payMoreMenu.locator(".dg-more-menu__item.is-danger", { hasText: "Пометить на удаление" }).count(), 1);
+    await page.keyboard.press("Escape");
     await bankTab.getByRole("button", { name: "← Назад" }).click();
 
     await orderForm.locator('.dg-payment-pill[data-payment-status="paid"]').waitFor({ state: "visible" });
@@ -425,7 +432,7 @@ test("Оплата из открытого З-П и З-Н (Поступлени�
     await orderForm.locator('.dg-payment-pill[data-payment-status="payment_required"]').waitFor({ state: "visible" });
     const woRefreshesBefore = woRefreshes;
 
-    await orderForm.locator(".dg-ro-toolbar .dg-dropdown > button").click();
+    await orderForm.locator('.dg-ro-toolbar button', { hasText: "Создать на основании" }).click();
     await orderForm.locator('[data-order-base-action="bankReceipt"]').click();
     await targetDialog.waitFor({ state: "visible" });
     await targetDialog.locator("button[data-payment-target]").first().click();
@@ -436,6 +443,14 @@ test("Оплата из открытого З-П и З-Н (Поступлени�
     await orderForm.locator('.dg-payment-pill[data-payment-status="paid"]').waitFor({ state: "visible" });
     assert.ok(woRefreshes > woRefreshesBefore, `З-Н must automatically reload after Поступление на счёт (${woRefreshesBefore} -> ${woRefreshes})`);
     assert.match(await orderForm.locator(".repair-order-paid-item dd").textContent(), /3[\s\u00a0]500,00/);
+
+    // В открытом «Заказ-наряде» в меню «Ещё ▾» есть «Обновить» и «Пометить на удаление»
+    await orderForm.locator(".dg-ro-toolbar .dg-more-menu__btn").click();
+    const woMoreMenu = orderForm.locator(".dg-ro-toolbar .dg-more-menu__list:not([hidden])");
+    await woMoreMenu.waitFor({ state: "visible" });
+    assert.equal(await woMoreMenu.locator(".dg-more-menu__item", { hasText: "Обновить" }).count(), 1);
+    assert.equal(await woMoreMenu.locator(".dg-more-menu__item.is-danger", { hasText: "Пометить на удаление" }).count(), 1);
+    await page.keyboard.press("Escape");
 
     if (process.env.WO_PAID_SCREENSHOT) {
       await page.screenshot({ path: process.env.WO_PAID_SCREENSHOT });
