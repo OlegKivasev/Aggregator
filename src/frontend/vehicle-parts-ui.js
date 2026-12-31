@@ -6,6 +6,7 @@ import {
   applyPcRowSelectionClick,
   copyText,
   createContextMenu,
+  createListNavCluster,
   createMoreMenuButton,
   createRefreshIconButton,
   createSearchableCombobox,
@@ -16,7 +17,6 @@ import {
   node,
   openColumnOrderDialog,
   qtyFmt,
-  svgIcon,
 } from "./onec-ui-kit.js?v=dg-kit-29";
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
 import { applyStockIndication, stockQuantity } from "./stock-details.js?v=split-stock-1";
@@ -145,15 +145,11 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
   // Build UI shell
   const shell = node("div", undefined, "vp-shell dg-doc-section");
 
-  // Header
-  const header = node("div", undefined, "vp-header");
-  const titleWrap = node("div", undefined, "vp-header__title");
-  titleWrap.append(
-    svgIcon(["M3 13l1.5-4.5A2 2 0 0 1 6.4 7h7.2a2 2 0 0 1 1.9 1.5L17 13", "M2 13h16v4a1 1 0 0 1-1 1h-1a1 1 0 0 1-1-1v-1H5v1a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-4z", "M5.5 15.5h.01", "M14.5 15.5h.01"], "dg-icon vp-header__icon", "0 0 20 20"),
-    node("h2", "Проданные запчасти по авто", "vp-title"),
-  );
-  const summaryEl = node("div", "Выберите марку автомобиля и нажмите «Найти»", "vp-summary");
-  header.append(titleWrap, summaryEl);
+  // Error banner (shown only when an error occurs)
+  const statusBar = node("div", "", "vp-status");
+  statusBar.dataset.tone = "error";
+  statusBar.setAttribute("role", "alert");
+  statusBar.hidden = true;
 
   // Filter form bar
   const filterBar = document.createElement("form");
@@ -310,9 +306,6 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
 
   filterBar.append(brandField, modelField, queryField, priceField, periodField, actionsWrap);
 
-  const statusBar = node("div", "", "vp-status");
-  statusBar.hidden = true;
-
   // Table container
   const scrollWrap = node("div", undefined, "dg-scroll dg-doc-scroll vp-scroll");
   const table = document.createElement("table");
@@ -324,7 +317,10 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
   scrollSentinel.setAttribute("aria-hidden", "true");
   scrollWrap.append(table, scrollSentinel);
 
-  const footerWrap = node("div", undefined, "vp-footer");
+  // Standard 1C UI Kit Footer (.dg-footer)
+  const footerWrap = node("footer", undefined, "dg-footer vp-footer");
+  const footerLeft = node("div", undefined, "dg-footer__left");
+  const countMeta = node("span", "Всего: 0", "dg-footer__meta");
   const loadMoreStatus = node("span", "", "vp-load-more-status");
   loadMoreStatus.hidden = true;
   const loadMoreBtn = document.createElement("button");
@@ -335,9 +331,40 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
   loadMoreBtn.addEventListener("click", () => {
     if (!loading && hasMore && selectedBrandId) void runSearch({ reset: false });
   });
-  footerWrap.append(loadMoreStatus, loadMoreBtn);
+  footerLeft.append(countMeta, loadMoreStatus, loadMoreBtn);
 
-  shell.append(header, filterBar, statusBar, scrollWrap, footerWrap);
+  const footerRight = node("div", undefined, "dg-footer__right");
+  const moveSelection = (dir) => {
+    if (!rows.length) return;
+    const orderedKeys = rows.map((r, i) => rowKeyOf(r, i));
+    const curIdx = anchorKey ? orderedKeys.indexOf(anchorKey) : -1;
+    let nextIdx = 0;
+    if (dir === "top") nextIdx = 0;
+    else if (dir === "end") nextIdx = orderedKeys.length - 1;
+    else if (dir === "up") nextIdx = curIdx > 0 ? curIdx - 1 : 0;
+    else if (dir === "down") nextIdx = curIdx >= 0 ? Math.min(orderedKeys.length - 1, curIdx + 1) : 0;
+    const nextKey = orderedKeys[nextIdx];
+    selectedKeys.clear();
+    selectedKeys.add(nextKey);
+    anchorKey = nextKey;
+    syncSelectionDom();
+    const tr = tbody.querySelector(`tr[data-vp-key="${CSS.escape(nextKey)}"]`);
+    tr?.scrollIntoView({ block: "nearest" });
+    if (dir === "end" && hasMore && !loading) {
+      maybeTriggerAutoLoadMore();
+    }
+  };
+  const navCluster = createListNavCluster({
+    onTop: () => moveSelection("top"),
+    onUp: () => moveSelection("up"),
+    onDown: () => moveSelection("down"),
+    onEnd: () => moveSelection("end"),
+  });
+  navCluster.setDisabled(true);
+  footerRight.append(navCluster.el);
+  footerWrap.append(footerLeft, footerRight);
+
+  shell.append(statusBar, filterBar, scrollWrap, footerWrap);
   section.replaceChildren(shell);
 
   attachPcRowSelectionGuard(tbody);
@@ -409,9 +436,9 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
     });
   };
 
-  const setStatus = (text, tone = "info") => {
+  const setError = (text) => {
     statusBar.textContent = text || "";
-    statusBar.dataset.tone = tone;
+    statusBar.dataset.tone = "error";
     statusBar.hidden = !text;
   };
 
@@ -460,16 +487,13 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
       emptyTr.append(emptyTd);
       tbody.replaceChildren(emptyTr);
       loadMoreBtn.hidden = true;
-      summaryEl.textContent = selectedBrandId
-        ? `${selectedBrandName}${selectedModelName ? ` ${selectedModelName}` : ""} · 0 строк`
-        : "Выберите марку автомобиля и нажмите «Найти»";
+      countMeta.textContent = "Всего: 0";
+      navCluster.setDisabled(true);
       return;
     }
 
-    const totalQty = rows.reduce((acc, r) => acc + (Number(r.quantity) || 0), 0);
-    const uniqueDocs = new Set(rows.map((r) => r.documentId)).size;
-    const carLabel = `${selectedBrandName}${selectedModelName ? ` ${selectedModelName}` : ""}`;
-    summaryEl.textContent = `${carLabel} · ${rows.length}${hasMore ? "+" : ""} строк · ${qtyFmt.format(totalQty)} шт. · ${uniqueDocs}${hasMore ? "+" : ""} док.`;
+    countMeta.textContent = `Всего: ${rows.length}${hasMore ? "+" : ""}`;
+    navCluster.setDisabled(false);
 
     const frag = document.createDocumentFragment();
     rows.forEach((row, idx) => {
@@ -726,7 +750,7 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
     if (initialized && !force) return true;
     if (initPromise && !force) return initPromise;
     initPromise = (async () => {
-      setStatus("Загружаем марки автомобилей и виды цен из 1С…", "loading");
+      setError("");
       try {
         const res = await fetch("/api/customers/vehicle-parts-init", {
           cache: "no-store",
@@ -752,10 +776,10 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
           selectedPriceTypeId,
         );
         initialized = true;
-        setStatus("");
+        setError("");
         return true;
       } catch (err) {
-        setStatus(err instanceof Error ? err.message : "Не удалось загрузить справочник автомобилей.", "error");
+        setError(err instanceof Error ? err.message : "Не удалось загрузить справочник автомобилей.");
         return false;
       } finally {
         initPromise = null;
@@ -800,7 +824,7 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
 
   const runSearch = async ({ reset = true } = {}) => {
     if (!selectedBrandId) {
-      setStatus("Сначала выберите марку автомобиля.", "error");
+      setError("Сначала выберите марку автомобиля.");
       brandCombo.input?.focus();
       return;
     }
@@ -817,8 +841,8 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
       anchorKey = null;
       loadMoreBtn.hidden = true;
       loadMoreStatus.hidden = true;
+      setError("");
       renderTable();
-      setStatus("Ищем проданные запчасти в 1С…", "loading");
     } else {
       loadMoreBtn.hidden = true;
       loadMoreStatus.textContent = "Подгружаем ещё записи…";
@@ -850,14 +874,14 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
       canOpenProductCards = payload?.canOpenProductCards !== false;
       if (payload?.priceTypeName) selectedPriceTypeName = payload.priceTypeName;
       loading = false;
-      setStatus("");
+      setError("");
       renderTable();
     } catch (err) {
       if (ctrl.signal.aborted) return;
       loading = false;
       loadMoreStatus.hidden = true;
       if (!reset && hasMore) loadMoreBtn.hidden = false;
-      setStatus(err instanceof Error ? err.message : "Не удалось выполнить поиск по авто.", "error");
+      setError(err instanceof Error ? err.message : "Не удалось выполнить поиск по авто.");
       if (reset) renderTable();
     } finally {
       if (activeController === ctrl) {

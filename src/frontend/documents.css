@@ -10848,40 +10848,11 @@ dialog.dg-repl-picker-dialog::backdrop {
 .vp-shell {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 0;
   height: 100%;
   min-height: 0;
   padding: 10px 12px 12px;
   box-sizing: border-box;
-}
-.vp-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-.vp-header__title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.vp-header__icon {
-  width: 18px;
-  height: 18px;
-  color: var(--accent, #2563eb);
-  flex: 0 0 18px;
-}
-.vp-title {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 700;
-  color: var(--ink, #1e293b);
-}
-.vp-summary {
-  font-size: 12.5px;
-  color: #64748b;
-  font-weight: 500;
 }
 .vp-filters {
   display: flex;
@@ -10889,6 +10860,7 @@ dialog.dg-repl-picker-dialog::backdrop {
   gap: 8px;
   flex-wrap: wrap;
   padding: 8px 10px;
+  margin-bottom: 8px;
   background: var(--dg-surface-subtle, #f8fafc);
   border: 1px solid var(--dg-border, #dce3ec);
   border-radius: 6px;
@@ -10943,11 +10915,8 @@ dialog.dg-repl-picker-dialog::backdrop {
 .vp-status {
   font-size: 12.5px;
   padding: 6px 10px;
+  margin-bottom: 8px;
   border-radius: 6px;
-  background: #f1f5f9;
-  color: #334155;
-}
-.vp-status[data-tone="error"] {
   background: #fef2f2;
   color: #b42318;
   border: 1px solid #fecaca;
@@ -10998,18 +10967,19 @@ dialog.dg-repl-picker-dialog::backdrop {
   width: 100%;
 }
 .vp-footer {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 8px;
-  padding-top: 2px;
+  border-left: 1px solid var(--dg-rule, #dce3ec);
+  border-right: 1px solid var(--dg-rule, #dce3ec);
+  border-bottom: 1px solid var(--dg-rule, #dce3ec);
+  border-radius: 0 0 6px 6px;
 }
 .vp-load-more-status {
-  font-size: 12.5px;
+  font-size: 12px;
   color: #64748b;
 }
 .vp-load-more {
-  min-width: 180px;
+  height: 24px;
+  padding: 0 10px;
+  font-size: 12px;
 }
 @media (max-width: 880px) {
   html:not(.desktop-workspace) .vp-shell {

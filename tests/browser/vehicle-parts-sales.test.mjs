@@ -200,18 +200,22 @@ test("vehicle parts sales search filters by brand/model/query, switches price ty
     await page.waitForFunction(() => !document.querySelector(".vp-status:not([hidden])"), null, { timeout: 8_000 });
     assert.equal(initRequests, 1);
 
-    // Check icon size (18x18) and full-height table scroll container (stretches down the viewport, not cut off halfway)
+    // Check no duplicate top header, error banner hidden by default, full-height table scroll container, and UI Kit footer
     const layoutMetrics = await page.evaluate(() => {
-      const iconRect = document.querySelector(".vp-header__icon")?.getBoundingClientRect();
       const scrollRect = document.querySelector(".vp-scroll")?.getBoundingClientRect();
       return {
-        iconW: iconRect?.width ?? 0,
-        iconH: iconRect?.height ?? 0,
+        hasHeader: Boolean(document.querySelector(".vp-header")),
+        statusHidden: Boolean(document.querySelector(".vp-status")?.hidden),
         scrollH: scrollRect?.height ?? 0,
+        footerCount: document.querySelector(".vp-footer .dg-footer__left .dg-footer__meta")?.textContent?.trim() || "",
+        navBtnCount: document.querySelectorAll(".vp-footer .dg-footer__right .dg-nav-cluster .dg-nav-btn").length,
       };
     });
-    assert.ok(layoutMetrics.iconW > 0 && layoutMetrics.iconW <= 24, `Icon width should be compact, got ${layoutMetrics.iconW}`);
+    assert.equal(layoutMetrics.hasHeader, false, "Top duplicate header must be removed");
+    assert.equal(layoutMetrics.statusHidden, true, "Top status bar must be hidden when there is no error");
     assert.ok(layoutMetrics.scrollH >= 600, `Table container should stretch full height on 900px viewport, got ${layoutMetrics.scrollH}`);
+    assert.equal(layoutMetrics.footerCount, "Всего: 0");
+    assert.equal(layoutMetrics.navBtnCount, 4, "UI Kit 4-button navigation cluster must be in bottom-right footer");
 
     // Typing synonym "лада" must match "Lada" AND synonyms text must NOT be rendered in dropdown option
     await page.locator("#vp-brand-input").fill("лада");
@@ -239,11 +243,25 @@ test("vehicle parts sales search filters by brand/model/query, switches price ty
     );
     assert.equal(modelRequests, 1);
 
-    // Verify both sale price (610) and current retail price (650) are shown
+    // Verify both sale price (610) and current retail price (650) are shown, and footer count + nav buttons work
     const firstRowText = await page.locator("#vehicle-parts-function tbody tr").first().textContent();
     assert.match(firstRowText, /610/);
     assert.match(firstRowText, /650/);
     assert.match(firstRowText, /ЗН 2418/);
+    assert.equal(
+      (await page.locator(".vp-footer .dg-footer__left .dg-footer__meta").textContent())?.trim(),
+      "Всего: 2",
+    );
+    await page.locator('.vp-footer .dg-nav-btn[aria-label="В конец списка"]').click();
+    assert.equal(
+      await page.locator("#vehicle-parts-function tbody tr.is-selected").getAttribute("data-vp-index"),
+      "1",
+    );
+    await page.locator('.vp-footer .dg-nav-btn[aria-label="В начало списка"]').click();
+    assert.equal(
+      await page.locator("#vehicle-parts-function tbody tr.is-selected").getAttribute("data-vp-index"),
+      "0",
+    );
 
     // Switch price type to "Безналичная" -> current price updates to 720
     await page.locator(".vp-field--price button").first().click();
