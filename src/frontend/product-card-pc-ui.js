@@ -32,7 +32,8 @@ import {
   createCollapsibleFilterRail,
   attachPcListKeyboardNav,
   copyText,
-} from "./onec-ui-kit.js?v=dg-kit-29";
+  syncTableEmptyState,
+} from "./onec-ui-kit.js?v=dg-kit-31";
 import {
   canConfigureGlobalClientPrice,
   findPurchasePriceRow,
@@ -1548,12 +1549,9 @@ export function renderProductCardPc({
     }
     const frag = document.createDocumentFragment();
     if (!filtered.length) {
-      const tr = node("tr");
-      const td = node("td", "Ничего не найдено", "dg-prod-muted");
-      td.colSpan = OEM_COLS_DEF.length;
-      tr.append(td);
-      frag.append(tr);
+      syncTableEmptyState(oemGrid.tableEl, { visible: true, compact: true, text: "Ничего не найдено" });
     } else {
+      syncTableEmptyState(oemGrid.tableEl, false);
       for (const r of filtered) {
         const tr = node("tr");
         const tdArt = node("td", undefined, "dg-prod-tabular");
@@ -1629,12 +1627,9 @@ export function renderProductCardPc({
     }
     const frag = document.createDocumentFragment();
     if (!filtered.length) {
-      const tr = node("tr");
-      const td = node("td", "Ничего не найдено", "dg-prod-muted");
-      td.colSpan = APPLICABILITY_COLS_DEF.length;
-      tr.append(td);
-      frag.append(tr);
+      syncTableEmptyState(appGrid.tableEl, { visible: true, compact: true, text: "Ничего не найдено" });
     } else {
+      syncTableEmptyState(appGrid.tableEl, false);
       for (const r of filtered) {
         const tr = node("tr");
         tr.append(
@@ -2035,12 +2030,9 @@ export function renderProductCardPc({
     }
     const frag = document.createDocumentFragment();
     if (!filtered.length) {
-      const tr = node("tr");
-      const td = node("td", "Ничего не найдено", "dg-prod-muted");
-      td.colSpan = cols.length;
-      tr.append(td);
-      frag.append(tr);
+      syncTableEmptyState(replGrid.tableEl, { visible: true, compact: true, text: "Ничего не найдено" });
     } else {
+      syncTableEmptyState(replGrid.tableEl, false);
       for (const row of filtered) {
         const tr = node("tr");
         if (row._state === "removing") tr.className = "dg-prod-repl-row--removing";
@@ -3083,18 +3075,14 @@ export function renderProductCardPc({
 
     const frag = document.createDocumentFragment();
     if (docsLoading && !docsAllItems.length) {
-      const tr = node("tr");
-      const td = node("td", "Загружаются документы по номенклатуре из 1С…", "dg-prod-muted dg-prod-docs-empty");
-      td.colSpan = visibleDocsCols.length;
-      tr.append(td);
-      frag.append(tr);
+      syncTableEmptyState(docsGrid.tableEl, { visible: true, text: "Загружаются документы по номенклатуре из 1С…" });
     } else if (!list.length) {
-      const tr = node("tr");
-      const td = node("td", docsAllItems.length ? "По заданным фильтрам документы не найдены." : "По этой номенклатуре документов в 1С нет.", "dg-prod-muted dg-prod-docs-empty");
-      td.colSpan = visibleDocsCols.length;
-      tr.append(td);
-      frag.append(tr);
+      syncTableEmptyState(docsGrid.tableEl, {
+        visible: true,
+        text: docsAllItems.length ? "По заданным фильтрам документы не найдены." : "По этой номенклатуре документов в 1С нет.",
+      });
     } else {
+      syncTableEmptyState(docsGrid.tableEl, false);
       for (const row of list) {
         const tr = node("tr");
         tr.dataset.docId = row.id;

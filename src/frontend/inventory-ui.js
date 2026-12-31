@@ -17,7 +17,8 @@ import {
   attachPcListKeyboardNav,
   attachPcSelectAllShortcut,
   applyPcRowSelectionClick,
-} from "./onec-ui-kit.js?v=dg-kit-29";
+  syncTableEmptyState,
+} from "./onec-ui-kit.js?v=dg-kit-31";
 
 const AUTOSAVE_SETTINGS_PREFIX = "autoservice.invAutosave.v1";
 const COL_ORDER_PREFIX = "autoservice.invCols.v1";
@@ -769,14 +770,13 @@ export function bootstrapInventory(section) {
     const todayIso = localDay(0);
     const frag = document.createDocumentFragment();
     if (!items.length) {
-      const tr = document.createElement("tr");
-      const td = document.createElement("td");
-      td.colSpan = listColumns.length;
-      td.className = "dg-empty-cell";
-      td.textContent = listLoaded ? "Инвентаризации по заданным фильтрам не найдены." : "Загрузка…";
-      tr.append(td);
-      frag.append(tr);
+      listGrid.tbody.replaceChildren();
+      syncTableEmptyState(listGrid.tableEl, {
+        visible: true,
+        text: listLoaded ? "Инвентаризации по заданным фильтрам не найдены." : "Загрузка…",
+      });
     } else {
+      syncTableEmptyState(listGrid.tableEl, false);
       for (const item of items) {
         const tr = document.createElement("tr");
         tr.dataset.docId = item.id;
@@ -2010,17 +2010,16 @@ export function bootstrapInventory(section) {
         renderedTrByUid.clear();
         virtStart = 0;
         virtEnd = 0;
-        const tr = document.createElement("tr");
-        const td = document.createElement("td");
-        td.colSpan = visibleColDefs.length || 1;
-        td.className = "dg-empty-cell";
-        td.textContent = rows.length
-          ? "Нет строк, соответствующих текущему фильтру или поиску."
-          : "Таблица пуста. Нажмите «Заполнить», «Добавить» или отсканируйте штрихкод.";
-        tr.append(td);
-        rowsGrid.tbody.replaceChildren(tr);
+        rowsGrid.tbody.replaceChildren();
+        syncTableEmptyState(rowsGrid.tableEl, {
+          visible: true,
+          text: rows.length
+            ? "Нет строк, соответствующих текущему фильтру или поиску."
+            : "Таблица пуста. Нажмите «Заполнить», «Добавить» или отсканируйте штрихкод.",
+        });
         return;
       }
+      syncTableEmptyState(rowsGrid.tableEl, false);
 
       const useVirt = total > VIRTUAL_THRESHOLD;
       let start = 0;

@@ -32,7 +32,8 @@ import {
   applyPcRowSelectionClick,
   loadVehicleSynonymsIndex,
   matchesVehicleSynonymQuery,
-} from "./onec-ui-kit.js?v=dg-kit-29";
+  syncTableEmptyState,
+} from "./onec-ui-kit.js?v=dg-kit-31";
 import { startCashReceiptFromOrder, startBankReceiptFromOrder } from "./payment-documents-ui.js?v=pay-8";
 import { splitRepairVehicleName } from "./repair-vehicle-presentation.js";
 
@@ -1516,20 +1517,20 @@ export function createRepairsPcJournal({
     rowElById = new Map();
     const frag = document.createDocumentFragment();
     if (!visibleActiveRows.length) {
-      const tr = node("tr", undefined, "dg-empty-row");
-      const td = document.createElement("td");
-      td.colSpan = cols.length;
-      td.textContent = combined.length
-        ? "По текущим фильтрам заказ-наряды и заказы не найдены."
-        : "Активных заказ-нарядов и заказов покупателя пока нет.";
-      tr.append(td);
-      frag.append(tr);
+      syncTableEmptyState(grid.tableEl, {
+        visible: true,
+        text: combined.length
+          ? "По текущим фильтрам заказ-наряды и заказы не найдены."
+          : "Активных заказ-нарядов и заказов покупателя пока нет.",
+      });
     } else if (showGroups) {
+      syncTableEmptyState(grid.tableEl, false);
       frag.append(buildGroupRow("Юр. лица", legal.length, cols.length, false));
       for (const item of legal) frag.append(buildActiveRow(item, cols, todayIso));
       frag.append(buildGroupRow("Физ. лица", individual.length, cols.length, true));
       for (const item of individual) frag.append(buildActiveRow(item, cols, todayIso));
     } else {
+      syncTableEmptyState(grid.tableEl, false);
       for (const item of visibleActiveRows) frag.append(buildActiveRow(item, cols, todayIso));
     }
     grid.tbody.replaceChildren(frag);
@@ -1576,15 +1577,14 @@ export function createRepairsPcJournal({
     rowElById = new Map();
     const frag = document.createDocumentFragment();
     if (!visibleArchiveRows.length) {
-      const tr = node("tr", undefined, "dg-empty-row");
-      const td = document.createElement("td");
-      td.colSpan = cols.length;
-      td.textContent = latestArchiveLoading
-        ? "Загрузка архива из 1С…"
-        : "По текущему отбору завершённых заказов не найдено.";
-      tr.append(td);
-      frag.append(tr);
+      syncTableEmptyState(grid.tableEl, {
+        visible: true,
+        text: latestArchiveLoading
+          ? "Загрузка архива из 1С…"
+          : "По текущему отбору завершённых заказов не найдено.",
+      });
     } else {
+      syncTableEmptyState(grid.tableEl, false);
       for (const item of visibleArchiveRows) frag.append(buildArchiveRow(item, cols, todayIso));
     }
     grid.tbody.replaceChildren(frag);

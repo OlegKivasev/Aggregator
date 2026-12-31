@@ -28,7 +28,8 @@ import {
   attachPcSelectAllShortcut,
   positionFloatingDropdown,
   createPickerCreateProductAction,
-} from "./onec-ui-kit.js?v=dg-kit-29";
+  syncTableEmptyState,
+} from "./onec-ui-kit.js?v=dg-kit-31";
 import { orderImportPayload, orderDeltaImportPayload } from "./order-copy.js?v=dg-so-2";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
 import { catalogueUrl, openProductCard } from "./product-card.js?v=pcard-redesign-3";
@@ -2775,11 +2776,12 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
         frag.append(tr);
       }
       if (!filtered.length) {
-        const emptyTr = node("tr");
-        const td = node("td", "По запросу строки не найдены.", "dg-related-state");
-        td.colSpan = 9;
-        emptyTr.append(td);
-        frag.append(emptyTr);
+        syncTableEmptyState(tbody.closest("table"), {
+          visible: true,
+          text: "По запросу строки не найдены.",
+        });
+      } else {
+        syncTableEmptyState(tbody.closest("table"), false);
       }
       tbody.replaceChildren(frag);
       syncSelectionUi();

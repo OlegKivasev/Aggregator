@@ -5115,6 +5115,51 @@ export function syncAutoHideEmptyContainer(containerEl, count, { hasTriggerInsid
   return !shouldHide;
 }
 
+/**
+ * Unified UI Kit non-row empty-state notice rendered outside <table> inside its scroll container.
+ * Empty/loading messages MUST NEVER be rendered as <tr><td> inside <tbody> so they never get
+ * row hover highlights, row cursors, selection styling, or interfere with empty-area ПКМ menus.
+ *
+ * @param {HTMLElement|null} containerOrTable - The .dg-scroll host OR the <table> element itself
+ * @param {boolean|{ visible?: boolean, title?: string, hint?: string, text?: string, compact?: boolean }} state
+ */
+export function syncTableEmptyState(containerOrTable, state) {
+  if (!containerOrTable) return null;
+  const host = containerOrTable.tagName === "TABLE" ? containerOrTable.parentElement : containerOrTable;
+  if (!host) return null;
+
+  const opts = typeof state === "boolean" ? { visible: state } : (state || {});
+  const visible = Boolean(opts.visible);
+  let el = host.querySelector(":scope > .dg-table-empty");
+
+  if (!visible) {
+    if (el) el.hidden = true;
+    host.classList.remove("has-dg-empty");
+    return el;
+  }
+
+  if (!el) {
+    el = node("div", undefined, "dg-table-empty");
+    el.setAttribute("role", "status");
+    el.setAttribute("aria-live", "polite");
+    host.append(el);
+  }
+  el.classList.toggle("dg-table-empty--compact", Boolean(opts.compact));
+
+  const title = typeof opts.title === "string" ? opts.title.trim() : "";
+  const hint = typeof opts.hint === "string" ? opts.hint.trim() : "";
+  const text = typeof opts.text === "string" ? opts.text.trim() : "";
+
+  el.replaceChildren();
+  if (title) el.append(node("div", title, "dg-table-empty__title"));
+  if (hint) el.append(node("div", hint, "dg-table-empty__hint"));
+  if (!title && !hint && text) el.append(node("div", text, "dg-table-empty__hint"));
+
+  el.hidden = false;
+  host.classList.add("has-dg-empty");
+  return el;
+}
+
 export const UI_DRAFT_STORAGE_PREFIX = "autoservice.uiDraft.";
 
 /**

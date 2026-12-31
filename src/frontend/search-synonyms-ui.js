@@ -5,7 +5,8 @@ import {
   createToolbarSearch,
   dgConfirmDialog,
   svgIcon,
-} from "./onec-ui-kit.js";
+  syncTableEmptyState,
+} from "./onec-ui-kit.js?v=dg-kit-31";
 
 function node(tag, text, className) {
   const el = document.createElement(tag);
@@ -810,29 +811,24 @@ export function mountSearchSynonymsEditor(host) {
     visibleGroups = filterSynonymGroups(groups, searchQuery);
     tbody.replaceChildren();
     if (loading && !loaded) {
-      const tr = document.createElement("tr");
-      const td = node("td", "Загружаем синонимы из 1С…", "dg-synonyms-empty");
-      td.colSpan = 3;
-      tr.append(td);
-      tbody.append(tr);
+      syncTableEmptyState(tbody.closest("table"), {
+        visible: true,
+        text: "Загружаем синонимы из 1С…",
+      });
       footerCount.textContent = "";
       return;
     }
     if (!visibleGroups.length) {
-      const tr = document.createElement("tr");
-      const td = node(
-        "td",
-        groups.length === 0
+      syncTableEmptyState(tbody.closest("table"), {
+        visible: true,
+        text: groups.length === 0
           ? "Список синонимов пуст. Нажмите «Добавить группу», чтобы создать первую."
           : "По запросу ничего не найдено.",
-        "dg-synonyms-empty",
-      );
-      td.colSpan = 3;
-      tr.append(td);
-      tbody.append(tr);
+      });
       footerCount.textContent = groups.length === 0 ? "Всего групп: 0" : `Показано: 0 из ${groups.length}`;
       return;
     }
+    syncTableEmptyState(tbody.closest("table"), false);
 
     const frag = document.createDocumentFragment();
     for (const group of visibleGroups) {

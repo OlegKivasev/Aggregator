@@ -42,7 +42,8 @@ import {
   stepPcRowCellEditor,
   svgIcon,
   syncAutoHideEmptyContainer,
-} from "./onec-ui-kit.js?v=dg-kit-30";
+  syncTableEmptyState,
+} from "./onec-ui-kit.js?v=dg-kit-31";
 import { createHidBarcodeScanner, normalizeScannedBarcode } from "./hid-barcode-scanner.js";
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
 import { applyStockIndication, stockColumnHeader, stockQuantity } from "./stock-details.js?v=split-stock-1";
@@ -896,16 +897,14 @@ function createNomenclaturePickerModal({ onTransfer, onBarcodeRequest }) {
     if (!append) {
       listTbody.replaceChildren();
       if (!stockRows.length && !loading) {
-        const tr = document.createElement("tr");
-        const td = node("td", "Товары не найдены.", "lp-cell-missing");
-        td.colSpan = priceEnabled ? 6 : 5;
-        td.style.textAlign = "center";
-        td.style.padding = "28px 12px";
-        tr.append(td);
-        listTbody.append(tr);
+        syncTableEmptyState(listScroll, {
+          visible: true,
+          text: "Товары не найдены.",
+        });
         return;
       }
     }
+    syncTableEmptyState(listScroll, false);
     const fragment = document.createDocumentFragment();
     for (const product of (append ? newItems : stockRows)) {
       fragment.append(createStockRowEl(product));
@@ -2486,26 +2485,24 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
       }
     }
 
-    // Render tbody
+    // Render tbody (empty state is rendered outside <table> via UI Kit syncTableEmptyState)
     tbody.replaceChildren();
     if (!displayed.length) {
-      const tr = document.createElement("tr");
-      const td = node("td", undefined, "lp-empty-cell");
-      td.colSpan = Math.max(1, visibleCols.length);
-      if (rows.length === 0) {
-        td.append(
-          node("div", "Список товаров для печати пуст", "lp-empty-cell__title"),
-          node("div", "Нажмите «Подобрать товары...», отсканируйте штрихкод или нажмите F7 для добавления позиций.", "lp-empty-cell__hint"),
-        );
-      } else {
-        td.append(node("div", "По фильтру поиска ничего не найдено.", "lp-empty-cell__hint"));
-      }
-      tbody.append(tr);
-      tr.append(td);
+      syncTableEmptyState(tableScroll, rows.length === 0
+        ? {
+          visible: true,
+          title: "Список товаров для печати пуст",
+          hint: "Нажмите «Подобрать товары...», отсканируйте штрихкод или нажмите F7 для добавления позиций.",
+        }
+        : {
+          visible: true,
+          hint: "По фильтру поиска ничего не найдено.",
+        });
       syncSelectionStyles();
       updateFooterSummary();
       return;
     }
+    syncTableEmptyState(tableScroll, false);
 
     const fragment = document.createDocumentFragment();
     displayed.forEach((row, index) => {

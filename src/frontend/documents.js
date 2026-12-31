@@ -37,7 +37,8 @@ import {
   formatRuPhone,
   attachRuPhoneMask,
   showDocPostingOverlay,
-} from "./onec-ui-kit.js?v=dg-kit-29";
+  syncTableEmptyState,
+} from "./onec-ui-kit.js?v=dg-kit-31";
 
 const PREVIEWABLE_FILE_EXTS = new Set(["pdf", "png", "jpg", "jpeg", "gif", "webp", "bmp", "txt"]);
 const FILE_DATE_FMT = new Intl.DateTimeFormat("ru-RU", {
@@ -1327,21 +1328,21 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
         : list;
 
       if (!filtered.length) {
-        const emptyTr = node("tr", undefined, "dg-empty-row");
-        const emptyTd = node("td", activeLinesTab === "works"
-          ? "В заказ-наряде пока нет работ — нажмите «Добавить работу»."
-          : "В заказ-наряде пока нет товаров — нажмите «Добавить товар».", "dg-empty-table-cell");
-        emptyTd.colSpan = visibleCols.length;
-        emptyTr.append(emptyTd);
-        tbody.append(emptyTr);
         attachRepairOrderColumnResizers(tableEl, visibleCols, {
           globalWidths: getCachedGlobalFormLayout(activeLinesTab === "works" ? RO_WORK_COLS_KEY : RO_GOODS_COLS_KEY)?.widths || null,
           globalStretch: getCachedGlobalFormLayout(activeLinesTab === "works" ? RO_WORK_COLS_KEY : RO_GOODS_COLS_KEY)?.stretch || null,
         });
         scroll.replaceChildren(tableEl);
+        syncTableEmptyState(scroll, {
+          visible: true,
+          text: activeLinesTab === "works"
+            ? "В заказ-наряде пока нет работ — нажмите «Добавить работу»."
+            : "В заказ-наряде пока нет товаров — нажмите «Добавить товар».",
+        });
         syncTotals();
         return;
       }
+      syncTableEmptyState(scroll, false);
 
       let openPickerFn = null;
       filtered.forEach((rowObj, idx) => {
@@ -6051,17 +6052,7 @@ export function bootstrapReceipts(section) {
         });
 
         fileRowEls = [];
-        if (!visibleFiles.length) {
-          const tr = document.createElement("tr");
-          tr.className = "dg-empty-row";
-          const td = document.createElement("td");
-          td.colSpan = FILES_COLS.length;
-          td.textContent = filesLoading
-            ? "Загружаем список прикреплённых файлов из 1С…"
-            : (q ? "По запросу файлы не найдены." : "К этой приходной накладной файлы не прикреплены.");
-          tr.append(td);
-          grid.tbody.append(tr);
-        } else {
+        if (visibleFiles.length) {
           const frag = document.createDocumentFragment();
           for (const file of visibleFiles) {
             const tr = document.createElement("tr");
@@ -6196,6 +6187,12 @@ export function bootstrapReceipts(section) {
         }
 
         filesTableHost.replaceChildren(grid.tableEl);
+        syncTableEmptyState(filesTableHost, visibleFiles.length ? false : {
+          visible: true,
+          text: filesLoading
+            ? "Загружаем список прикреплённых файлов из 1С…"
+            : (q ? "По запросу файлы не найдены." : "К этой приходной накладной файлы не прикреплены."),
+        });
         filesCountMeta.textContent = q
           ? `Показано: ${visibleFiles.length} из ${combinedFiles.length}`
           : `Всего файлов: ${combinedFiles.length}`;

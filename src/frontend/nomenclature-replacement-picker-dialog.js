@@ -17,7 +17,8 @@ import {
   createToolbarSearch,
   createFormCloseButton,
   createRefreshIconButton,
-} from "./onec-ui-kit.js?v=dg-kit-29";
+  syncTableEmptyState,
+} from "./onec-ui-kit.js?v=dg-kit-31";
 
 const samaraDay = new Intl.DateTimeFormat("en-CA", {
   timeZone: "Europe/Samara",
@@ -257,12 +258,13 @@ export function openReplacementPickerDialog({
 
     const frag = document.createDocumentFragment();
     if (count === 0) {
-      const tr = document.createElement("tr");
-      const td = node("td", "Отметьте товары в списке ниже (клик или двойной клик по строке).", "dg-repl-basket-empty");
-      td.colSpan = 4;
-      tr.append(td);
-      frag.append(tr);
+      syncTableEmptyState(basketGrid.tableEl, {
+        visible: true,
+        compact: true,
+        text: "Отметьте товары в списке ниже (клик или двойной клик по строке).",
+      });
     } else {
+      syncTableEmptyState(basketGrid.tableEl, false);
       for (const item of selectedMap.values()) {
         const tr = node("tr", undefined, "dg-row");
         const tdName = node("td", undefined, "dg-repl-cell-name");
@@ -304,22 +306,18 @@ export function openReplacementPickerDialog({
   const renderRows = () => {
     const frag = document.createDocumentFragment();
     if (!rows.length && !loading) {
-      const tr = document.createElement("tr");
-      const td = node(
-        "td",
-        mode === "ordered"
+      listGrid.tbody.replaceChildren();
+      syncTableEmptyState(listGrid.tableEl, {
+        visible: true,
+        text: mode === "ordered"
           ? "За выбранный период заказанных товаров не найдено."
           : mode === "sales"
             ? "За выбранный период проданных товаров не найдено."
             : "Ничего не найдено.",
-        "dg-related-state",
-      );
-      td.colSpan = 4;
-      tr.append(td);
-      frag.append(tr);
-      listGrid.tbody.replaceChildren(frag);
+      });
       return;
     }
+    syncTableEmptyState(listGrid.tableEl, false);
     for (const item of rows) {
       const isSelf = Boolean(baseProductId && item.id === baseProductId);
       const isExisting = existingSet.has(item.id);

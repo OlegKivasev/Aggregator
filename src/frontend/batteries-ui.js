@@ -20,7 +20,8 @@ import {
   node,
   qtyFmt,
   svgIcon,
-} from "./onec-ui-kit.js";
+  syncTableEmptyState,
+} from "./onec-ui-kit.js?v=dg-kit-31";
 import { formatManufactureDateRu } from "./battery-serials-banner.js";
 
 const STATUS_TABS = [
@@ -524,17 +525,17 @@ export function bootstrapBatteries(sectionEl, {
     const rows = getFilteredSerials();
     serialsGrid.tbody.replaceChildren();
     if (!rows.length) {
-      const tr = serialsGrid.tbody.insertRow();
-      const td = tr.insertCell();
-      td.colSpan = 11;
-      td.className = "dg-empty-cell";
-      td.textContent = loading
-        ? "Загрузка…"
-        : searchQuery.trim()
-          ? "По вашему запросу серийные номера не найдены."
-          : "Серийных номеров в выбранной категории пока нет.";
+      syncTableEmptyState(serialsGrid.tableEl, {
+        visible: true,
+        text: loading
+          ? "Загрузка…"
+          : searchQuery.trim()
+            ? "По вашему запросу серийные номера не найдены."
+            : "Серийных номеров в выбранной категории пока нет.",
+      });
       return;
     }
+    syncTableEmptyState(serialsGrid.tableEl, false);
 
     const frag = document.createDocumentFragment();
     for (const item of rows) {
@@ -640,13 +641,13 @@ export function bootstrapBatteries(sectionEl, {
     const rows = getFilteredModels();
     stockGrid.tbody.replaceChildren();
     if (!rows.length) {
-      const tr = stockGrid.tbody.insertRow();
-      const td = tr.insertCell();
-      td.colSpan = 8;
-      td.className = "dg-empty-cell";
-      td.textContent = loading ? "Загрузка…" : "Номенклатура с категорией «Аккумулятор» не найдена.";
+      syncTableEmptyState(stockGrid.tableEl, {
+        visible: true,
+        text: loading ? "Загрузка…" : "Номенклатура с категорией «Аккумулятор» не найдена.",
+      });
       return;
     }
+    syncTableEmptyState(stockGrid.tableEl, false);
 
     const frag = document.createDocumentFragment();
     for (const m of rows) {

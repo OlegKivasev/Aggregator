@@ -52,7 +52,8 @@ import {
   attachPcSelectAllShortcut,
   attachPcTableEmptyContextMenu,
   showDocPostingOverlay,
-} from "./onec-ui-kit.js?v=dg-kit-29";
+  syncTableEmptyState,
+} from "./onec-ui-kit.js?v=dg-kit-31";
 
 const ENDPOINT = "/api/purchasing/supplier-orders";
 
@@ -1409,12 +1410,12 @@ export function createSupplierOrderTab({
 
     const frag = document.createDocumentFragment();
     if (!model.rows.length) {
-      const emptyTr = node("tr");
-      const emptyTd = node("td", "В заказе нет товаров. Нажмите «+ Добавить» или найдите товар в строке поиска.", "dg-related-state");
-      emptyTd.colSpan = expectedCols;
-      emptyTr.append(emptyTd);
-      frag.append(emptyTr);
+      syncTableEmptyState(goodsTableEl, {
+        visible: true,
+        text: "В заказе нет товаров. Нажмите «+ Добавить» или найдите товар в строке поиска.",
+      });
     } else {
+      syncTableEmptyState(goodsTableEl, false);
       model.rows.forEach((row, idx) => {
         const tr = node("tr", undefined, `dg-ed-row${row.cancelled ? " is-cancelled" : ""}${selectedRows.has(row) ? " is-selected" : ""}`);
         tr.dataset.rowIdx = String(idx);

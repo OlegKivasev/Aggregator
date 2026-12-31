@@ -17,7 +17,8 @@ import {
   node,
   openColumnOrderDialog,
   qtyFmt,
-} from "./onec-ui-kit.js?v=dg-kit-29";
+  syncTableEmptyState,
+} from "./onec-ui-kit.js?v=dg-kit-31";
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
 import { applyStockIndication, stockQuantity } from "./stock-details.js?v=split-stock-1";
 import { catalogueUrl, openProductCard, productCardButton } from "./product-card.js?v=pcard-redesign-3";
@@ -508,22 +509,21 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
     thead.replaceChildren(headRow);
 
     if (!rows.length) {
-      const emptyTr = document.createElement("tr");
-      const emptyTd = document.createElement("td");
-      emptyTd.colSpan = cols.length;
-      emptyTd.className = "vp-empty-cell";
-      emptyTd.textContent = !selectedBrandId
-        ? "Выберите марку автомобиля (и при необходимости модель), чтобы увидеть проданные запчасти."
-        : loading
-          ? "Ищем проданные запчасти в 1С…"
-          : "По выбранным параметрам проданных запчастей не найдено.";
-      emptyTr.append(emptyTd);
-      tbody.replaceChildren(emptyTr);
+      tbody.replaceChildren();
+      syncTableEmptyState(tbody.closest("table"), {
+        visible: true,
+        text: !selectedBrandId
+          ? "Выберите марку автомобиля (и при необходимости модель), чтобы увидеть проданные запчасти."
+          : loading
+            ? "Ищем проданные запчасти в 1С…"
+            : "По выбранным параметрам проданных запчастей не найдено.",
+      });
       loadMoreBtn.hidden = true;
       countMeta.textContent = "Всего: 0";
       navCluster.setDisabled(true);
       return;
     }
+    syncTableEmptyState(tbody.closest("table"), false);
 
     countMeta.textContent = `Всего: ${rows.length}${hasMore || hasPrev ? "+" : ""}`;
     navCluster.setDisabled(false);

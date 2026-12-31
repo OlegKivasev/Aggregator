@@ -51,7 +51,8 @@ import {
   attachPcTableEmptyContextMenu,
   formatShortFio,
   syncDocPostingOverlay,
-} from "./onec-ui-kit.js?v=dg-kit-29";
+  syncTableEmptyState,
+} from "./onec-ui-kit.js?v=dg-kit-31";
 
 const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
@@ -2949,6 +2950,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
 
       if (!filteredIndexed.length && inlineCount === 0) {
         if (needle) {
+          syncTableEmptyState(tableHost, false);
           tableHost.replaceChildren(buildEmptySearchBox(rawQuery.trim(), () => {
             view.searchQuery.goods = "";
             if (searchInputRef) searchInputRef.value = "";
@@ -2958,13 +2960,13 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         } else if (pcMode) {
           const emptyTable = lines(columns, [], isOrder ? "Товары и услуги" : "Товары", null, null, { pcMode });
           emptyTable.classList.add("dg-table", "dg-table--editor");
-          const emptyRow = emptyTable.tBodies[0].insertRow();
-          emptyRow.className = "dg-empty-row";
-          const td = emptyRow.insertCell();
-          td.colSpan = columns.length;
-          td.textContent = isOrder ? "В заказе пока нет позиций. Нажмите «Добавить строку»." : "В заказ-наряде пока нет товаров. Нажмите «Добавить товар» или отсканируйте штрихкод.";
           tableHost.replaceChildren(emptyTable);
+          syncTableEmptyState(tableHost, {
+            visible: true,
+            text: isOrder ? "В заказе пока нет позиций. Нажмите «Добавить строку»." : "В заказ-наряде пока нет товаров. Нажмите «Добавить товар» или отсканируйте штрихкод.",
+          });
         } else {
+          syncTableEmptyState(tableHost, false);
           tableHost.replaceChildren(element(
             "p",
             isOrder ? "В заказе пока нет позиций." : "В заказ-наряде пока нет товаров.",
@@ -2973,6 +2975,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         }
         return;
       }
+      syncTableEmptyState(tableHost, false);
 
       const nameCol = columns.find((c) => c.key === "name") || columns[0];
       if (!pcMode && editor?.isAdmin && filteredIndexed.length > 0) {
@@ -3299,6 +3302,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
 
       if (!shownIndexed.length && inlineCount === 0) {
         if (needle) {
+          syncTableEmptyState(tableHost, false);
           tableHost.replaceChildren(buildEmptySearchBox(rawQuery.trim(), () => {
             view.searchQuery.work = "";
             if (searchInputRef) searchInputRef.value = "";
@@ -3308,17 +3312,18 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         } else if (pcMode) {
           const emptyTable = lines(columns, [], "Работы", null, null, { pcMode });
           emptyTable.classList.add("dg-table", "dg-table--editor");
-          const emptyRow = emptyTable.tBodies[0].insertRow();
-          emptyRow.className = "dg-empty-row";
-          const td = emptyRow.insertCell();
-          td.colSpan = columns.length;
-          td.textContent = "В заказ-наряде пока нет работ. Нажмите «Добавить работу».";
           tableHost.replaceChildren(emptyTable);
+          syncTableEmptyState(tableHost, {
+            visible: true,
+            text: "В заказ-наряде пока нет работ. Нажмите «Добавить работу».",
+          });
         } else {
+          syncTableEmptyState(tableHost, false);
           tableHost.replaceChildren(element("p", "В документе пока нет работ.", "repair-order-panel-empty"));
         }
         return;
       }
+      syncTableEmptyState(tableHost, false);
 
       const nameCol = columns.find((c) => c.key === "name") || columns[0];
       if (!pcMode && editor?.isAdmin && shownIndexed.length > 0) {

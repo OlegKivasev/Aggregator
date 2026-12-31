@@ -272,6 +272,31 @@ test("label printing form opens in desktop workspace, picks goods, scans barcode
     // No duplicate top title bar inside the form (UI Kit: title is in workspace topbar)
     assert.equal(await page.locator("#label-printing-function .lp-topbar").count(), 0, "Form must not render duplicate topbar title");
 
+    // UI Kit empty-table rule: empty notice MUST NOT be a <tr> inside <tbody>; must be centered .dg-table-empty outside <table>
+    const emptyStateCheck = await page.evaluate(() => {
+      const tbodyRows = document.querySelectorAll("#label-printing-function .lp-table tbody tr").length;
+      const scrollEl = document.querySelector("#label-printing-function .dg-scroll");
+      const emptyEl = scrollEl?.querySelector(":scope > .dg-table-empty");
+      const st = emptyEl ? getComputedStyle(emptyEl) : null;
+      return {
+        tbodyRows,
+        hasEmptyEl: Boolean(emptyEl && !emptyEl.hidden),
+        outsideTable: Boolean(emptyEl && !emptyEl.closest("table")),
+        pointerEvents: st?.pointerEvents || "",
+        userSelect: st?.userSelect || "",
+        text: emptyEl?.textContent?.trim() || "",
+      };
+    });
+    assert.equal(emptyStateCheck.tbodyRows, 0, "Empty table must NOT render a <tr> row inside <tbody>");
+    assert.equal(emptyStateCheck.hasEmptyEl, true, "Empty state .dg-table-empty must be visible");
+    assert.equal(emptyStateCheck.outsideTable, true, "Empty state must live outside <table>");
+    assert.equal(emptyStateCheck.pointerEvents, "none", "Empty state must have pointer-events: none");
+    assert.equal(emptyStateCheck.userSelect, "none", "Empty state must have user-select: none");
+    assert.match(emptyStateCheck.text, /Список товаров для печати пуст/);
+    if (process.env.LABEL_PRINT_SCREENSHOT_DIR) {
+      await page.screenshot({ path: join(process.env.LABEL_PRINT_SCREENSHOT_DIR, "label-printing-empty.png") });
+    }
+
     // Verify default visible columns and zero header truncation
     const headerCheck = await page.evaluate(() => {
       const ths = [...document.querySelectorAll("#label-printing-function .lp-table thead th")];

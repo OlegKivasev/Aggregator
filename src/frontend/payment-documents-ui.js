@@ -31,7 +31,8 @@ import {
   createContextMenu,
   attachManualTableColumnResizers,
   showDocPostingOverlay,
-} from "./onec-ui-kit.js?v=dg-kit-29";
+  syncTableEmptyState,
+} from "./onec-ui-kit.js?v=dg-kit-31";
 import { openRelatedDocsForDocument } from "./documents.js";
 
 const tabs = new Map(); // key -> tabController
@@ -1108,13 +1109,7 @@ function createPaymentTabController({ key, kind, initialPayload, onReturnToSourc
           return true;
         },
       });
-      if (!model.rows.length) {
-        const er = tbody.insertRow();
-        er.className = "dg-empty-row";
-        const td = er.insertCell();
-        td.colSpan = colDefs.length;
-        td.textContent = "Нет строк расшифровки. Нажмите «Добавить строку».";
-      } else {
+      if (model.rows.length) {
         const orderedIdxs = model.rows.map((_, i) => i);
         tbody.addEventListener("click", (e) => {
           if (e.target instanceof Element && e.target.closest("input, button, a, select, textarea, .dg-cell-editing, .dg-uiselect, .dg-ro-picker")) return;
@@ -1334,6 +1329,11 @@ function createPaymentTabController({ key, kind, initialPayload, onReturnToSourc
         });
       }
       tableHost.replaceChildren(table);
+      syncTableEmptyState(tableHost, model.rows.length ? false : {
+        visible: true,
+        compact: true,
+        text: "Нет строк расшифровки. Нажмите «Добавить строку».",
+      });
     };
 
     paintBreakdownTable();

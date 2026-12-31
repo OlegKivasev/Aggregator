@@ -33,7 +33,8 @@ import {
   acquireDocumentLock,
   attachPcListKeyboardNav,
   applyPcRowSelectionClick,
-} from "./onec-ui-kit.js?v=dg-kit-29";
+  syncTableEmptyState,
+} from "./onec-ui-kit.js?v=dg-kit-31";
 
 const endpoint = "/api/purchasing/supplier-orders";
 const decimals = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -892,13 +893,12 @@ export function bootstrapSupplierOrders(section, productPricing) {
         });
         const frag = document.createDocumentFragment();
         if (!visible.length) {
-          const tr = document.createElement("tr");
-          tr.className = "dg-empty-row";
-          const td = tr.insertCell();
-          td.colSpan = 9;
-          td.textContent = onlySelected ? "Пока ничего не выбрано." : "По запросу ничего не найдено.";
-          frag.append(tr);
+          syncTableEmptyState(tbody.closest("table"), {
+            visible: true,
+            text: onlySelected ? "Пока ничего не выбрано." : "По запросу ничего не найдено.",
+          });
         } else {
+          syncTableEmptyState(tbody.closest("table"), false);
           for (const r of visible) {
             const tr = document.createElement("tr");
             tr.className = r.selected ? "is-selected" : "";

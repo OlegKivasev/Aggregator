@@ -163,25 +163,6 @@
   font-style: italic;
 }
 
-.lp-empty-cell {
-  text-align: center !important;
-  padding: 40px 16px !important;
-  color: var(--dg-muted, #64748b);
-  white-space: normal !important;
-}
-
-.lp-empty-cell__title {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--dg-ink, #334155);
-  margin-bottom: 4px;
-}
-
-.lp-empty-cell__hint {
-  font-size: 12.5px;
-  color: var(--dg-muted, #64748b);
-}
-
 /* Inline cell editor — single border on <td>, zero inner border */
 .lp-table td.dg-cell-editing {
   padding: 0 4px !important;
