@@ -4725,3 +4725,106 @@ export function attachPcTableEmptyContextMenu(containerEl, {
   containerEl.addEventListener("contextmenu", onContextMenu);
   return () => containerEl.removeEventListener("contextmenu", onContextMenu);
 }
+
+// --- Shared 1C Vehicle Brand/Model Synonym & Plate-Layout Search (UI Kit) ---
+const _VS_CYR = "авекмнорстух";
+const _VS_LAT = "abekmhopctyx";
+let _vehicleSynonymsMap = new Map();
+let _vehicleSynonymsPromise = null;
+let _vehicleSynonymsLoaded = false;
+
+function _normVehicleSearch(str) {
+  return String(str || "").trim().toLocaleLowerCase("ru-RU").replaceAll("ё", "е");
+}
+
+function _plateLayoutVariants(word) {
+  const w = _normVehicleSearch(word);
+  if (!w) return [];
+  let toCyr = "";
+  let toLat = "";
+  for (const ch of w) {
+    const li = _VS_LAT.indexOf(ch);
+    const ci = _VS_CYR.indexOf(ch);
+    toCyr += li >= 0 ? _VS_CYR[li] : ch;
+    toLat += ci >= 0 ? _VS_LAT[ci] : ch;
+  }
+  const out = [w];
+  if (toCyr !== w) out.push(toCyr);
+  if (toLat !== w && toLat !== toCyr) out.push(toLat);
+  return out;
+}
+
+export function loadVehicleSynonymsIndex() {
+  if (_vehicleSynonymsLoaded) return Promise.resolve(false);
+  if (_vehicleSynonymsPromise) return _vehicleSynonymsPromise;
+  _vehicleSynonymsPromise = fetch("/api/customers/vehicle-options?kind=synonyms", {
+    cache: "no-store",
+    signal: AbortSignal.timeout(15_000),
+  })
+    .then((res) => (res.ok ? res.json() : null))
+    .then((payload) => {
+      const items = Array.isArray(payload?.items) ? payload.items : [];
+      const map = new Map();
+      for (const item of items) {
+        const terms = [
+          item?.name || "",
+          ...String(item?.synonyms || "").split(/[,;\r\n]+/g),
+        ]
+          .map(_normVehicleSearch)
+          .filter(Boolean);
+        if (terms.length < 2) continue;
+        for (const term of terms) {
+          let set = map.get(term);
+          if (!set) {
+            set = new Set();
+            map.set(term, set);
+          }
+          for (const equiv of terms) set.add(equiv);
+        }
+      }
+      _vehicleSynonymsMap = map;
+      _vehicleSynonymsLoaded = true;
+      return map.size > 0;
+    })
+    .catch(() => {
+      _vehicleSynonymsPromise = null;
+      return false;
+    });
+  return _vehicleSynonymsPromise;
+}
+
+export function matchesVehicleSynonymQuery(haystack, query) {
+  const q = _normVehicleSearch(query);
+  if (!q) return true;
+  const hay = _normVehicleSearch(haystack);
+  const tokens = q.split(/\s+/).filter(Boolean);
+  for (const token of tokens) {
+    const variants = new Set(_plateLayoutVariants(token));
+    if (_vehicleSynonymsMap.size > 0) {
+      const exact = _vehicleSynonymsMap.get(token);
+      if (exact) {
+        for (const eq of exact) variants.add(eq);
+      }
+      if (token.length >= 3) {
+        for (const [key, eqs] of _vehicleSynonymsMap) {
+          if (key.startsWith(token)) {
+            for (const eq of eqs) {
+              variants.add(eq);
+              if (variants.size >= 16) break;
+            }
+          }
+          if (variants.size >= 16) break;
+        }
+      }
+    }
+    let matched = false;
+    for (const v of variants) {
+      if (hay.includes(v)) {
+        matched = true;
+        break;
+      }
+    }
+    if (!matched) return false;
+  }
+  return true;
+}

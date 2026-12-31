@@ -30,6 +30,8 @@ import {
   createUiKitSelect,
   attachPcListKeyboardNav,
   applyPcRowSelectionClick,
+  loadVehicleSynonymsIndex,
+  matchesVehicleSynonymQuery,
 } from "./onec-ui-kit.js?v=dg-kit-29";
 import { startCashReceiptFromOrder, startBankReceiptFromOrder } from "./payment-documents-ui.js?v=pay-8";
 import { splitRepairVehicleName } from "./repair-vehicle-presentation.js";
@@ -316,7 +318,14 @@ export function createRepairsPcJournal({
     id: "dg-repairs-search",
     placeholder: "Покупатель, авто, номер, телефон…",
     ariaLabel: "Поиск по заказ-нарядам",
-    onInput: (val) => setSearchValue?.(val),
+    onInput: (val) => {
+      if (String(val || "").trim()) {
+        void loadVehicleSynonymsIndex().then((newlyLoaded) => {
+          if (newlyLoaded && searchCtrl.input.value.trim()) render();
+        });
+      }
+      setSearchValue?.(val);
+    },
     onClear: () => setSearchValue?.(""),
   });
 
@@ -1488,10 +1497,8 @@ export function createRepairsPcJournal({
       if (needle) {
         const hay = [
           item.buyer, item.contract, item.number, item.status, item.responsibleFio, item.contactName, item.contactPhone,
-        ].join(" ").toLocaleLowerCase("ru-RU");
-        for (const token of needle.split(/\s+/).filter(Boolean)) {
-          if (!hay.includes(token)) return false;
-        }
+        ].join(" ");
+        if (!matchesVehicleSynonymQuery(hay, needle)) return false;
       }
       return true;
     });

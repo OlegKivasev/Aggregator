@@ -108,7 +108,7 @@ export type CustomersRequest =
   }
   | {
     view: "vehicleOptions";
-    kind: "brand" | "model";
+    kind: "brand" | "model" | "synonyms";
     brandId?: string;
     query?: string;
   }

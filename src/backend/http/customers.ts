@@ -251,7 +251,7 @@ export async function serveCustomers(
         if (!allowed.has(key)) throw new NomenclatureError(400, "invalid_customers", "Неизвестный параметр подбора автомобиля.");
       }
       const rawKind = searchParams.get("kind") ?? "brand";
-      if (rawKind !== "brand" && rawKind !== "model") {
+      if (rawKind !== "brand" && rawKind !== "model" && rawKind !== "synonyms") {
         throw new NomenclatureError(400, "invalid_customers", "Некорректный вид подбора автомобиля.");
       }
       const rawBrandId = searchParams.get("brandId")?.trim() ?? "";

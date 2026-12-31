@@ -28,6 +28,8 @@ import {
   acquireDocumentLock,
   createDocumentLockBanner,
   applyDocumentLockState,
+  loadVehicleSynonymsIndex,
+  matchesVehicleSynonymQuery,
 } from "./onec-ui-kit.js?v=dg-kit-29";
 import { formatDocumentFullTitle } from "./customer-history-view.js?v=customers-5";
 
@@ -261,9 +263,19 @@ export function createCustomerCardPcView({
     onInput: (val) => {
       if (!contractMode && activeTab === "contracts") {
         contractsSearchVal = val.trim();
+        if (contractsSearchVal) {
+          void loadVehicleSynonymsIndex().then((newlyLoaded) => {
+            if (newlyLoaded && contractsSearchVal) renderContractsTable();
+          });
+        }
         renderContractsTable();
       } else if ((contractMode && contractSubTab === "history") || (!contractMode && activeTab === "history")) {
         historySearchVal = val.trim();
+        if (historySearchVal) {
+          void loadVehicleSynonymsIndex().then((newlyLoaded) => {
+            if (newlyLoaded && historySearchVal) renderHistoryTable();
+          });
+        }
         renderHistoryTable();
       }
     },
@@ -1420,10 +1432,13 @@ export function createCustomerCardPcView({
 
   const renderContractsTable = () => {
     const cols = getVisibleCols(CONTRACTS_COLS, contractsPrefs);
-    const q = contractsSearchVal.toLowerCase();
+    const q = contractsSearchVal.trim();
     let rows = currentContracts.filter((c) => {
       if (!q) return true;
-      return `${c.name || ""} ${c.organizationName || ""} ${c.plate || ""} ${c.vin || ""} ${c.comment || ""}`.toLowerCase().includes(q);
+      return matchesVehicleSynonymQuery(
+        `${c.name || ""} ${c.organizationName || ""} ${c.plate || ""} ${c.vin || ""} ${c.comment || ""}`,
+        q,
+      );
     });
     rows = [...rows].sort((a, b) => compareGridValues(a[contractsSortKey] ?? "", b[contractsSortKey] ?? "", contractsSortDir));
     contractsVisible = rows;
@@ -1591,10 +1606,13 @@ export function createCustomerCardPcView({
 
     const isGoods = historySubTab === "goods";
     const sourceRows = isGoods ? allGoods : allWorks;
-    const q = historySearchVal.toLowerCase();
+    const q = historySearchVal.trim();
     let rows = sourceRows.filter((r) => {
       if (!q) return true;
-      return `${r.name || ""} ${r.article || ""} ${r.performer || ""} ${r.documentNumber || ""} ${r.contractName || ""}`.toLowerCase().includes(q);
+      return matchesVehicleSynonymQuery(
+        `${r.name || ""} ${r.article || ""} ${r.performer || ""} ${r.documentNumber || ""} ${r.contractName || ""}`,
+        q,
+      );
     });
     rows = [...rows].sort((a, b) => {
       const va = historySortKey === "document" ? formatDocLinkText(a) : (a[historySortKey] ?? "");
