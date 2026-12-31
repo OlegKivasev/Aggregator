@@ -149,7 +149,7 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
   const header = node("div", undefined, "vp-header");
   const titleWrap = node("div", undefined, "vp-header__title");
   titleWrap.append(
-    svgIcon(["M3 13l1.5-4.5A2 2 0 0 1 6.4 7h7.2a2 2 0 0 1 1.9 1.5L17 13", "M2 13h16v4a1 1 0 0 1-1 1h-1a1 1 0 0 1-1-1v-1H5v1a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-4z", "M5.5 15.5h.01", "M14.5 15.5h.01"], { size: 18, viewBox: "0 0 20 20", className: "vp-header__icon" }),
+    svgIcon(["M3 13l1.5-4.5A2 2 0 0 1 6.4 7h7.2a2 2 0 0 1 1.9 1.5L17 13", "M2 13h16v4a1 1 0 0 1-1 1h-1a1 1 0 0 1-1-1v-1H5v1a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-4z", "M5.5 15.5h.01", "M14.5 15.5h.01"], "dg-icon vp-header__icon", "0 0 20 20"),
     node("h2", "Проданные запчасти по авто", "vp-title"),
   );
   const summaryEl = node("div", "Выберите марку автомобиля и нажмите «Найти»", "vp-summary");
@@ -696,7 +696,7 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
         priceTypes = Array.isArray(payload?.priceTypes) ? payload.priceTypes : [];
         defaultPriceTypeId = payload?.defaultPriceTypeId || priceTypes[0]?.id || "";
         brandCombo.setOptions(
-          brands.map((b) => ({ id: b.id, name: b.synonyms ? `${b.name}` : b.name, searchText: `${b.name} ${b.synonyms || ""}` })),
+          brands.map((b) => ({ id: b.id, name: b.name, synonyms: b.synonyms || "" })),
           selectedBrandId,
           selectedBrandName,
         );
@@ -835,7 +835,7 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
         selectedModelId = "";
         selectedModelName = "";
         brandCombo.setOptions(
-          brands.map((b) => ({ id: b.id, name: b.name, searchText: `${b.name} ${b.synonyms || ""}` })),
+          brands.map((b) => ({ id: b.id, name: b.name, synonyms: b.synonyms || "" })),
           selectedBrandId,
           selectedBrandName,
         );

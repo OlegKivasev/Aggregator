@@ -3465,6 +3465,11 @@ html.desktop-workspace .dg-mobile-scan-btn {
   background: var(--dg-canvas);
   contain: style;
 }
+html.desktop-workspace .dg-doc-section > .dg-doc-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+}
 
 /* Editor Table Columns & Cells (Work-Order clarity, single uniform font) */
 .dg-table--editor {
@@ -10862,8 +10867,10 @@ dialog.dg-repl-picker-dialog::backdrop {
   gap: 8px;
 }
 .vp-header__icon {
+  width: 18px;
+  height: 18px;
   color: var(--accent, #2563eb);
-  flex: 0 0 auto;
+  flex: 0 0 18px;
 }
 .vp-title {
   margin: 0;
@@ -10947,7 +10954,7 @@ dialog.dg-repl-picker-dialog::backdrop {
 }
 .vp-scroll {
   flex: 1 1 auto;
-  min-height: min(340px, 46dvh);
+  min-height: 0;
 }
 .vp-empty-cell {
   text-align: center;

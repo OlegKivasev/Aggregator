@@ -75,7 +75,10 @@ test("vehicle parts sales search filters by brand/model/query, switches price ty
             initRequests += 1;
             body.customers = {
               view: "vehiclePartsInit",
-              brands: [{ id: brandLada, name: "LADA", synonyms: "ВАЗ" }],
+              brands: [
+                { id: randomUUID(), name: "Audi", synonyms: "Ауди" },
+                { id: brandLada, name: "Lada", synonyms: "ВАЗ, Лада" },
+              ],
               priceTypes: [
                 { id: retailPriceId, name: "Розничная" },
                 { id: cashlessPriceId, name: "Безналичная" },
@@ -194,9 +197,32 @@ test("vehicle parts sales search filters by brand/model/query, switches price ty
     await page.waitForFunction(() => !document.querySelector(".vp-status:not([hidden])"), null, { timeout: 8_000 });
     assert.equal(initRequests, 1);
 
-    // Select brand LADA -> loads models & shows both Vesta (workOrder) and Granta (order)
-    await page.locator("#vp-brand-input").click();
-    await page.getByRole("option", { name: "LADA" }).first().click();
+    // Check icon size (18x18) and full-height table scroll container (stretches down the viewport, not cut off halfway)
+    const layoutMetrics = await page.evaluate(() => {
+      const iconRect = document.querySelector(".vp-header__icon")?.getBoundingClientRect();
+      const scrollRect = document.querySelector(".vp-scroll")?.getBoundingClientRect();
+      return {
+        iconW: iconRect?.width ?? 0,
+        iconH: iconRect?.height ?? 0,
+        scrollH: scrollRect?.height ?? 0,
+      };
+    });
+    assert.ok(layoutMetrics.iconW > 0 && layoutMetrics.iconW <= 24, `Icon width should be compact, got ${layoutMetrics.iconW}`);
+    assert.ok(layoutMetrics.scrollH >= 600, `Table container should stretch full height on 900px viewport, got ${layoutMetrics.scrollH}`);
+
+    // Typing synonym "лада" must match "Lada"
+    await page.locator("#vp-brand-input").fill("лада");
+    await page.getByRole("option", { name: /Lada/i }).first().waitFor({ state: "visible", timeout: 5_000 });
+    assert.equal(await page.getByRole("option", { name: /Audi/i }).count(), 0);
+
+    // Typing exact brand "lada" must keep dropdown filtered to "Lada" (not reset to full unfiltered list)
+    await page.locator("#vp-brand-input").fill("lada");
+    const firstOptText = await page.locator(".dg-select-menu__opt").first().textContent();
+    assert.match(firstOptText || "", /Lada/i);
+    assert.equal(await page.getByRole("option", { name: /Audi/i }).count(), 0);
+
+    // Select brand Lada -> loads models & shows both Vesta (workOrder) and Granta (order)
+    await page.getByRole("option", { name: /Lada/i }).first().click();
 
     await page.waitForFunction(
       () => {

@@ -2909,6 +2909,7 @@ export function createSearchableCombobox({
   let loadError = "";
   let activeIndex = -1;
   let currentMatches = [];
+  let isTyping = false;
   let destroyed = false;
   let remoteTimer = null;
   let remoteAbort = null;
@@ -2921,6 +2922,7 @@ export function createSearchableCombobox({
   const getDropHost = () => wrap.closest("dialog[open]") || document.body;
 
   const closeMenu = () => {
+    isTyping = false;
     if (drop.hidden) return;
     drop.hidden = true;
     input.setAttribute("aria-expanded", "false");
@@ -2930,6 +2932,7 @@ export function createSearchableCombobox({
   };
 
   const pickOption = (opt) => {
+    isTyping = false;
     selectedId = opt?.id || "";
     selectedName = opt?.name || "";
     input.value = selectedName;
@@ -2938,22 +2941,28 @@ export function createSearchableCombobox({
     onSelect?.(selectedId, selectedName, opt || null);
   };
 
+  const normComboText = (s) => String(s || "").toLocaleLowerCase("ru-RU").replaceAll("ё", "е");
+
   const renderMenu = () => {
     const rawQuery = input.value.trim();
-    const q = rawQuery.toLocaleLowerCase("ru-RU");
-    const isShowingSelected = Boolean(selectedId && q && selectedName.toLocaleLowerCase("ru-RU") === q);
-    if (typeof remoteSearch === "function") {
-      currentMatches = !q || isShowingSelected
-        ? [...cachedOptions]
-        : cachedOptions.filter((o) => `${o.name || ""} ${o.meta || o.synonyms || ""}`.toLocaleLowerCase("ru-RU").includes(q));
-    } else {
-      currentMatches = !q || isShowingSelected
-        ? [...cachedOptions]
-        : cachedOptions.filter((o) => {
-          const hay = `${o.name || ""} ${o.meta || o.synonyms || ""}`.toLocaleLowerCase("ru-RU");
-          return hay.includes(q);
-        });
-    }
+    const q = normComboText(rawQuery);
+    const isShowingSelected = Boolean(!isTyping && selectedId && q && normComboText(selectedName) === q);
+    const filterOpts = (list) => {
+      if (!q || isShowingSelected) return [...list];
+      const matched = list.filter((o) => {
+        const hay = normComboText(`${o.name || ""} ${o.meta || ""} ${o.synonyms || ""} ${o.searchText || ""}`);
+        return hay.includes(q);
+      });
+      matched.sort((a, b) => {
+        const an = normComboText(a.name);
+        const bn = normComboText(b.name);
+        const aExact = an === q ? 0 : an.startsWith(q) ? 1 : an.includes(q) ? 2 : 3;
+        const bExact = bn === q ? 0 : bn.startsWith(q) ? 1 : bn.includes(q) ? 2 : 3;
+        return aExact - bExact;
+      });
+      return matched;
+    };
+    currentMatches = filterOpts(cachedOptions);
     drop.replaceChildren();
     if (loading) {
       drop.append(node("div", "Загрузка списка…", "dg-select-menu__empty dg-picker-empty"));
@@ -3128,9 +3137,10 @@ export function createSearchableCombobox({
     });
   }
 
-  input.addEventListener("focus", () => { void openMenu(); });
-  input.addEventListener("click", () => { if (drop.hidden) void openMenu(); });
+  input.addEventListener("focus", () => { isTyping = false; void openMenu(); });
+  input.addEventListener("click", () => { if (drop.hidden) { isTyping = false; void openMenu(); } });
   input.addEventListener("input", () => {
+    isTyping = true;
     const raw = input.value.trim();
     syncClearVisibility();
     onInputText?.(raw);

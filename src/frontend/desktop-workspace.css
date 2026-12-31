@@ -1028,6 +1028,7 @@ html:not(.desktop-workspace) .repairs-pc-filters-toggle {
   }
 
   /* Flush full-bleed forms (zero outer border-radius, zero outer floating margin) */
+  html.desktop-workspace .function-content > section[id$="-function"],
   html.desktop-workspace #nomenclature-function,
   html.desktop-workspace #purchasing-function,
   html.desktop-workspace #receipts-function,
@@ -1035,6 +1036,7 @@ html:not(.desktop-workspace) .repairs-pc-filters-toggle {
   html.desktop-workspace #rmk-function,
   html.desktop-workspace #brands-function,
   html.desktop-workspace #customers-function,
+  html.desktop-workspace #vehicle-parts-function,
   html.desktop-workspace #repairs-function,
   html.desktop-workspace #sales-function,
   html.desktop-workspace #personnel-function,
@@ -1046,6 +1048,12 @@ html:not(.desktop-workspace) .repairs-pc-filters-toggle {
     border-radius: 0 !important;
     box-shadow: none !important;
     background: var(--surface);
+  }
+  html.desktop-workspace .function-content > section[id$="-function"]:not([hidden]):has(> .dg-doc-section) {
+    height: calc(100dvh - var(--dw-topbar-h) - var(--dw-garland-offset));
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
   }
 
   /* Hide duplicate form titles (the active title is already displayed once in the top bar) */
