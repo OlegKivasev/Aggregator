@@ -122,7 +122,10 @@ test("vehicle parts sales search filters by brand/model/query, switches price ty
                 saleTotal: 610,
                 currentPrice: useCashless ? 720 : 650,
                 stock: 12,
-                stockDetails: { original: 12, replacements: [] },
+                stockDetails: {
+                  original: 12,
+                  replacements: [{ id: randomUUID(), name: "Фильтр-аналог | BOSCH", article: "P3274", quantity: 5 }],
+                },
               },
               {
                 date: "2026-12-20T11:00:00",

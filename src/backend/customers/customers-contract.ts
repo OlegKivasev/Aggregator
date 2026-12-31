@@ -1183,7 +1183,21 @@ export function parseCustomersResult(value: unknown): CustomersResult {
           "productId", "name", "article", "quantity", "salePrice", "saleTotal", "currentPrice", "stock", "stockDetails",
         ]);
         const docType = obj.documentType === "workOrder" || obj.documentType === "order" ? obj.documentType : invalid();
-        const stock = num(obj.stock);
+        const rawStock = num(obj.stock);
+        const rawDetails = obj.stockDetails && typeof obj.stockDetails === "object" && !Array.isArray(obj.stockDetails)
+          ? (obj.stockDetails as { original?: unknown; replacements?: unknown })
+          : null;
+        const normalizedDetails = rawDetails
+          ? {
+            original: Math.max(0, typeof rawDetails.original === "number" && Number.isFinite(rawDetails.original) ? rawDetails.original : 0),
+            replacements: Array.isArray(rawDetails.replacements) ? rawDetails.replacements : [],
+          }
+          : { original: Math.max(0, rawStock), replacements: [] };
+        const replSum = normalizedDetails.replacements.reduce((acc: number, r: unknown) => {
+          const q = r && typeof r === "object" && !Array.isArray(r) ? Number((r as Record<string, unknown>).quantity) : 0;
+          return acc + (Number.isFinite(q) && q > 0 ? q : 0);
+        }, 0);
+        const stockTotal = normalizedDetails.original + replSum;
         const currentPrice = obj.currentPrice === null || obj.currentPrice === undefined ? null : num(obj.currentPrice);
         return {
           date: text(obj.date, 40),
@@ -1208,8 +1222,8 @@ export function parseCustomersResult(value: unknown): CustomersResult {
           salePrice: num(obj.salePrice),
           saleTotal: num(obj.saleTotal),
           currentPrice,
-          stock,
-          stockDetails: parseStockDetails(obj.stockDetails, stock, invalid),
+          stock: stockTotal,
+          stockDetails: parseStockDetails(normalizedDetails, stockTotal, invalid),
         };
       }),
     };
