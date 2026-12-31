@@ -319,9 +319,9 @@ export function createRepairsPcJournal({
     placeholder: "Покупатель, авто, номер, телефон…",
     ariaLabel: "Поиск по заказ-нарядам",
     onInput: (val) => {
-      if (String(val || "").trim()) {
+      if (getMode?.() !== "archive" && String(val || "").trim()) {
         void loadVehicleSynonymsIndex().then((newlyLoaded) => {
-          if (newlyLoaded && searchCtrl.input.value.trim()) render();
+          if (newlyLoaded && getMode?.() !== "archive" && searchCtrl.input.value.trim()) render();
         });
       }
       setSearchValue?.(val);
