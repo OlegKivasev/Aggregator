@@ -130,7 +130,9 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
 
   let rows = [];
   let hasMore = false;
+  let hasPrev = false;
   let inTailMode = false;
+  let nextRowUid = 0;
   let hideArticles = false;
   let canOpenProductCards = true;
   let loading = false;
@@ -181,6 +183,8 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
       } else {
         rows = [];
         hasMore = false;
+        hasPrev = false;
+        inTailMode = false;
         renderTable();
       }
     },
@@ -193,6 +197,8 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
       modelCombo.setDisabled(true);
       rows = [];
       hasMore = false;
+      hasPrev = false;
+      inTailMode = false;
       renderTable();
     },
   });
@@ -309,6 +315,8 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
 
   // Table container
   const scrollWrap = node("div", undefined, "dg-scroll dg-doc-scroll vp-scroll");
+  const topSentinel = node("div", undefined, "vp-sentinel");
+  topSentinel.setAttribute("aria-hidden", "true");
   const table = document.createElement("table");
   table.className = "dg-table dg-table--selectable vp-table mt-table mt-table--card-mobile";
   const thead = document.createElement("thead");
@@ -316,7 +324,7 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
   table.append(thead, tbody);
   const scrollSentinel = node("div", undefined, "vp-sentinel");
   scrollSentinel.setAttribute("aria-hidden", "true");
-  scrollWrap.append(table, scrollSentinel);
+  scrollWrap.append(topSentinel, table, scrollSentinel);
 
   // Standard 1C UI Kit Footer (.dg-footer)
   const footerWrap = node("footer", undefined, "dg-footer vp-footer");
@@ -330,7 +338,9 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
   loadMoreBtn.textContent = "Повторить подгрузку";
   loadMoreBtn.hidden = true;
   loadMoreBtn.addEventListener("click", () => {
-    if (!loading && hasMore && selectedBrandId) void runSearch({ reset: false });
+    if (loading || !selectedBrandId) return;
+    if (inTailMode && hasPrev) void runSearch({ reset: false, prepend: true });
+    else if (!inTailMode && hasMore) void runSearch({ reset: false });
   });
   footerLeft.append(countMeta, loadMoreStatus, loadMoreBtn);
 
@@ -361,7 +371,7 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
       void runSearch({ reset: true, tail: true, selectEdge: "end" });
       return;
     }
-    if (dir === "top" && inTailMode) {
+    if (dir === "top" && inTailMode && hasPrev) {
       void runSearch({ reset: true, tail: false, selectEdge: "start" });
       return;
     }
@@ -389,7 +399,10 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
 
   attachPcRowSelectionGuard(tbody);
 
-  const rowKeyOf = (row, idx) => `${row.documentId}|${row.productId || row.name}|${idx}`;
+  const rowKeyOf = (row) => {
+    if (!row._vpKey) row._vpKey = `r${++nextRowUid}`;
+    return row._vpKey;
+  };
 
   const openOrderForRow = (row, trigger) => {
     if (!row?.documentId) return;
@@ -478,7 +491,7 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
     }
   };
 
-  const renderTable = () => {
+  const renderTable = ({ preserveScroll = null, skipAutoLoad = false } = {}) => {
     incomingPopover.close();
     const cols = visibleColumns();
     const headRow = document.createElement("tr");
@@ -512,7 +525,7 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
       return;
     }
 
-    countMeta.textContent = `Всего: ${rows.length}${hasMore ? "+" : ""}`;
+    countMeta.textContent = `Всего: ${rows.length}${hasMore || hasPrev ? "+" : ""}`;
     navCluster.setDisabled(false);
 
     const frag = document.createDocumentFragment();
@@ -605,11 +618,23 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
       storageKey: "autoservice.vehiclePartsColWidths.v1",
       defaultWidths: Object.fromEntries(ALL_COLUMNS.map((c) => [c.key, c.defaultWidth])),
     });
-    maybeTriggerAutoLoadMore();
+    if (preserveScroll) {
+      const delta = scrollWrap.scrollHeight - preserveScroll.prevScrollHeight;
+      scrollWrap.scrollTop = Math.max(0, preserveScroll.prevScrollTop + delta);
+    }
+    if (!skipAutoLoad) maybeTriggerAutoLoadMore();
   };
 
   const maybeTriggerAutoLoadMore = () => {
-    if (!active || section.hidden || loading || !hasMore || inTailMode || !selectedBrandId) return;
+    if (!active || section.hidden || loading || !selectedBrandId || !rows.length) return;
+    if (inTailMode) {
+      if (!hasPrev) return;
+      if (scrollWrap.scrollHeight <= scrollWrap.clientHeight + 220 || scrollWrap.scrollTop <= 220) {
+        void runSearch({ reset: false, prepend: true });
+      }
+      return;
+    }
+    if (!hasMore) return;
     if (scrollWrap.scrollHeight <= scrollWrap.clientHeight + 220
       || scrollWrap.scrollTop + scrollWrap.clientHeight >= scrollWrap.scrollHeight - 220) {
       void runSearch({ reset: false });
@@ -625,6 +650,7 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
       },
       { root: scrollWrap, rootMargin: "220px 0px" },
     );
+    sentinelObserver.observe(topSentinel);
     sentinelObserver.observe(scrollSentinel);
   }
   scrollWrap.addEventListener("scroll", maybeTriggerAutoLoadMore, { passive: true });
@@ -842,23 +868,26 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
     }
   };
 
-  const runSearch = async ({ reset = true, tail = false, selectEdge = "" } = {}) => {
+  const runSearch = async ({ reset = true, prepend = false, tail = false, selectEdge = "" } = {}) => {
     if (!selectedBrandId) {
       setError("Сначала выберите марку автомобиля.");
       brandCombo.input?.focus();
       return;
     }
-    if (!reset && inTailMode) return;
+    if (!reset && prepend && (!inTailMode || !hasPrev)) return;
+    if (!reset && !prepend && (inTailMode || !hasMore)) return;
     activeController?.abort();
     const ctrl = new AbortController();
     activeController = ctrl;
     loading = true;
     searchBtn.disabled = true;
     loadMoreBtn.disabled = true;
-    const jumpTail = Boolean(reset && tail);
+    const useTail = reset ? Boolean(tail) : inTailMode;
     const offset = reset ? 0 : rows.length;
     if (reset) {
-      inTailMode = jumpTail;
+      inTailMode = useTail;
+      hasPrev = false;
+      hasMore = false;
       rows = [];
       selectedKeys.clear();
       anchorKey = null;
@@ -868,7 +897,7 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
       renderTable();
     } else {
       loadMoreBtn.hidden = true;
-      loadMoreStatus.textContent = "Подгружаем ещё записи…";
+      loadMoreStatus.textContent = prepend ? "Подгружаем предыдущие записи…" : "Подгружаем ещё записи…";
       loadMoreStatus.hidden = false;
     }
     try {
@@ -880,7 +909,7 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
       if (selectedPriceTypeId) params.set("priceTypeId", selectedPriceTypeId);
       const dateFrom = computeDateFrom(selectedPeriod);
       if (dateFrom) params.set("dateFrom", dateFrom);
-      if (jumpTail) params.set("tail", "1");
+      if (useTail) params.set("tail", "1");
       params.set("offset", String(offset));
       params.set("limit", String(PAGE_SIZE));
 
@@ -892,23 +921,39 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
       if (ctrl.signal.aborted) return;
       if (!res.ok) throw new Error(payload?.message || "Не удалось выполнить поиск по авто.");
       const nextItems = Array.isArray(payload?.items) ? payload.items : [];
-      rows = reset ? nextItems : [...rows, ...nextItems];
-      hasMore = !inTailMode && Boolean(payload?.hasMore);
+      const preserveScroll = prepend
+        ? { prevScrollHeight: scrollWrap.scrollHeight, prevScrollTop: scrollWrap.scrollTop }
+        : null;
+      if (reset) {
+        rows = nextItems;
+      } else if (prepend) {
+        rows = [...nextItems, ...rows];
+      } else {
+        rows = [...rows, ...nextItems];
+      }
+      if (inTailMode) {
+        hasMore = false;
+        hasPrev = Boolean(payload?.hasMore);
+      } else {
+        hasMore = Boolean(payload?.hasMore);
+        hasPrev = false;
+      }
       hideArticles = Boolean(payload?.hideArticles);
       canOpenProductCards = payload?.canOpenProductCards !== false;
       if (payload?.priceTypeName) selectedPriceTypeName = payload.priceTypeName;
       loading = false;
       setError("");
-      renderTable();
+      renderTable({ preserveScroll, skipAutoLoad: Boolean(selectEdge) });
       if (rows.length) {
         if (selectEdge === "end") selectRowAtIndex(rows.length - 1, "end");
         else if (selectEdge === "start") selectRowAtIndex(0, "start");
       }
+      if (selectEdge) requestAnimationFrame(() => maybeTriggerAutoLoadMore());
     } catch (err) {
       if (ctrl.signal.aborted) return;
       loading = false;
       loadMoreStatus.hidden = true;
-      if (!reset && hasMore) loadMoreBtn.hidden = false;
+      if (!reset && (hasMore || hasPrev)) loadMoreBtn.hidden = false;
       setError(err instanceof Error ? err.message : "Не удалось выполнить поиск по авто.");
       if (reset) renderTable();
     } finally {

@@ -161,21 +161,41 @@ test("vehicle parts sales search filters by brand/model/query, switches price ty
               filtered = filtered.filter((r) => r.name.toLowerCase().includes(q) || r.article.toLowerCase().includes(q));
             }
             const isTailDemo = !req.modelId && !req.query && req.priceTypeId === cashlessPriceId;
+            let demoHasMore = isTailDemo && !req.tail;
             if (isTailDemo && req.tail) {
-              filtered = [
-                ...Array.from({ length: 24 }, (_, idx) => ({
-                  ...allItems[0],
-                  documentId: randomUUID(),
-                  documentNumber: `НФНФ-0001${String(idx).padStart(2, "0")}`,
-                  name: `Старая запчасть #${idx + 1}`,
-                })),
-                {
-                  ...allItems[1],
-                  documentId: randomUUID(),
-                  documentNumber: "НФНФ-000001",
-                  name: "Самая ранняя запчасть (хвост)",
-                },
-              ];
+              if ((req.offset || 0) === 0) {
+                filtered = [
+                  ...Array.from({ length: 24 }, (_, idx) => ({
+                    ...allItems[0],
+                    documentId: randomUUID(),
+                    documentNumber: `НФНФ-0001${String(idx).padStart(2, "0")}`,
+                    name: `Старая запчасть #${idx + 1}`,
+                  })),
+                  {
+                    ...allItems[1],
+                    documentId: randomUUID(),
+                    documentNumber: "НФНФ-000001",
+                    name: "Самая ранняя запчасть (хвост)",
+                  },
+                ];
+                demoHasMore = true;
+              } else {
+                filtered = [
+                  {
+                    ...allItems[0],
+                    documentId: randomUUID(),
+                    documentNumber: "НФНФ-000201",
+                    name: "Подгруженная вверх запчасть #1",
+                  },
+                  {
+                    ...allItems[0],
+                    documentId: randomUUID(),
+                    documentNumber: "НФНФ-000200",
+                    name: "Подгруженная вверх запчасть #2",
+                  },
+                ];
+                demoHasMore = false;
+              }
             }
             body.customers = {
               view: "vehiclePartsSales",
@@ -183,7 +203,7 @@ test("vehicle parts sales search filters by brand/model/query, switches price ty
               modelId: req.modelId || "",
               priceTypeId: req.priceTypeId || retailPriceId,
               priceTypeName: useCashless ? "Безналичная" : "Розничная",
-              hasMore: isTailDemo && !req.tail,
+              hasMore: demoHasMore,
               items: filtered,
             };
           }
@@ -315,14 +335,37 @@ test("vehicle parts sales search filters by brand/model/query, switches price ty
     });
     assert.equal(tailState.selectedIdx, tailState.rowCount - 1, "Last row must be selected after jumping to end");
     assert.equal(tailState.atBottom, true, "Scroll container must be scrolled to the very bottom");
-    assert.ok(salesRequests.some((r) => r.tail === true), "Backend must receive tail=true on jump to end");
+    assert.ok(salesRequests.some((r) => r.tail === true && (r.offset || 0) === 0), "Backend must receive tail=true on jump to end");
 
-    // Click "В начало списка" from tail mode -> must reload from start and scroll to top
+    // Scroll UP from tail mode -> must auto-load previous page upward (tail=true, offset=25) and prepend rows
+    await page.evaluate(() => {
+      const sc = document.querySelector(".vp-scroll");
+      if (sc) sc.scrollTop = 0;
+    });
+    await page.waitForFunction(
+      () => {
+        const text = document.querySelector("#vehicle-parts-function tbody")?.textContent || "";
+        return text.includes("Подгруженная вверх запчасть #1");
+      },
+      null,
+      { timeout: 8_000 },
+    );
+    assert.ok(salesRequests.some((r) => r.tail === true && r.offset === 25), "Scrolling up in tail mode must request previous tail page");
+    const afterPrepend = await page.evaluate(() => ({
+      rowCount: document.querySelectorAll("#vehicle-parts-function tbody tr[data-vp-key]").length,
+      selectedText: document.querySelector("#vehicle-parts-function tbody tr.is-selected")?.textContent || "",
+      footerCount: document.querySelector(".vp-footer .dg-footer__left .dg-footer__meta")?.textContent?.trim() || "",
+    }));
+    assert.equal(afterPrepend.rowCount, 27, "Prepended rows must be added above existing tail rows");
+    assert.match(afterPrepend.selectedText, /Самая ранняя запчасть \(хвост\)/, "Selected row must stay selected after prepend");
+    assert.equal(afterPrepend.footerCount, "Всего: 27", "Plus sign must disappear once upward loading reaches real top");
+
+    // Click "В начало списка" -> scrolls to top and selects very first row
     await page.locator('.vp-footer .dg-nav-btn[aria-label="В начало списка"]').click();
     await page.waitForFunction(
       () => {
         const selected = document.querySelector("#vehicle-parts-function tbody tr.is-selected");
-        return Boolean(selected && selected.textContent?.includes("Фильтр масляный"));
+        return Boolean(selected && selected.textContent?.includes("Подгруженная вверх запчасть #1"));
       },
       null,
       { timeout: 8_000 },
