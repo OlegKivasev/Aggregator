@@ -17,6 +17,8 @@
   --dg-tab-active: #20354c;
   --dg-active-row: #ffe8a3;
   --dg-active-bar: #d97706;
+  --dg-row-hover: #eef4fb;
+  --dg-row-hover-bar: #6b9bd2;
   --dg-selected-row: #fde68a;
   --dg-selected-hover: #fcd34d;
   --dg-selected-bar: #b45309;
@@ -590,11 +592,24 @@ dialog.repair-order.repair-order--workspace-tab .order-inline-search-input[type=
   background: var(--dg-zebra);
 }
 
-/* Crisp warm 1C hover & keyboard-focus highlight (shared across all 1C ledger shells) */
-.dg-shell .dg-table tbody tr.dg-row {
+/* Crisp pointer cursor, distinct hover & 1C amber selection highlight (shared across all .dg-table lists & pickers) */
+.dg-table tbody tr.dg-row {
   cursor: pointer;
+}
+.dg-shell .dg-table tbody tr.dg-row {
   content-visibility: auto;
   contain-intrinsic-size: auto 32px;
+}
+.dg-table tbody tr.dg-row:hover,
+.dg-table tbody tr.dg-row:focus-visible,
+.dg-table tbody tr.dg-row:hover > :is(td, th),
+.dg-table tbody tr.dg-row:focus-visible > :is(td, th) {
+  background: var(--dg-row-hover);
+  outline: none;
+}
+.dg-table tbody tr.dg-row:hover > :is(td, th):first-child,
+.dg-table tbody tr.dg-row:focus-visible > :is(td, th):first-child {
+  box-shadow: inset 3px 0 0 var(--dg-row-hover-bar);
 }
 .dg-shell .dg-table tbody tr.dg-row:hover,
 .dg-shell .dg-table tbody tr.dg-row:focus-visible,
@@ -623,12 +638,21 @@ dialog.repair-order.repair-order--workspace-tab .order-inline-search-input[type=
   text-decoration: line-through;
   text-decoration-color: rgba(220, 38, 38, 0.55);
 }
+.dg-table tbody tr.dg-row.is-selected,
+.dg-table tbody tr.dg-row.is-selected > :is(td, th),
 .dg-shell .dg-table tbody tr.is-selected,
 .dg-shell .dg-table tbody tr.is-selected > td {
-  background: #fde68a;
+  background: var(--dg-selected-row);
 }
+.dg-table tbody tr.dg-row.is-selected > :is(td, th):first-child,
 .dg-shell .dg-table tbody tr.is-selected > td:first-child {
-  box-shadow: inset 3px 0 0 #b45309;
+  box-shadow: inset 3px 0 0 var(--dg-selected-bar);
+}
+.dg-table tbody tr.dg-row.is-selected:hover,
+.dg-table tbody tr.dg-row.is-selected:hover > :is(td, th),
+.dg-shell .dg-table tbody tr.is-selected:hover,
+.dg-shell .dg-table tbody tr.is-selected:hover > td {
+  background: var(--dg-selected-hover);
 }
 
 /* Sortable column header button & extra shared ledger columns */

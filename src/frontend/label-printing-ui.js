@@ -288,7 +288,9 @@ function createNomenclaturePickerModal({ onTransfer, onBarcodeRequest }) {
   let selectedBasketKey = null;
 
   let stockRows = [];
-  let selectedStockId = null;
+  const selectedStockIds = new Set();
+  let anchorStockId = null;
+  let focusStockId = null;
   let nextCursor = null;
   let hasMore = false;
   let loading = false;
@@ -375,7 +377,10 @@ function createNomenclaturePickerModal({ onTransfer, onBarcodeRequest }) {
       if (!item) return;
       const existingTr = listTbody.querySelector(`tr[data-product-id="${CSS.escape(item.productId)}"]`);
       if (existingTr) {
-        selectedStockId = item.productId;
+        selectedStockIds.clear();
+        selectedStockIds.add(item.productId);
+        anchorStockId = item.productId;
+        focusStockId = item.productId;
         syncListSelection();
         existingTr.scrollIntoView({ block: "center" });
         return;
@@ -531,8 +536,18 @@ function createNomenclaturePickerModal({ onTransfer, onBarcodeRequest }) {
     }
   });
 
+  const addSelectedBtn = createTableActionButton({
+    label: "Добавить в подбор",
+    icon: ICONS.plus,
+    variant: "primary",
+    title: "Добавить выделенные товары в подбор (Enter)",
+    onClick: () => addSelectedToBasket(),
+  });
+  addSelectedBtn.id = "lp-picker-add-selected-btn";
+  addSelectedBtn.hidden = true;
+
   const pickerToolbar = createTableToolbar({
-    left: [createBtn, pickerBarcodeBtn],
+    left: [createBtn, pickerBarcodeBtn, addSelectedBtn],
     right: [searchCtrl.el],
   });
 
@@ -557,8 +572,8 @@ function createNomenclaturePickerModal({ onTransfer, onBarcodeRequest }) {
   attachManualTableColumnResizers(listTable, "label-printing-picker", [
     { th: thPickerName, key: "name", label: "Наименование", minWidth: 220, stretch: true },
     { th: thPickerArticle, key: "article", label: "Артикул", width: 145, minWidth: 80, stretch: false },
-    { th: thPickerStock, key: "stock", label: "Остаток", width: 96, minWidth: 72, stretch: false },
-    { th: thPickerIncoming, key: "incoming", label: "Поступление", width: 96, minWidth: 72, stretch: false },
+    { th: thPickerStock, key: "stock", label: "Остаток", width: 96, minWidth: 80, stretch: false },
+    { th: thPickerIncoming, key: "incoming", label: "Поступление", width: 112, minWidth: 104, stretch: false },
     { th: thPickerBarcode, key: "barcode", label: "Штрихкод", width: 148, minWidth: 96, stretch: false },
     { th: thPickerPrice, key: "price", label: "Цена", width: 102, minWidth: 72, stretch: false },
   ], { title: "Ширина столбцов — Подбор номенклатуры" });
@@ -574,11 +589,14 @@ function createNomenclaturePickerModal({ onTransfer, onBarcodeRequest }) {
 
   // Picker footer with status + 1C list nav cluster
   const pickerFooter = node("div", undefined, "lp-picker__footer");
-  const pickerStatus = node("span", "Двойной клик или Enter добавляет товар в корзину сверху.", "lp-picker__status");
+  const pickerStatus = node("span", "Двойной клик, Enter или Shift/Ctrl + клик добавляет товары в подбор.", "lp-picker__status");
   const pickerNav = createListNavCluster({
     onTop: () => {
       if (!stockRows.length) return;
-      selectedStockId = stockRows[0].id;
+      selectedStockIds.clear();
+      selectedStockIds.add(stockRows[0].id);
+      anchorStockId = stockRows[0].id;
+      focusStockId = stockRows[0].id;
       syncListSelection();
       listScroll.scrollTop = 0;
     },
@@ -586,15 +604,21 @@ function createNomenclaturePickerModal({ onTransfer, onBarcodeRequest }) {
     onDown: () => moveStockSelection(1),
     onEnd: () => {
       if (!stockRows.length) return;
-      selectedStockId = stockRows[stockRows.length - 1].id;
+      const last = stockRows[stockRows.length - 1];
+      selectedStockIds.clear();
+      selectedStockIds.add(last.id);
+      anchorStockId = last.id;
+      focusStockId = last.id;
       syncListSelection();
       listScroll.scrollTop = listScroll.scrollHeight;
     },
   });
   pickerFooter.append(pickerStatus, pickerNav.el);
 
+  const pickerCtxMenu = createContextMenu();
+
   body.append(basketWrap, filtersDetails, listWrap, pickerFooter);
-  dialog.append(header, body);
+  dialog.append(header, body, pickerCtxMenu.el);
   document.body.append(dialog);
 
   const syncPickerPriceColumn = () => {
@@ -628,6 +652,7 @@ function createNomenclaturePickerModal({ onTransfer, onBarcodeRequest }) {
         totalSum += (Number(item.quantity) || 0) * Number(item.price);
       }
       const tr = document.createElement("tr");
+      tr.className = "dg-row";
       tr.dataset.basketKey = item.key;
       if (item.key === selectedBasketKey) tr.classList.add("is-selected");
 
@@ -680,32 +705,50 @@ function createNomenclaturePickerModal({ onTransfer, onBarcodeRequest }) {
     }
   };
 
-  const addToBasket = (product, qtyDelta = 1) => {
-    if (!product) return;
-    const key = product.id || `${product.name}::${product.article || ""}`;
-    const existing = basketItems.find((b) => b.key === key);
-    if (existing) {
-      existing.quantity = Math.max(1, (Number(existing.quantity) || 0) + qtyDelta);
-    } else {
-      const item = {
-        key,
-        productId: product.id || "",
-        name: product.name || "",
-        article: product.article || "",
-        unit: extractProductUnit(product),
-        barcode: firstBarcode(product),
-        price: extractProductPrice(product),
-        quantity: Math.max(1, qtyDelta),
-        stock: Number.isFinite(Number(product.quantity)) ? Number(product.quantity) : null,
-        stockDetails: product.stockDetails || null,
-        replacements: product.replacements || [],
-      };
-      basketItems.push(item);
+  const addProductsToBasket = (products, qtyDelta = 1) => {
+    const list = Array.isArray(products) ? products.filter(Boolean) : [];
+    if (!list.length) return;
+    let lastKey = "";
+    for (const product of list) {
+      const key = product.id || `${product.name}::${product.article || ""}`;
+      lastKey = key;
+      const existing = basketItems.find((b) => b.key === key);
+      if (existing) {
+        existing.quantity = Math.max(1, (Number(existing.quantity) || 0) + qtyDelta);
+      } else {
+        basketItems.push({
+          key,
+          productId: product.id || "",
+          name: product.name || "",
+          article: product.article || "",
+          unit: extractProductUnit(product),
+          barcode: firstBarcode(product),
+          price: extractProductPrice(product),
+          quantity: Math.max(1, qtyDelta),
+          stock: Number.isFinite(Number(product.quantity)) ? Number(product.quantity) : null,
+          stockDetails: product.stockDetails || null,
+          replacements: product.replacements || [],
+        });
+      }
     }
     renderBasket();
     syncListBasketMarks();
-    const tr = basketTbody.querySelector(`tr[data-basket-key="${CSS.escape(key)}"]`);
-    tr?.scrollIntoView({ block: "nearest" });
+    if (lastKey) {
+      const tr = basketTbody.querySelector(`tr[data-basket-key="${CSS.escape(lastKey)}"]`);
+      tr?.scrollIntoView({ block: "nearest" });
+    }
+  };
+
+  const addToBasket = (product, qtyDelta = 1) => {
+    if (!product) return;
+    addProductsToBasket([product], qtyDelta);
+  };
+
+  const addSelectedToBasket = () => {
+    if (!selectedStockIds.size) return;
+    const chosen = stockRows.filter((p) => selectedStockIds.has(p.id));
+    if (!chosen.length) return;
+    addProductsToBasket(chosen, 1);
   };
 
   basketTbody.addEventListener("click", (event) => {
@@ -749,26 +792,63 @@ function createNomenclaturePickerModal({ onTransfer, onBarcodeRequest }) {
 
   const syncListSelection = () => {
     for (const tr of listTbody.querySelectorAll("tr[data-product-id]")) {
-      tr.classList.toggle("is-selected", tr.dataset.productId === selectedStockId);
+      tr.classList.toggle("is-selected", selectedStockIds.has(tr.dataset.productId));
+    }
+    const count = selectedStockIds.size;
+    addSelectedBtn.hidden = count === 0;
+    const labelSpan = addSelectedBtn.querySelector("span:last-child");
+    if (labelSpan) {
+      labelSpan.textContent = count > 1 ? `Добавить выбранные (${count})` : "Добавить в подбор";
     }
   };
 
-  const moveStockSelection = (delta) => {
+  const selectAllStockRows = () => {
     if (!stockRows.length) return;
-    const idx = stockRows.findIndex((p) => p.id === selectedStockId);
+    selectedStockIds.clear();
+    for (const p of stockRows) selectedStockIds.add(p.id);
+    if (!anchorStockId || !selectedStockIds.has(anchorStockId)) anchorStockId = stockRows[0].id;
+    focusStockId = stockRows[stockRows.length - 1].id;
+    syncListSelection();
+  };
+
+  const clearStockSelection = () => {
+    selectedStockIds.clear();
+    anchorStockId = null;
+    focusStockId = null;
+    syncListSelection();
+  };
+
+  const moveStockSelection = (delta, { extend = false } = {}) => {
+    if (!stockRows.length) return;
+    const curId = focusStockId || anchorStockId;
+    const idx = stockRows.findIndex((p) => p.id === curId);
     const nextIdx = idx < 0
       ? (delta > 0 ? 0 : stockRows.length - 1)
       : Math.max(0, Math.min(stockRows.length - 1, idx + delta));
-    selectedStockId = stockRows[nextIdx].id;
+    const nextId = stockRows[nextIdx].id;
+    if (extend && anchorStockId) {
+      const anchorIdx = stockRows.findIndex((p) => p.id === anchorStockId);
+      const from = anchorIdx < 0 ? nextIdx : Math.min(anchorIdx, nextIdx);
+      const to = anchorIdx < 0 ? nextIdx : Math.max(anchorIdx, nextIdx);
+      selectedStockIds.clear();
+      for (let i = from; i <= to; i += 1) selectedStockIds.add(stockRows[i].id);
+      focusStockId = nextId;
+    } else {
+      selectedStockIds.clear();
+      selectedStockIds.add(nextId);
+      anchorStockId = nextId;
+      focusStockId = nextId;
+    }
     syncListSelection();
-    const tr = listTbody.querySelector(`tr[data-product-id="${CSS.escape(selectedStockId)}"]`);
+    const tr = listTbody.querySelector(`tr[data-product-id="${CSS.escape(nextId)}"]`);
     tr?.scrollIntoView({ block: "nearest" });
   };
 
   const createStockRowEl = (product) => {
     const tr = document.createElement("tr");
+    tr.className = "dg-row";
     tr.dataset.productId = product.id;
-    if (product.id === selectedStockId) tr.classList.add("is-selected");
+    if (selectedStockIds.has(product.id)) tr.classList.add("is-selected");
     if (basketItems.some((b) => b.productId === product.id)) tr.classList.add("is-in-basket");
 
     // Наименование
@@ -892,7 +972,10 @@ function createNomenclaturePickerModal({ onTransfer, onBarcodeRequest }) {
       const incoming = Array.isArray(payload?.products) ? payload.products : [];
       if (reset) {
         stockRows = incoming;
-        selectedStockId = null;
+        selectedStockIds.clear();
+        anchorStockId = null;
+        focusStockId = null;
+        syncListSelection();
         // Sync prices into already-added basket items if prices just arrived
         if (basketItems.length > 0) {
           let basketUpdated = false;
@@ -920,7 +1003,7 @@ function createNomenclaturePickerModal({ onTransfer, onBarcodeRequest }) {
       const totalHint = typeof payload?.totalCount === "number"
         ? `Показано ${stockRows.length} из ${payload.totalCount}`
         : `Загружено: ${stockRows.length}${hasMore ? "+" : ""}`;
-      pickerStatus.textContent = `${totalHint} · Двойной клик или Enter — добавить в подбор`;
+      pickerStatus.textContent = `${totalHint} · Двойной клик, Enter или Shift/Ctrl + клик — добавить в подбор`;
 
       if (discoveredPriceType && priceEnabled && reset && stockRows.length > 0 && stockRows.every((p) => p.price === undefined)) {
         loading = false;
@@ -939,13 +1022,25 @@ function createNomenclaturePickerModal({ onTransfer, onBarcodeRequest }) {
     }
   };
 
-  // Delegated clicks & double-click in picker list
+  // Delegated clicks (with Shift/Ctrl multi-select), double-click & ПКМ in picker list
   listTbody.addEventListener("click", (event) => {
     if (event.target.closest("button, a")) return;
+    if (hasActiveTextSelectionIn(listTable)) return;
     const tr = event.target.closest("tr[data-product-id]");
     if (!tr) return;
-    selectedStockId = tr.dataset.productId;
-    syncListSelection();
+    const id = tr.dataset.productId;
+    const res = applyPcRowSelectionClick(event, {
+      key: id,
+      orderedKeys: stockRows.map((p) => p.id),
+      selectedSet: selectedStockIds,
+      anchorKey: anchorStockId,
+    });
+    if (res.changed) {
+      anchorStockId = res.anchorKey;
+      focusStockId = id;
+      if (document.activeElement === searchCtrl.input) searchCtrl.input.blur();
+      syncListSelection();
+    }
   });
 
   listTbody.addEventListener("dblclick", (event) => {
@@ -957,6 +1052,42 @@ function createNomenclaturePickerModal({ onTransfer, onBarcodeRequest }) {
     if (product) addToBasket(product, 1);
   });
 
+  listTbody.addEventListener("contextmenu", (event) => {
+    const tr = event.target.closest("tr[data-product-id]");
+    if (!tr) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const id = tr.dataset.productId;
+    if (!selectedStockIds.has(id)) {
+      selectedStockIds.clear();
+      selectedStockIds.add(id);
+      anchorStockId = id;
+      focusStockId = id;
+      syncListSelection();
+    }
+    const count = selectedStockIds.size;
+    pickerCtxMenu.open(event, [
+      {
+        label: count > 1 ? `Добавить выбранные (${count}) в подбор` : "Добавить в подбор",
+        icon: ICONS.plus,
+        run: () => addSelectedToBasket(),
+      },
+      { divider: true },
+      {
+        label: "Выделить все (Ctrl+A)",
+        icon: ICONS.checkAll,
+        disabled: stockRows.length === 0,
+        run: () => selectAllStockRows(),
+      },
+      {
+        label: "Снять выделение",
+        icon: ICONS.uncheckAll,
+        disabled: count === 0,
+        run: () => clearStockSelection(),
+      },
+    ]);
+  });
+
   // Infinite scroll inside picker list
   const observer = new IntersectionObserver((entries) => {
     if (entries.some((e) => e.isIntersecting) && isOpen && hasMore && !loading) {
@@ -965,10 +1096,14 @@ function createNomenclaturePickerModal({ onTransfer, onBarcodeRequest }) {
   }, { root: listScroll, rootMargin: "420px 0px" });
   observer.observe(sentinel);
 
-  // Keyboard navigation inside picker dialog
+  // Keyboard navigation & Shift/Ctrl selection inside picker dialog
   dialog.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       event.preventDefault();
+      if (pickerCtxMenu.isOpen()) {
+        pickerCtxMenu.close();
+        return;
+      }
       close();
       return;
     }
@@ -980,16 +1115,20 @@ function createNomenclaturePickerModal({ onTransfer, onBarcodeRequest }) {
     const target = event.target;
     const inInput = target instanceof Element && (target.tagName === "INPUT" || target.tagName === "TEXTAREA");
     if (inInput) return;
+    if ((event.ctrlKey || event.metaKey) && event.code === "KeyA") {
+      event.preventDefault();
+      selectAllStockRows();
+      return;
+    }
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      moveStockSelection(1);
+      moveStockSelection(1, { extend: event.shiftKey });
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
-      moveStockSelection(-1);
-    } else if (event.key === "Enter" && selectedStockId) {
+      moveStockSelection(-1, { extend: event.shiftKey });
+    } else if (event.key === "Enter" && selectedStockIds.size > 0) {
       event.preventDefault();
-      const product = stockRows.find((p) => p.id === selectedStockId);
-      if (product) addToBasket(product, 1);
+      addSelectedToBasket();
     }
   });
 
@@ -998,6 +1137,7 @@ function createNomenclaturePickerModal({ onTransfer, onBarcodeRequest }) {
     isOpen = true;
     renderBasket();
     syncPickerPriceColumn();
+    syncListSelection();
     if (!dialog.open) dialog.showModal();
     searchCtrl.input.focus();
     if (!stockRows.length) {
@@ -1010,6 +1150,7 @@ function createNomenclaturePickerModal({ onTransfer, onBarcodeRequest }) {
     isOpen = false;
     fetchController?.abort();
     incomingPopover.close();
+    pickerCtxMenu.close();
     if (dialog.open) dialog.close();
   };
 
@@ -1017,6 +1158,7 @@ function createNomenclaturePickerModal({ onTransfer, onBarcodeRequest }) {
     isOpen = false;
     fetchController?.abort();
     incomingPopover.close();
+    pickerCtxMenu.close();
   });
 
   return {

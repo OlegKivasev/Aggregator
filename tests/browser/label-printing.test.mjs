@@ -317,17 +317,66 @@ test("label printing form opens in desktop workspace, picks goods, scans barcode
       { timeout: 5_000 },
     );
 
-    // Picker tables must use unified UI Kit .dg-table with column resizers and zero pre-selected rows
-    const pickerUiKitCheck = await page.evaluate(() => ({
-      listIsDgTable: Boolean(document.querySelector("dialog.lp-picker-dialog table.dg-table.lp-picker__table")),
-      basketIsDgTable: Boolean(document.querySelector("dialog.lp-picker-dialog table.dg-table.lp-basket__table")),
-      resizerCount: document.querySelectorAll("dialog.lp-picker-dialog .lp-picker__table thead th .dg-col-resizer").length,
-      preselectedListRows: document.querySelectorAll("dialog.lp-picker-dialog .lp-picker__table tbody tr.is-selected").length,
-    }));
+    // Picker tables must use unified UI Kit .dg-table with column resizers, pointer cursor, hover highlight, and zero header clipping
+    const pickerUiKitCheck = await page.evaluate(() => {
+      const ths = [...document.querySelectorAll("dialog.lp-picker-dialog .lp-picker__table thead th")];
+      const clippedHeaders = ths
+        .map((th) => {
+          const splitTitle = th.querySelector(".nomenclature-stock-header > span:first-child");
+          let clipped = false;
+          let text = "";
+          if (splitTitle) {
+            text = splitTitle.textContent?.trim() || "";
+            clipped = splitTitle.scrollWidth > splitTitle.clientWidth + 1;
+          } else {
+            text = th.textContent?.trim() || "";
+            const range = document.createRange();
+            const textNodes = [...th.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim());
+            if (textNodes.length) {
+              range.selectNodeContents(textNodes[0]);
+              const textW = range.getBoundingClientRect().width;
+              const style = getComputedStyle(th);
+              const availW = th.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+              clipped = textW > availW + 1;
+            }
+          }
+          return { text, clipped };
+        })
+        .filter((h) => h.clipped);
+      const firstRow = document.querySelector("dialog.lp-picker-dialog .lp-picker__table tbody tr[data-product-id]");
+      const firstTd = firstRow?.querySelector("td");
+      return {
+        listIsDgTable: Boolean(document.querySelector("dialog.lp-picker-dialog table.dg-table.lp-picker__table")),
+        basketIsDgTable: Boolean(document.querySelector("dialog.lp-picker-dialog table.dg-table.lp-basket__table")),
+        resizerCount: document.querySelectorAll("dialog.lp-picker-dialog .lp-picker__table thead th .dg-col-resizer").length,
+        preselectedListRows: document.querySelectorAll("dialog.lp-picker-dialog .lp-picker__table tbody tr.is-selected").length,
+        rowHasDgRow: Boolean(firstRow?.classList.contains("dg-row")),
+        rowCursor: firstRow ? getComputedStyle(firstRow).cursor : "",
+        cellCursor: firstTd ? getComputedStyle(firstTd).cursor : "",
+        clippedHeaders,
+      };
+    });
     assert.equal(pickerUiKitCheck.listIsDgTable, true, "Picker list must use unified UI Kit .dg-table");
     assert.equal(pickerUiKitCheck.basketIsDgTable, true, "Picker basket must use unified UI Kit .dg-table");
     assert.ok(pickerUiKitCheck.resizerCount >= 5, "Picker table columns must have UI Kit resizers");
     assert.equal(pickerUiKitCheck.preselectedListRows, 0, "Picker list must not pre-select rows before user click");
+    assert.equal(pickerUiKitCheck.rowHasDgRow, true, "Picker rows must use .dg-row for unified hover/cursor");
+    assert.equal(pickerUiKitCheck.rowCursor, "pointer", "Picker row cursor must be pointer");
+    assert.equal(pickerUiKitCheck.cellCursor, "pointer", "Picker cell cursor must inherit pointer (not text edit)");
+    assert.deepEqual(pickerUiKitCheck.clippedHeaders, [], "No picker table header (including Поступление) should be clipped");
+
+    // Hovering a picker row must show 1C warm hover highlight and left indicator bar
+    const firstPickerRow = page.locator("dialog.lp-picker-dialog .lp-picker__table tbody tr[data-product-id]").first();
+    await firstPickerRow.hover();
+    const hoverVisual = await firstPickerRow.evaluate((tr) => {
+      const td = tr.querySelector("td");
+      return {
+        bg: td ? getComputedStyle(td).backgroundColor : "",
+        shadow: td ? getComputedStyle(td).boxShadow : "",
+      };
+    });
+    assert.equal(hoverVisual.bg, "rgb(238, 244, 251)", "Hovering an unselected picker row must apply distinct --dg-row-hover highlight");
+    assert.match(hoverVisual.shadow, /3px 0px 0px/, "Hovering a picker row must show left 3px indicator bar");
 
     // Empty basket must be hidden on open (UI Kit auto-hide empty rule)
     assert.equal(
@@ -339,15 +388,48 @@ test("label printing form opens in desktop workspace, picks goods, scans barcode
       await page.screenshot({ path: join(process.env.LABEL_PRINT_SCREENSHOT_DIR, "picker-empty.png") });
     }
 
-    // Double-click one product -> basket appears, click "Очистить" -> basket hides again
-    await page.locator(`dialog.lp-picker-dialog .lp-picker__table tbody tr[data-product-id="${prodWithBc}"]`).dblclick();
+    // Shift+Click and Ctrl+Click multi-selection in picker + batch add via toolbar button
+    const row1 = page.locator(`dialog.lp-picker-dialog .lp-picker__table tbody tr[data-product-id="${prodWithBc}"]`);
+    const row2 = page.locator(`dialog.lp-picker-dialog .lp-picker__table tbody tr[data-product-id="${prodNoBc}"]`);
+    const row3 = page.locator(`dialog.lp-picker-dialog .lp-picker__table tbody tr[data-product-id="${prodThird}"]`);
+    await row1.click();
+    await row3.click({ modifiers: ["Shift"] });
+    assert.equal(
+      await page.locator("dialog.lp-picker-dialog .lp-picker__table tbody tr.is-selected").count(),
+      3,
+      "Shift+Click must select range of 3 rows in picker",
+    );
+    const addSelBtn = page.locator("#lp-picker-add-selected-btn");
+    await addSelBtn.waitFor({ state: "visible" });
+    assert.match(await addSelBtn.textContent(), /Добавить выбранные \(3\)/);
+
+    // Ctrl+Click toggles middle row off (leaving 2 selected), hover row 2 to visually verify hover + selection contrast
+    await row2.click({ modifiers: ["Control"] });
+    assert.equal(
+      await page.locator("dialog.lp-picker-dialog .lp-picker__table tbody tr.is-selected").count(),
+      2,
+      "Ctrl+Click must toggle individual row selection in picker",
+    );
+    assert.match(await addSelBtn.textContent(), /Добавить выбранные \(2\)/);
+    if (process.env.LABEL_PRINT_SCREENSHOT_DIR) {
+      await row2.hover();
+      await page.screenshot({ path: join(process.env.LABEL_PRINT_SCREENSHOT_DIR, "picker-multiselect.png") });
+    }
+
+    // Batch-add selected 2 rows via toolbar button, then clear basket to verify hide-on-empty still works
+    await addSelBtn.click();
     await page.locator("dialog.lp-picker-dialog .lp-basket").waitFor({ state: "visible" });
+    assert.equal(
+      await page.locator("dialog.lp-picker-dialog .lp-basket__table tbody tr[data-basket-key]").count(),
+      2,
+      "Clicking 'Добавить выбранные (2)' must add both selected rows into the basket",
+    );
     await page.locator("dialog.lp-picker-dialog .lp-basket button", { hasText: "Очистить" }).click();
     await page.locator("dialog.lp-picker-dialog .lp-basket").waitFor({ state: "hidden" });
 
     // Double-click two products to add to top basket
-    await page.locator(`dialog.lp-picker-dialog .lp-picker__table tbody tr[data-product-id="${prodWithBc}"]`).dblclick();
-    await page.locator(`dialog.lp-picker-dialog .lp-picker__table tbody tr[data-product-id="${prodNoBc}"]`).dblclick();
+    await row1.dblclick();
+    await row2.dblclick();
     await page.locator("dialog.lp-picker-dialog .lp-basket").waitFor({ state: "visible" });
 
     const basketCount = await page.locator("dialog.lp-picker-dialog .lp-basket__table tbody tr[data-basket-key]").count();
