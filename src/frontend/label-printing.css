@@ -747,3 +747,28 @@ dialog.lp-barcode-dialog::backdrop {
   cursor: pointer;
   font: inherit;
 }
+
+/* Template picker dropdown from 1C */
+.lp-template-menu__name {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lp-template-menu__type {
+  flex: 0 0 auto;
+  margin-left: 8px;
+  font-size: 11px;
+  color: var(--dg-muted, #64748b);
+}
+
+.lp-template-menu__clear {
+  color: var(--dg-muted, #64748b);
+}
+
+.lp-template-menu__error {
+  color: #b91c1c;
+  white-space: normal;
+  line-height: 1.35;
+}

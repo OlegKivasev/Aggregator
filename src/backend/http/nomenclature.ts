@@ -694,6 +694,25 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
       return true;
     }
 
+    if (url.pathname === "/api/nomenclature/label-templates") {
+      onlyMethod("GET");
+      if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+      ensureNomenclatureAccess();
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      response.once("close", abort);
+      const started = performance.now();
+      try {
+        const result = await service.loadProductEdit({ action: "labelTemplates" }, controller.signal);
+        if (response.destroyed) return true;
+        ensureNomenclatureAccess();
+        if (result.action !== "labelTemplates") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует чтению шаблонов этикеток и ценников.");
+        response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="labelTemplates"`);
+        serveJson(response, 200, { items: result.items });
+      } finally { response.removeListener("close", abort); }
+      return true;
+    }
+
     if (url.pathname === "/api/nomenclature/lookup-by-part") {
       onlyMethod("GET");
       const query = parseLookupByPartRequest(url.searchParams);

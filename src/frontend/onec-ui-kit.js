@@ -5091,3 +5091,20 @@ export function syncDocPostingOverlay(containerEl, active, opts = {}) {
     _postingOverlayByHost.get(containerEl)?.close();
   }
 }
+
+/**
+ * Unified UI Kit rule: hide empty auxiliary subforms, tables, and picker baskets
+ * so they do not waste screen space when count === 0.
+ * Never hides a container if `hasTriggerInside === true` (so the add-button stays accessible).
+ */
+export function syncAutoHideEmptyContainer(containerEl, count, { hasTriggerInside = false, onToggle } = {}) {
+  if (!containerEl) return false;
+  containerEl.classList.add("dg-auto-hide-empty");
+  const isEmpty = !(Number(count) > 0);
+  const shouldHide = isEmpty && !hasTriggerInside;
+  const changed = containerEl.hidden !== shouldHide;
+  containerEl.hidden = shouldHide;
+  containerEl.dataset.dgEmpty = isEmpty ? "1" : "0";
+  if (changed && typeof onToggle === "function") onToggle(!shouldHide);
+  return !shouldHide;
+}

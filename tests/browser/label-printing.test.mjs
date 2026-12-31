@@ -27,12 +27,15 @@ test("label printing form opens in desktop workspace, picks goods, scans barcode
   const origin = `http://127.0.0.1:${server.address().port}`;
 
   const retailPriceId = randomUUID();
+  const tplLabelId = randomUUID();
+  const tplPriceTagId = randomUUID();
   const prodWithBc = randomUUID();
   const prodNoBc = randomUUID();
   const prodThird = randomUUID();
 
   let stockRequestsCount = 0;
   let lookupRequestsCount = 0;
+  let templateRequestsCount = 0;
   let stopWorker = false;
 
   const browser = await chromium.launch({ headless: true });
@@ -122,6 +125,32 @@ test("label printing form opens in desktop workspace, picks goods, scans barcode
           });
           if (!bcRes.ok) {
             console.error("MOCK WORKER barcode results failed:", bcRes.status, await bcRes.text());
+          }
+          continue;
+        }
+
+        if (job.options?.productEdit?.action === "labelTemplates") {
+          templateRequestsCount += 1;
+          const tplBody = {
+            requestId: job.id,
+            leaseId: job.leaseId,
+            status: "completed",
+            products: [],
+            hasMore: false,
+            productEdit: {
+              action: "labelTemplates",
+              items: [
+                { id: tplLabelId, name: "Этикетка 58×40", templateType: "Этикетка" },
+                { id: tplPriceTagId, name: "Ценник 58×40", templateType: "Ценник" },
+              ],
+            },
+          };
+          const tplRes = await fetch(`${origin}/api/integration/1c/nomenclature/stock-results`, {
+            method: "POST",
+            ...json(tplBody, nomWorkerHeader),
+          });
+          if (!tplRes.ok) {
+            console.error("MOCK WORKER labelTemplates failed:", tplRes.status, await tplRes.text());
           }
           continue;
         }
@@ -230,9 +259,26 @@ test("label printing form opens in desktop workspace, picks goods, scans barcode
       { timeout: 5_000 },
     );
 
+    // Empty basket must be hidden on open (UI Kit auto-hide empty rule)
+    assert.equal(
+      await page.locator("dialog.lp-picker-dialog .lp-basket").isVisible(),
+      false,
+      "Empty picker basket must be hidden until at least one product is added",
+    );
+    if (process.env.LABEL_PRINT_SCREENSHOT_DIR) {
+      await page.screenshot({ path: join(process.env.LABEL_PRINT_SCREENSHOT_DIR, "picker-empty.png") });
+    }
+
+    // Double-click one product -> basket appears, click "Очистить" -> basket hides again
+    await page.locator(`dialog.lp-picker-dialog .lp-picker__table tbody tr[data-product-id="${prodWithBc}"]`).dblclick();
+    await page.locator("dialog.lp-picker-dialog .lp-basket").waitFor({ state: "visible" });
+    await page.locator("dialog.lp-picker-dialog .lp-basket button", { hasText: "Очистить" }).click();
+    await page.locator("dialog.lp-picker-dialog .lp-basket").waitFor({ state: "hidden" });
+
     // Double-click two products to add to top basket
     await page.locator(`dialog.lp-picker-dialog .lp-picker__table tbody tr[data-product-id="${prodWithBc}"]`).dblclick();
     await page.locator(`dialog.lp-picker-dialog .lp-picker__table tbody tr[data-product-id="${prodNoBc}"]`).dblclick();
+    await page.locator("dialog.lp-picker-dialog .lp-basket").waitFor({ state: "visible" });
 
     const basketCount = await page.locator("dialog.lp-picker-dialog .lp-basket__table tbody tr[data-basket-key]").count();
     assert.equal(basketCount, 2);
@@ -275,13 +321,28 @@ test("label printing form opens in desktop workspace, picks goods, scans barcode
     const checkedAfterCheck = await page.locator("#label-printing-function .lp-check-input:checked").count();
     assert.equal(checkedAfterCheck, 2);
 
-    // Inline double-click edit of Template cell
+    // Double-click Template cell -> opens 1C UI Kit floating dropdown from /api/nomenclature/label-templates
     const tplCell = page.locator("#label-printing-function .lp-table tbody tr[data-row-uid]").first().locator('td[data-col-key="template"]');
     await tplCell.dblclick();
-    const tplInput = tplCell.locator("input.lp-cell-input");
-    await tplInput.fill("Этикетка 58×40");
-    await tplInput.press("Enter");
+    const tplMenu = page.locator(".lp-template-menu");
+    await tplMenu.waitFor({ state: "visible" });
+    await tplMenu.locator('button[role="option"]', { hasText: "Этикетка 58×40" }).waitFor({ state: "visible" });
+    assert.equal(templateRequestsCount, 1, "Must fetch label templates from 1C once");
+    if (process.env.LABEL_PRINT_SCREENSHOT_DIR) {
+      await page.screenshot({ path: join(process.env.LABEL_PRINT_SCREENSHOT_DIR, "template-dropdown.png") });
+    }
+    await tplMenu.locator('button[role="option"]', { hasText: "Этикетка 58×40" }).click();
+    await tplMenu.waitFor({ state: "hidden" });
     assert.equal((await tplCell.textContent()).trim(), "Этикетка 58×40");
+
+    // Re-opening template dropdown on second row uses client cache (0 extra 1C requests)
+    const secondTplCell = page.locator("#label-printing-function .lp-table tbody tr[data-row-uid]").nth(1).locator('td[data-col-key="template"]');
+    await secondTplCell.dblclick();
+    await page.locator(".lp-template-menu").waitFor({ state: "visible" });
+    assert.equal(templateRequestsCount, 1, "Second template open must use cached 1C templates");
+    await page.locator(".lp-template-menu").locator('button[role="option"]', { hasText: "Ценник 58×40" }).click();
+    await page.locator(".lp-template-menu").waitFor({ state: "hidden" });
+    assert.equal((await secondTplCell.textContent()).trim(), "Ценник 58×40");
 
     // Test "Печать" warning for item without barcode (1C extension АС_Печать)
     await page.click("#lp-print-btn");

@@ -11197,3 +11197,8 @@ dialog.dg-repl-picker-dialog::backdrop {
     opacity: 0.55;
   }
 }
+
+/* Unified UI Kit: auto-hidden empty subforms, tables, and picker baskets */
+.dg-auto-hide-empty[hidden] {
+  display: none !important;
+}

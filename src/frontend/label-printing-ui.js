@@ -34,11 +34,13 @@ import {
   node,
   openColumnOrderDialog,
   playScanErrorSound,
+  positionFloatingDropdown,
   qtyFmt,
   saveDgStretch,
   saveDgWidths,
   stepPcRowCellEditor,
   svgIcon,
+  syncAutoHideEmptyContainer,
 } from "./onec-ui-kit.js?v=dg-kit-29";
 import { createHidBarcodeScanner, normalizeScannedBarcode } from "./hid-barcode-scanner.js";
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
@@ -51,13 +53,6 @@ const FORM_KEY = "autoservice.labelPrintCols.v1";
 const TABLE_ID = "label-printing-goods";
 const SCAN_DEDUP_MS = 300; // Matches 1C extension АС_ЭтоПовторноеОповещениеДобавленияПоШтрихкоду (0.3s)
 const BARCODE_POLL_DELAYS_MS = [150, 250, 400, 650];
-
-const DEFAULT_TEMPLATES = [
-  "Этикетка 58×40",
-  "Этикетка 43×25",
-  "Ценник 58×40",
-  "Ценник 75×50",
-];
 
 const ALL_COLUMNS = [
   { key: "selected", label: "Выбран", defaultWidth: 66, minWidth: 48, defaultVisible: true, defaultStretch: false, align: "center", sortable: false },
@@ -318,8 +313,9 @@ function createNomenclaturePickerModal({ onTransfer, onBarcodeRequest }) {
 
   const body = node("div", undefined, "lp-picker__body");
 
-  // --- 1. Top basket ---
-  const basketWrap = node("div", undefined, "lp-basket");
+  // --- 1. Top basket (auto-hidden via UI Kit rule when empty) ---
+  const basketWrap = node("div", undefined, "lp-basket dg-auto-hide-empty");
+  basketWrap.hidden = true;
   const basketScroll = node("div", undefined, "lp-basket__scroll");
   const basketTable = node("table", undefined, "lp-basket__table");
   basketTable.innerHTML = `
@@ -605,6 +601,19 @@ function createNomenclaturePickerModal({ onTransfer, onBarcodeRequest }) {
   };
 
   const renderBasket = () => {
+    const visible = syncAutoHideEmptyContainer(basketWrap, basketItems.length, { hasTriggerInside: false });
+    if (!visible) {
+      basketCollapsed = false;
+      basketWrap.classList.remove("is-collapsed");
+      toggleBasketBtn.textContent = "свернуть";
+      basketTbody.replaceChildren();
+      transferBtn.disabled = true;
+      clearBasketBtn.disabled = true;
+      showInListBtn.disabled = true;
+      basketSummary.textContent = "0 на сумму 0,00";
+      return;
+    }
+
     basketTbody.replaceChildren();
     let totalQty = 0;
     let totalSum = 0;
@@ -653,19 +662,9 @@ function createNomenclaturePickerModal({ onTransfer, onBarcodeRequest }) {
       basketTbody.append(tr);
     }
 
-    if (!basketItems.length) {
-      const tr = document.createElement("tr");
-      const td = node("td", "Двойным кликом по товару ниже добавьте позиции в подбор", "lp-cell-missing");
-      td.colSpan = 6;
-      td.style.textAlign = "center";
-      td.style.padding = "24px 10px";
-      tr.append(td);
-      basketTbody.append(tr);
-    }
-
-    transferBtn.disabled = basketItems.length === 0;
-    clearBasketBtn.disabled = basketItems.length === 0;
-    showInListBtn.disabled = basketItems.length === 0;
+    transferBtn.disabled = false;
+    clearBasketBtn.disabled = false;
+    showInListBtn.disabled = false;
     basketSummary.textContent = `${qtyFmt.format(totalQty)} на сумму ${money.format(totalSum)}`;
   };
 
@@ -1159,6 +1158,41 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
   let lastScanCode = "";
   let lastScanAt = 0;
   let activeLookupController = null;
+  let cachedTemplates = null;
+  let templatesPromise = null;
+
+  const loadLabelTemplatesOnce = async ({ force = false } = {}) => {
+    if (!force && Array.isArray(cachedTemplates)) return cachedTemplates;
+    if (force) {
+      cachedTemplates = null;
+      templatesPromise = null;
+    }
+    if (!templatesPromise) {
+      templatesPromise = (async () => {
+        const res = await fetch("/api/nomenclature/label-templates", {
+          cache: "no-store",
+          signal: AbortSignal.timeout(25_000),
+        });
+        const payload = await res.json().catch(() => null);
+        if (!res.ok) {
+          const msg = payload?.message || `HTTP ${res.status}`;
+          throw new Error(
+            /неизвестн.*действие/iu.test(msg)
+              ? "Обновите расширение 1С (АС_Автосервис.cfe) для загрузки шаблонов печати."
+              : msg,
+          );
+        }
+        const items = Array.isArray(payload?.items)
+          ? payload.items.filter((x) => x && typeof x.id === "string" && x.id && typeof x.name === "string" && x.name.trim())
+          : [];
+        cachedTemplates = items;
+        return items;
+      })().finally(() => {
+        templatesPromise = null;
+      });
+    }
+    return templatesPromise;
+  };
 
   const ctxMenu = createContextMenu();
   document.body.append(ctxMenu.el);
@@ -1259,6 +1293,18 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
         label: "Изменить форму",
         icon: ICONS.columns,
         onClick: () => openColumnsDialog(),
+      },
+      {
+        label: "Обновить шаблоны из 1С",
+        icon: ICONS.refresh,
+        onClick: async () => {
+          try {
+            const list = await loadLabelTemplatesOnce({ force: true });
+            showBanner(`Загружено шаблонов печати из 1С: ${list.length}`, "info", 2800);
+          } catch (err) {
+            showBanner(err instanceof Error ? err.message : "Не удалось загрузить шаблоны из 1С.", "error");
+          }
+        },
       },
       {
         label: "Очистить таблицу",
@@ -1601,6 +1647,7 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
           unit: extractProductUnit(item),
           barcode: bc,
           price: priceVal,
+          templateId: typeof item.templateId === "string" ? item.templateId : "",
           template: typeof item.template === "string" ? item.template : "",
           quantity: qtyAdd,
           party: typeof item.party === "string" ? item.party : "",
@@ -1699,8 +1746,162 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
     uncheckAllBtn.disabled = rows.length === 0;
   };
 
+  const openTemplatePicker = (td, targetRows) => {
+    const listRows = Array.isArray(targetRows) ? targetRows.filter(Boolean) : [targetRows].filter(Boolean);
+    if (!td || !listRows.length) return;
+    if (td.classList.contains("dg-cell-editing")) return;
+
+    const primaryRow = listRows[0];
+    td.classList.add("dg-cell-editing");
+
+    const menu = node("div", undefined, "dg-dropdown__menu dg-select-menu lp-template-menu");
+    menu.setAttribute("role", "listbox");
+    menu.setAttribute("aria-label", "Шаблон печати из 1С");
+
+    let finished = false;
+    const cleanup = () => {
+      if (finished) return;
+      finished = true;
+      td.classList.remove("dg-cell-editing");
+      document.removeEventListener("pointerdown", onOutside, true);
+      document.removeEventListener("keydown", onKey, true);
+      menu.remove();
+    };
+
+    const applyChoice = (opt, stepDir = 0) => {
+      for (const r of listRows) {
+        r.templateId = opt ? opt.id : "";
+        r.template = opt ? opt.name : "";
+      }
+      cleanup();
+      renderTable();
+      if (stepDir !== 0 && listRows.length === 1) {
+        const tr = tbody.querySelector(`tr[data-row-uid="${CSS.escape(primaryRow.uid)}"]`);
+        if (tr) stepPcRowCellEditor(tr, "template", stepDir);
+      }
+    };
+
+    const onOutside = (event) => {
+      if (menu.contains(event.target) || td.contains(event.target)) return;
+      cleanup();
+    };
+
+    const onKey = (event) => {
+      const opts = [...menu.querySelectorAll('button[role="option"]')];
+      const idx = opts.indexOf(document.activeElement);
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        cleanup();
+      } else if (event.key === "Tab") {
+        event.preventDefault();
+        event.stopPropagation();
+        const dir = event.shiftKey ? -1 : 1;
+        cleanup();
+        if (listRows.length === 1) {
+          const tr = tbody.querySelector(`tr[data-row-uid="${CSS.escape(primaryRow.uid)}"]`);
+          if (tr) stepPcRowCellEditor(tr, "template", dir);
+        }
+      } else if (event.key === "ArrowDown" && opts.length) {
+        event.preventDefault();
+        opts[(idx + 1 + opts.length) % opts.length].focus();
+      } else if (event.key === "ArrowUp" && opts.length) {
+        event.preventDefault();
+        opts[(idx - 1 + opts.length) % opts.length].focus();
+      }
+    };
+
+    const anchorWidth = Math.round(td.getBoundingClientRect().width) || 180;
+    const positionMenu = () => {
+      positionFloatingDropdown(menu, td, {
+        minWidth: Math.max(220, anchorWidth),
+        maxWidth: Math.max(360, anchorWidth),
+        preferredMaxHeight: 320,
+      });
+    };
+
+    const renderOptions = (items, errorText = "") => {
+      if (finished) return;
+      menu.replaceChildren();
+      if (errorText) {
+        const errDiv = node("div", errorText, "dg-select-menu__empty lp-template-menu__error");
+        menu.append(errDiv);
+        positionMenu();
+        return;
+      }
+      if (!items.length) {
+        menu.append(node("div", "В 1С не найдено шаблонов этикеток и ценников.", "dg-select-menu__empty"));
+        positionMenu();
+        return;
+      }
+
+      let activeBtn = null;
+      const curId = primaryRow.templateId || "";
+      const curName = (primaryRow.template || "").trim();
+
+      for (const opt of items) {
+        const isSelected = curId ? opt.id === curId : (curName && opt.name === curName);
+        const btn = node("button", undefined, `dg-ctx-menu__item dg-select-menu__opt${isSelected ? " is-current is-selected" : ""}`);
+        btn.type = "button";
+        btn.setAttribute("role", "option");
+        btn.setAttribute("aria-selected", String(Boolean(isSelected)));
+        btn.dataset.templateId = opt.id;
+        btn.append(
+          node("span", isSelected ? "✓" : "", "dg-select-menu__check"),
+          node("span", opt.name, "lp-template-menu__name"),
+        );
+        if (opt.templateType) {
+          btn.append(node("span", opt.templateType, "lp-template-menu__type"));
+        }
+        btn.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          applyChoice(opt, 0);
+        });
+        if (isSelected) activeBtn = btn;
+        menu.append(btn);
+      }
+
+      if (curId || curName) {
+        const divider = node("div", undefined, "dg-ctx-menu__divider");
+        const clearBtn = node("button", undefined, "dg-ctx-menu__item dg-select-menu__opt lp-template-menu__clear");
+        clearBtn.type = "button";
+        clearBtn.setAttribute("role", "option");
+        clearBtn.setAttribute("aria-selected", "false");
+        clearBtn.append(node("span", "", "dg-select-menu__check"), node("span", "Очистить шаблон"));
+        clearBtn.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          applyChoice(null, 0);
+        });
+        menu.append(divider, clearBtn);
+      }
+
+      positionMenu();
+      queueMicrotask(() => (activeBtn || menu.querySelector('button[role="option"]'))?.focus());
+    };
+
+    document.body.append(menu);
+    document.addEventListener("pointerdown", onOutside, true);
+    document.addEventListener("keydown", onKey, true);
+
+    if (Array.isArray(cachedTemplates)) {
+      renderOptions(cachedTemplates);
+    } else {
+      menu.append(node("div", "Загрузка шаблонов из 1С…", "dg-select-menu__empty"));
+      positionMenu();
+      void loadLabelTemplatesOnce()
+        .then((items) => renderOptions(items))
+        .catch((err) => renderOptions([], err instanceof Error ? err.message : "Не удалось загрузить шаблоны из 1С."));
+    }
+  };
+
   const startInlineEdit = (td, row, colKey) => {
     if (!td || !row || !EDITABLE_KEYS.has(colKey)) return;
+    if (colKey === "template") {
+      openTemplatePicker(td, [row]);
+      return;
+    }
     if (td.classList.contains("dg-cell-editing")) return;
 
     const prevContent = td.textContent;
@@ -1720,21 +1921,6 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
     } else {
       input.type = "text";
       input.value = String(row[colKey] ?? "");
-      if (colKey === "template") {
-        const listId = "lp-template-datalist";
-        let dl = document.getElementById(listId);
-        if (!dl) {
-          dl = document.createElement("datalist");
-          dl.id = listId;
-          for (const tpl of DEFAULT_TEMPLATES) {
-            const opt = document.createElement("option");
-            opt.value = tpl;
-            dl.append(opt);
-          }
-          document.body.append(dl);
-        }
-        input.setAttribute("list", listId);
-      }
     }
 
     td.replaceChildren(input);
@@ -2094,6 +2280,15 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
     }
 
     items.push(
+      {
+        label: selectedUids.size > 1 ? `Установить шаблон печати (${selectedUids.size})…` : "Выбрать шаблон печати…",
+        icon: ICONS.priceTag,
+        onClick: () => {
+          const targetCell = tr.querySelector('td[data-col-key="template"]') || tr.firstElementChild;
+          const selectedRows = rows.filter((r) => selectedUids.has(r.uid));
+          openTemplatePicker(targetCell, selectedRows.length ? selectedRows : [row]);
+        },
+      },
       {
         label: "Переместить вверх",
         icon: ICONS.arrowUp,

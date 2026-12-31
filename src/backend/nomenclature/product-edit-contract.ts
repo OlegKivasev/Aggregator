@@ -176,6 +176,12 @@ export interface ReferenceOption {
   name: string;
 }
 
+export interface LabelTemplateOption {
+  id: string;
+  name: string;
+  templateType?: string;
+}
+
 export interface BrandOption extends ReferenceOption {
   synonyms?: string;
   normalizeName?: boolean;
@@ -205,6 +211,7 @@ export type ProductEditRequest =
   | { action: "createBrand"; name: string; synonyms: string; normalizeName: boolean; actionId: string }
   | { action: "updateBrand"; brandId: string; name: string; synonyms: string; normalizeName: boolean; actionId: string }
   | { action: "categories" }
+  | { action: "labelTemplates" }
   | { action: "categoryRules" }
   | { action: "saveCategoryRules"; rules: CategoryRuleInput[]; actionId: string }
   | { action: "resetCategoryRules"; actionId: string }
@@ -536,6 +543,7 @@ export type ProductEditResult =
     updatedProductsCount?: number;
   }
   | { action: "categories"; items: ReferenceOption[] }
+  | { action: "labelTemplates"; items: LabelTemplateOption[] }
   | { action: "categoryRules"; rules: CategoryRule[] }
   | { action: "saveCategoryRules"; ok: boolean; error?: string; rules?: CategoryRule[] }
   | { action: "resetCategoryRules"; ok: boolean; error?: string; rules?: CategoryRule[]; missingCount?: number }
@@ -1561,6 +1569,22 @@ function parseReferenceList(value: unknown, limit: number): ReferenceOption[] {
   });
 }
 
+function parseLabelTemplateList(value: unknown, limit: number): LabelTemplateOption[] {
+  if (!Array.isArray(value) || value.length > limit) return invalid();
+  const seen = new Set<string>();
+  return value.map((item) => {
+    const row = objectFields(item, ["id", "name", "templateType"]);
+    const id = parseUuid(row.id);
+    const name = text(row.name, 150, false);
+    const templateType = row.templateType === undefined || row.templateType === null
+      ? ""
+      : text(row.templateType, 60, true);
+    if (seen.has(id)) return invalid();
+    seen.add(id);
+    return templateType ? { id, name, templateType } : { id, name };
+  });
+}
+
 function parseReplacementRow(value: unknown): ReplacementItem {
   const row = objectFields(value, ["id", "name", "article", "brand", "automatic"]);
   const id = parseUuid(row.id);
@@ -2172,7 +2196,7 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
     }
     return { action: "saveCategoryRules", ok: true, rules };
   }
-  if (action === "brands" || action === "categories") {
+  if (action === "brands" || action === "categories" || action === "labelTemplates") {
     if (fields.productId !== undefined || fields.ok !== undefined || fields.error !== undefined
       || fields.name !== undefined || fields.article !== undefined || fields.brand !== undefined
       || fields.brandId !== undefined || fields.category !== undefined || fields.categoryId !== undefined
@@ -2181,9 +2205,9 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
       || fields.previousName !== undefined || fields.updatedProductsCount !== undefined) {
       return invalid();
     }
-    return action === "brands"
-      ? { action: "brands", items: parseBrandList(fields.items, brandSearchMaxResults) }
-      : { action: "categories", items: parseReferenceList(fields.items, categoriesMaxResults) };
+    if (action === "brands") return { action: "brands", items: parseBrandList(fields.items, brandSearchMaxResults) };
+    if (action === "labelTemplates") return { action: "labelTemplates", items: parseLabelTemplateList(fields.items, categoriesMaxResults) };
+    return { action: "categories", items: parseReferenceList(fields.items, categoriesMaxResults) };
   }
   if (action === "getBrand") {
     if (fields.items !== undefined || fields.productId !== undefined || fields.name !== undefined
