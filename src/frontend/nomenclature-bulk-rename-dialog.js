@@ -1,7 +1,7 @@
 import { createCartToast } from "./cart-toast.js";
 import { allCompactArticleKeys } from "./article-variants.js";
 import { matchCategoryByName } from "./category-rules.js";
-import { createSearchableCombobox } from "./onec-ui-kit.js?v=dg-kit-29";
+import { createSearchableCombobox, showDocPostingOverlay } from "./onec-ui-kit.js?v=dg-kit-31";
 
 export const maxBulkRenameItems = 100;
 
@@ -658,6 +658,10 @@ export function createNomenclatureBulkRenameDialog({ onUpdated } = {}) {
     }
     setBusy(true);
     setStatus(`Переименовываем товары в 1С (${toApply.length})…`);
+    const postingOverlay = showDocPostingOverlay(dialog, {
+      title: "Переименование номенклатуры",
+      subtitle: `Запись изменений (${toApply.length}) в 1С…`,
+    });
     try {
       const response = await fetch("/api/nomenclature/products/bulk-rename", {
         method: "POST",
@@ -681,6 +685,7 @@ export function createNomenclatureBulkRenameDialog({ onUpdated } = {}) {
         setStatus(`Обновлено: ${updatedCount}, категорий: ${categoryUpdatedCount}, ошибок: ${failedCount}. ${details}`, "error");
         onUpdated?.(updatedCount);
       } else {
+        postingOverlay.close();
         dialog.close();
         const msg = updatedCount > 0
           ? `Переименовано: ${updatedCount.toLocaleString("ru-RU")}${categoryUpdatedCount > 0 ? ` (категорий обновлено: ${categoryUpdatedCount.toLocaleString("ru-RU")})` : ""}.`
@@ -693,6 +698,7 @@ export function createNomenclatureBulkRenameDialog({ onUpdated } = {}) {
         ? "1С не ответила вовремя. Проверьте товары в 1С перед повтором."
         : error instanceof Error ? error.message : "Не удалось переименовать выбранные товары.", "error");
     } finally {
+      postingOverlay.close();
       setBusy(false);
     }
   });

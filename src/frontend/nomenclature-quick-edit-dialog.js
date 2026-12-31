@@ -1,7 +1,7 @@
 import { createCartToast } from "./cart-toast.js";
 import { createInlineBrandCreator, replaceBrandSuffix } from "./brand-creator.js?v=brand-edit-1";
 import { matchCategoryByName } from "./category-rules.js?v=auto-cat-1";
-import { createSearchableCombobox } from "./onec-ui-kit.js";
+import { createSearchableCombobox, showDocPostingOverlay } from "./onec-ui-kit.js?v=dg-kit-31";
 
 let cachedCategories = null;
 let cachedCategoryRules = null;
@@ -400,6 +400,10 @@ function createQuickEditDialog() {
     setBusy(true);
     statusEl.textContent = isServiceMode ? "Сохраняем услугу в 1С…" : "Проверяем категорию и сохраняем в 1С…";
     delete statusEl.dataset.tone;
+    const postingOverlay = showDocPostingOverlay(dialog, {
+      title: isServiceMode ? "Запись услуги" : "Запись номенклатуры",
+      subtitle: "Сохранение изменений в 1С…",
+    });
     try {
       if (!isServiceMode && !userPickedCategoryManually) {
         if (!rulesLoaded) {
@@ -449,6 +453,7 @@ function createQuickEditDialog() {
         ...(isServiceMode ? { normalizeServiceName: payload?.normalizeServiceName ?? normalizeServiceCheckbox.checked } : {}),
         source: "quick-edit",
       };
+      postingOverlay.close();
       setBusy(false);
       if (dialog.open) dialog.close();
       showToast(
@@ -463,6 +468,7 @@ function createQuickEditDialog() {
       document.dispatchEvent(new CustomEvent("aggregator-nomenclature-updated", { detail: updated }));
       document.dispatchEvent(new CustomEvent("aggregator-replacements-changed", { detail: updated }));
     } catch (error) {
+      postingOverlay.close();
       setBusy(false);
       statusEl.textContent = error instanceof Error ? error.message : "Не удалось сохранить изменения в 1С.";
       statusEl.dataset.tone = "error";

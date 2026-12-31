@@ -39,6 +39,7 @@ import {
   qtyFmt,
   saveDgStretch,
   saveDgWidths,
+  showDocPostingOverlay,
   stepPcRowCellEditor,
   svgIcon,
   syncAutoHideEmptyContainer,
@@ -1678,6 +1679,10 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
       cancelBtn.disabled = true;
       const prevLabel = assignBtn.textContent;
       assignBtn.textContent = "Установка…";
+      const postingOverlay = showDocPostingOverlay(dialog, {
+        title: "Установка штрихкодов",
+        subtitle: `Генерация и запись EAN-13 (${assignableIds.length}) в 1С…`,
+      });
       try {
         const res = await fetch("/api/nomenclature/label-barcodes", {
           method: "POST",
@@ -1706,8 +1711,10 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
         if (assignedCount > 0) {
           showBanner(`Установлены штрихкоды EAN-13 в 1С для позиций: ${assignedCount}`, "info", 4000);
         }
+        postingOverlay.close();
         finish("assigned");
       } catch (err) {
+        postingOverlay.close();
         errEl.textContent = err instanceof Error ? err.message : "Ошибка установки штрихкодов в 1С.";
         errEl.hidden = false;
         assignBtn.disabled = false;

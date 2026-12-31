@@ -323,6 +323,34 @@ test("F2 quick edit updates product and service immediately without form refresh
     );
     assert.equal(stockFetches, stockFetchesBeforeF2, "F2 quick edit in Nomenclature should update row in-place without reloading stock");
 
+    // 1b. Open PC Product Card and verify unified blur overlay ("Запись номенклатуры") shows on Записать
+    await nomRow.dblclick();
+    const pcCardShell = page.locator("dialog.product-card.product-card--pc-ui[open] .dg-prod-card-shell");
+    await pcCardShell.waitFor({ state: "visible", timeout: 10_000 });
+    const cardNameInput = pcCardShell.locator("#dg-prod-name-input");
+    await cardNameInput.fill("Фильтр масляный КАРТОЧКА | MAHLE");
+    let releasePatch;
+    const patchGate = new Promise((resolve) => { releasePatch = resolve; });
+    await page.route(`**/api/nomenclature/products/${goodsId}`, async (route) => {
+      if (route.request().method() === "PATCH") {
+        await patchGate;
+      }
+      await route.continue();
+    });
+    const saveClickPromise = pcCardShell.locator(".dg-prod-save").click();
+    const saveOverlay = pcCardShell.locator(".dg-posting-overlay");
+    await saveOverlay.waitFor({ state: "visible", timeout: 5_000 });
+    assert.equal(await pcCardShell.evaluate((el) => el.classList.contains("dg-posting-host")), true, "Product card shell must receive .dg-posting-host blur during save");
+    assert.match(await saveOverlay.textContent(), /Запись номенклатуры/);
+    if (process.env.SAVE_OVERLAY_SCREENSHOT_PATH) {
+      await page.screenshot({ path: process.env.SAVE_OVERLAY_SCREENSHOT_PATH });
+    }
+    releasePatch();
+    await saveClickPromise;
+    await saveOverlay.waitFor({ state: "hidden", timeout: 8_000 });
+    await page.unroute(`**/api/nomenclature/products/${goodsId}`);
+    await pcCardShell.locator("#dg-prod-card-close").click();
+
     // 2. Open Repairs -> open repair order ЗН-000123
     await page.evaluate(() => {
       document.dispatchEvent(new CustomEvent("dw-open-function", { detail: { key: "repairs" } }));

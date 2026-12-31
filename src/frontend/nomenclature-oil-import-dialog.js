@@ -1,5 +1,6 @@
 import { createCartToast } from "./cart-toast.js";
 import { buildOilSpecRowBadges, emptyOilSpecs, hasAnyOilSpecs } from "./oil-specs.js?v=oil-5";
+import { showDocPostingOverlay } from "./onec-ui-kit.js?v=dg-kit-31";
 
 export const maxBulkOilSpecsItems = 100;
 
@@ -626,6 +627,10 @@ export function createNomenclatureOilImportDialog({ onApplied } = {}) {
       previewStatus.textContent = `Записываем допуски в 1С (${toApply.length})…`;
       previewStatus.classList.remove("is-error");
     }
+    const postingOverlay = showDocPostingOverlay(dialog, {
+      title: "Сохранение допусков масел",
+      subtitle: `Запись допусков (${toApply.length}) в 1С…`,
+    });
     try {
       const response = await fetch("/api/nomenclature/oil-specs/bulk-apply", {
         method: "POST",
@@ -677,6 +682,7 @@ export function createNomenclatureOilImportDialog({ onApplied } = {}) {
         previewStatus.classList.add("is-error");
       }
     } finally {
+      postingOverlay.close();
       if (activeController === ctrl) activeController = null;
       setBusy(false);
     }

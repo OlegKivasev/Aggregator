@@ -1839,14 +1839,12 @@ export function createSupplierOrderTab({
     saving = true;
     syncActionButtons();
     const creatingNewWorkOrder = Boolean(model.newWorkOrder && !model.customerOrderId);
-    const postingOverlay = post
-      ? showDocPostingOverlay(form, {
-        title: "Проведение заказа поставщику",
-        subtitle: creatingNewWorkOrder
-          ? "Создание заказ-наряда и проведение в 1С…"
-          : "Проведение документа в 1С…",
-      })
-      : null;
+    const postingOverlay = showDocPostingOverlay(form, {
+      title: post ? "Проведение заказа поставщику" : "Запись заказа поставщику",
+      subtitle: creatingNewWorkOrder
+        ? (post ? "Создание заказ-наряда и проведение в 1С…" : "Создание заказ-наряда и запись в 1С…")
+        : (post ? "Проведение документа в 1С…" : "Сохранение документа в 1С…"),
+    });
     setFeedback(
       creatingNewWorkOrder
         ? (post ? "Создаём новый заказ-наряд и проводим заказ поставщику в 1С…" : "Создаём новый заказ-наряд и записываем заказ поставщику в 1С…")

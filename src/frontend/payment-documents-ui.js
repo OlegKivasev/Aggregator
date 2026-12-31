@@ -497,12 +497,12 @@ function createPaymentTabController({ key, kind, initialPayload, onReturnToSourc
       if (r?.orderId) prevAffectedOrderIds.add(String(r.orderId));
     }
     render();
-    const postingOverlay = post
-      ? showDocPostingOverlay(root, {
-        title: model.kind === "cashReceipt" ? "Проведение поступления в кассу" : "Проведение поступления на счёт",
-        subtitle: "Проведение платежа в 1С…",
-      })
-      : null;
+    const postingOverlay = showDocPostingOverlay(root, {
+      title: post
+        ? (model.kind === "cashReceipt" ? "Проведение поступления в кассу" : "Проведение поступления на счёт")
+        : (model.kind === "cashReceipt" ? "Запись поступления в кассу" : "Запись поступления на счёт"),
+      subtitle: post ? "Проведение платежа в 1С…" : "Сохранение документа в 1С…",
+    });
     try {
       const wasNew = !documentId;
       const payload = await paymentApi({

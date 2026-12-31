@@ -17,6 +17,7 @@ import {
   attachPcListKeyboardNav,
   attachPcSelectAllShortcut,
   applyPcRowSelectionClick,
+  showDocPostingOverlay,
   syncTableEmptyState,
 } from "./onec-ui-kit.js?v=dg-kit-31";
 
@@ -3433,6 +3434,12 @@ export function bootstrapInventory(section) {
       saveBtn.disabled = true;
       saveCloseBtn.disabled = true;
       if (!isAuto) showToast("Запись инвентаризации в 1С…", "info", 0);
+      const postingOverlay = !isAuto
+        ? showDocPostingOverlay(root, {
+          title: "Запись инвентаризации",
+          subtitle: "Сохранение документа в 1С…",
+        })
+        : null;
       try {
         const res = await invApi({
           operation: "save",
@@ -3492,6 +3499,7 @@ export function bootstrapInventory(section) {
         );
         void loadList(false);
         if (closeAfter) {
+          postingOverlay?.close();
           void closeTab(key);
         }
         return true;
@@ -3503,6 +3511,7 @@ export function bootstrapInventory(section) {
         );
         return false;
       } finally {
+        postingOverlay?.close();
         saving = false;
         saveBtn.disabled = false;
         saveCloseBtn.disabled = false;

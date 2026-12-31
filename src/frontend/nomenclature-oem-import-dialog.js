@@ -7,8 +7,9 @@ import {
   createFormCloseButton,
   createUiKitSelect,
   positionFloatingDropdown,
+  showDocPostingOverlay,
   svgIcon,
-} from "./onec-ui-kit.js?v=dg-kit-29";
+} from "./onec-ui-kit.js?v=dg-kit-31";
 
 export const maxBulkOemProducts = 200;
 export const maxBulkOemEntriesPerProduct = 500;
@@ -1268,6 +1269,10 @@ export function createNomenclatureOemImportDialog({ onApplied } = {}) {
     activeController = new AbortController();
     setBusy(true);
     setFeedback(resolveStatus, "Записываем OEM-артикулы в 1С…", "");
+    const postingOverlay = showDocPostingOverlay(dialog, {
+      title: "Сохранение OEM-артикулов",
+      subtitle: `Запись OEM-номеров (${itemsPayload.length}) в 1С…`,
+    });
 
     try {
       const response = await fetch("/api/nomenclature/oem/bulk-apply", {
@@ -1288,6 +1293,7 @@ export function createNomenclatureOemImportDialog({ onApplied } = {}) {
       if (error?.name === "AbortError") return;
       setFeedback(resolveStatus, error instanceof Error ? error.message : "Ошибка записи OEM в 1С.", "error");
     } finally {
+      postingOverlay.close();
       activeController = null;
       setBusy(false);
     }

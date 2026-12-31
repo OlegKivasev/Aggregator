@@ -3,7 +3,7 @@ import { createInlineBrandCreator } from "./brand-creator.js?v=brand-edit-1";
 import { matchCategoryByName } from "./category-rules.js?v=auto-cat-1";
 import { canUseMiniPricing, createMiniPricingPanel } from "./mini-pricing.js";
 import { createOilSpecsEditor, isOilCategoryName } from "./oil-specs.js?v=oil-5";
-import { createSearchableCombobox } from "./onec-ui-kit.js?v=dg-kit-29";
+import { createSearchableCombobox, showDocPostingOverlay } from "./onec-ui-kit.js?v=dg-kit-31";
 
 const el = (tag, text, className) => {
   const node = document.createElement(tag);
@@ -415,6 +415,10 @@ export function openCreateNomenclatureDialog({
     cancelBtn.disabled = true;
     submitBtn.textContent = "Создаём в 1С…";
     showFeedback("");
+    const postingOverlay = showDocPostingOverlay(dialog, {
+      title: "Создание номенклатуры",
+      subtitle: "Запись новой карточки в 1С…",
+    });
 
     const endpoint = apiBase === "/api/nomenclature"
       ? "/api/nomenclature/products"
@@ -456,12 +460,14 @@ export function openCreateNomenclatureDialog({
       if (!response.ok || !payload?.ok || !payload?.product) {
         throw new Error(payload?.message || "Не удалось создать номенклатуру в 1С.");
       }
+      postingOverlay.close();
       dialog.close();
       onCreated?.(payload.product, payload);
     } catch (error) {
       if (error?.name === "AbortError" || controller.signal.aborted) return;
       showFeedback(error instanceof Error ? error.message : "Не удалось создать номенклатуру.", true);
     } finally {
+      postingOverlay.close();
       submitting = false;
       submitBtn.disabled = false;
       cancelBtn.disabled = false;

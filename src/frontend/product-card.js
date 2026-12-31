@@ -39,7 +39,7 @@ import {
   resolveCardPrices,
   saveProductCardPricePref,
 } from "./product-card-shared.js?v=pcard-redesign-4";
-import { renderProductCardPc } from "./product-card-pc-ui.js?v=pc-card-9";
+import { renderProductCardPc } from "./product-card-pc-ui.js?v=pc-card-10";
 import { openReplacementPickerDialog } from "./nomenclature-replacement-picker-dialog.js?v=repl-picker-2";
 
 let cachedCategories = null;
@@ -3669,7 +3669,7 @@ function createView() {
     }
     if (closingForMinimize) {
       closingForMinimize = false;
-      openingTrigger?.focus({ preventScroll: true });
+      openingTrigger?.focus?.({ preventScroll: true });
       openingTrigger = undefined;
       flushDirtyList();
       notifyCardsChange();
@@ -3678,7 +3678,7 @@ function createView() {
     stop();
     current = undefined;
     content.replaceChildren();
-    openingTrigger?.focus({ preventScroll: true });
+    openingTrigger?.focus?.({ preventScroll: true });
     openingTrigger = undefined;
     flushDirtyList();
     notifyCardsChange();

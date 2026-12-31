@@ -32,6 +32,7 @@ import {
   createCollapsibleFilterRail,
   attachPcListKeyboardNav,
   copyText,
+  showDocPostingOverlay,
   syncTableEmptyState,
 } from "./onec-ui-kit.js?v=dg-kit-31";
 import {
@@ -2195,6 +2196,10 @@ export function renderProductCardPc({
     if (saveAndCloseBtn) saveAndCloseBtn.disabled = true;
     paintReplTable();
     showMainBanner("Сохраняем изменения в 1С…", "loading");
+    const postingOverlay = showDocPostingOverlay(shell, {
+      title: "Запись номенклатуры",
+      subtitle: "Сохранение изменений в 1С…",
+    });
     let replUpdated = false;
     let lastReplPayload = null;
     let renamedReplacementsCount = 0;
@@ -2202,6 +2207,9 @@ export function renderProductCardPc({
 
     try {
       // 1. Apply staged replacement removals
+      if (stagedReplRemovals.size > 0 || stagedReplAdds.size > 0) {
+        postingOverlay.update({ subtitle: "Обновление взаимозаменяемых товаров в 1С…" });
+      }
       for (const [targetId, entry] of [...stagedReplRemovals.entries()]) {
         const suffix = entry.removeFromAll ? "?scope=all" : "";
         const payload = await read(
@@ -2247,6 +2255,7 @@ export function renderProductCardPc({
 
       // 3. Apply main product field edits (only when main fields actually changed)
       if (canEdit && mainChanged) {
+        postingOverlay.update({ subtitle: "Запись реквизитов номенклатуры в 1С…" });
         const name = nameInput.value.trim();
         const article = articleInput.value.trim();
         const printName = printNameInput ? printNameInput.value.trim() : initial.printName;
@@ -2323,6 +2332,7 @@ export function renderProductCardPc({
 
       // 4. Apply staged purchase price edit
       if (canEditPurchasePrice && stagedPurchasePrice !== null) {
+        postingOverlay.update({ subtitle: "Проведение установки закупочной цены в 1С…" });
         const priceToSave = stagedPurchasePrice;
         const response = await fetch(`/api/nomenclature/products/${encodeURIComponent(productId)}/purchase-price`, {
           method: "POST",
@@ -2357,6 +2367,7 @@ export function renderProductCardPc({
       syncDirtyState();
 
       if (closeAfter) {
+        postingOverlay.close();
         requestCloseDialog();
         return true;
       }
@@ -2376,6 +2387,7 @@ export function renderProductCardPc({
       }
       return false;
     } finally {
+      postingOverlay.close();
       saving = false;
       if (saveBtn) saveBtn.disabled = false;
       if (saveAndCloseBtn) saveAndCloseBtn.disabled = false;

@@ -4,6 +4,7 @@ import {
   createMoreMenuButton,
   createToolbarSearch,
   dgConfirmDialog,
+  showDocPostingOverlay,
   svgIcon,
   syncTableEmptyState,
 } from "./onec-ui-kit.js?v=dg-kit-31";
@@ -768,6 +769,10 @@ export function mountSearchSynonymsEditor(host) {
 
     setEditorBusy(true);
     setBanner(`Синхронизируем изменения в 1С (${totalChanges})…`, "loading");
+    const postingOverlay = showDocPostingOverlay(host, {
+      title: "Сохранение синонимов",
+      subtitle: `Синхронизация изменений (${totalChanges}) в 1С…`,
+    });
     try {
       const response = await fetch("/api/nomenclature/search-synonyms/sync", {
         method: "POST",
@@ -801,6 +806,7 @@ export function mountSearchSynonymsEditor(host) {
         "error",
       );
     } finally {
+      postingOverlay.close();
       setEditorBusy(false);
     }
   };
@@ -1057,6 +1063,10 @@ export function mountSearchSynonymsEditor(host) {
     }
     setEditorBusy(true);
     setBanner("Сохраняем группу синонимов в 1С…", "loading");
+    const postingOverlay = showDocPostingOverlay(host, {
+      title: "Сохранение синонимов",
+      subtitle: `Запись группы «${name}» в 1С…`,
+    });
     try {
       const response = await fetch("/api/nomenclature/search-synonyms", {
         method: "POST",
@@ -1093,6 +1103,7 @@ export function mountSearchSynonymsEditor(host) {
         "error",
       );
     } finally {
+      postingOverlay.close();
       setEditorBusy(false);
     }
   });

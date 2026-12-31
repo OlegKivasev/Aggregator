@@ -10,9 +10,9 @@ import { bootstrapNomenclature } from "./nomenclature-ui.js?v=row-sel-2";
 import { bootstrapSupplierOrders } from "./supplier-orders-ui.js?v=partial-import-6";
 import { bootstrapPersonnel } from "./personnel-ui.js?v=personnel-3";
 import { bootstrapSales } from "./sales-certificates-ui.js?v=certs-2";
-import { bootstrapCustomers } from "./customers-ui.js?v=customers-10";
+import { bootstrapCustomers } from "./customers-ui.js?v=customers-11";
 import { bootstrapVehicleParts } from "./vehicle-parts-ui.js";
-import { bootstrapLabelPrinting } from "./label-printing-ui.js?v=label-print-10";
+import { bootstrapLabelPrinting } from "./label-printing-ui.js?v=label-print-11";
 import { bootstrapDesktopWorkspace } from "./desktop-workspace.js?v=dw-label-print-2";
 import { moveApplicabilityGroupRelative, moveApplicabilityTabIntoGroup, moveApplicabilityTabOutOfGroup, moveApplicabilityTabRelative, nextApplicabilityGroupNumber, normalizeApplicabilityGroupName, restoreApplicabilityGroups } from "./applicability-tab-groups.js";
 

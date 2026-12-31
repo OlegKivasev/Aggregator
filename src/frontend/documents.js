@@ -1936,12 +1936,12 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
       setBanner(shouldPost ? "Проводим заказ в 1С…" : "Записываем в 1С…", "info");
       form.inert = true;
       submitButtons.forEach((b) => { b.disabled = true; });
-      const postingOverlay = shouldPost
-        ? showDocPostingOverlay(form, {
-          title: workOrder ? "Проведение заказ-наряда" : "Проведение заказа покупателя",
-          subtitle: "Создание и проведение в 1С…",
-        })
-        : null;
+      const postingOverlay = showDocPostingOverlay(form, {
+        title: shouldPost
+          ? (workOrder ? "Проведение заказ-наряда" : "Проведение заказа покупателя")
+          : (workOrder ? "Запись заказ-наряда" : "Запись заказа покупателя"),
+        subtitle: shouldPost ? "Создание и проведение в 1С…" : "Сохранение документа в 1С…",
+      });
       const { date, partyId, organizationId, contractId, warehouseId, responsibleId, kindId, mechanic, phone, mileage, comment } = model;
       try {
         const result = await api(false, {
@@ -5753,6 +5753,7 @@ export function bootstrapReceipts(section) {
         uploadFileBtn.disabled = true;
         let uploadedCount = 0;
         let lastUploadedName = "";
+        let uploadOverlay = null;
         try {
           for (let i = 0; i < selected.length; i += 1) {
             const file = selected[i];
@@ -5799,7 +5800,16 @@ export function bootstrapReceipts(section) {
               continue;
             }
             const progress = selected.length > 1 ? ` (${i + 1} из ${selected.length})` : "";
-            setFilesBanner(`Загрузка файла «${file.name}»${progress}…`, "loading");
+            const uploadMsg = `Загрузка файла «${file.name}»${progress}…`;
+            setFilesBanner(uploadMsg, "loading");
+            if (!uploadOverlay) {
+              uploadOverlay = showDocPostingOverlay(form, {
+                title: "Сохранение файла",
+                subtitle: uploadMsg,
+              });
+            } else {
+              uploadOverlay.update({ subtitle: uploadMsg });
+            }
             const res = await fetch(`/api/purchasing/receipts/${encodeURIComponent(saved.documentId)}/files`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
@@ -5840,6 +5850,7 @@ export function bootstrapReceipts(section) {
         } catch (err) {
           setFilesBanner(err?.message || "Не удалось загрузить файл.", "error");
         } finally {
+          uploadOverlay?.close();
           uploadingFiles = false;
           uploadFileBtn.disabled = false;
           fileUploadInput.value = "";
@@ -6358,12 +6369,12 @@ export function bootstrapReceipts(section) {
       const isPostReceipt = action !== "Записать";
       message.textContent = isPostReceipt ? "Проведение в 1С…" : "Сохранение в 1С…";
       message.dataset.tone = "loading";
-      const postingOverlay = isPostReceipt
-        ? showDocPostingOverlay(form, {
-          title: isCustomerReturn ? "Проведение возврата" : "Проведение приходной накладной",
-          subtitle: "Синхронизация и проведение в 1С…",
-        })
-        : null;
+      const postingOverlay = showDocPostingOverlay(form, {
+        title: isPostReceipt
+          ? (isCustomerReturn ? "Проведение возврата" : "Проведение приходной накладной")
+          : (isCustomerReturn ? "Запись возврата" : "Запись приходной накладной"),
+        subtitle: isPostReceipt ? "Синхронизация и проведение в 1С…" : "Сохранение документа в 1С…",
+      });
       try {
         const result = await api(!isCustomerReturn, { operation: "save", documentId: saved.documentId || "", version: saved.version || "",
           ...(isCustomerReturn ? { operationKind: "customerReturn", ...(model.baseOrderId ? { baseOrderId: model.baseOrderId } : {}) } : {}),
@@ -8894,12 +8905,10 @@ export function bootstrapReceipts(section) {
       const isPostPrice = action !== "Записать";
       message.textContent = isPostPrice ? "Проведение установки цен в 1С…" : "Сохранение установки цен в 1С…";
       message.dataset.tone = "loading";
-      const postingOverlay = isPostPrice
-        ? showDocPostingOverlay(form, {
-          title: "Проведение установки цен",
-          subtitle: "Синхронизация и проведение в 1С…",
-        })
-        : null;
+      const postingOverlay = showDocPostingOverlay(form, {
+        title: isPostPrice ? "Проведение установки цен" : "Запись установки цен",
+        subtitle: isPostPrice ? "Синхронизация и проведение в 1С…" : "Сохранение документа в 1С…",
+      });
       try {
         const result = await api(true, {
           operation: "priceSave",
@@ -8921,7 +8930,9 @@ export function bootstrapReceipts(section) {
           }),
         });
         if (result.documentId && pendingUploadFiles.length > 0) {
-          message.textContent = `Прикрепление файлов (${pendingUploadFiles.length}) в 1С…`;
+          const uploadMsg = `Прикрепление файлов (${pendingUploadFiles.length}) в 1С…`;
+          message.textContent = uploadMsg;
+          postingOverlay?.update({ subtitle: uploadMsg });
           const queued = [...pendingUploadFiles];
           pendingUploadFiles = [];
           for (const pf of queued) {

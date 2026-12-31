@@ -1,7 +1,7 @@
 import { createCartToast } from "./cart-toast.js";
 import { createInlineBrandCreator, createInlineBrandEditor } from "./brand-creator.js?v=brand-edit-1";
 import { createPartCardBlock } from "./product-card-lookup.js";
-import { createSearchableCombobox } from "./onec-ui-kit.js";
+import { createSearchableCombobox, showDocPostingOverlay } from "./onec-ui-kit.js?v=dg-kit-31";
 
 const maxBulkEditItems = 50;
 let cachedCategories = null;
@@ -315,6 +315,10 @@ export function createNomenclatureBulkEditDialog({ onUpdated } = {}) {
     setBusy(true);
     status.textContent = "Сохраняем изменения в 1С…";
     delete status.dataset.tone;
+    const postingOverlay = showDocPostingOverlay(dialog, {
+      title: "Запись номенклатуры",
+      subtitle: `Сохранение изменений (${selectedProducts.length}) в 1С…`,
+    });
     try {
       const response = await fetch("/api/nomenclature/products/bulk-edit", {
         method: "POST",
@@ -331,6 +335,7 @@ export function createNomenclatureBulkEditDialog({ onUpdated } = {}) {
         throw new Error(typeof payload?.message === "string" ? payload.message : "Не удалось изменить выбранные товары.");
       }
       const updatedCount = Number.isSafeInteger(payload.updatedCount) ? payload.updatedCount : 0;
+      postingOverlay.close();
       dialog.close();
       showToast(updatedCount > 0
         ? `Изменено товаров: ${updatedCount.toLocaleString("ru-RU")}.`
@@ -342,6 +347,7 @@ export function createNomenclatureBulkEditDialog({ onUpdated } = {}) {
         : error instanceof Error ? error.message : "Не удалось изменить выбранные товары.";
       status.dataset.tone = "error";
     } finally {
+      postingOverlay.close();
       setBusy(false);
     }
   });

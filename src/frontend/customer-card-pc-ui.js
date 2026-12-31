@@ -31,7 +31,8 @@ import {
   loadVehicleSynonymsIndex,
   matchesVehicleSynonymQuery,
   attachRuPhoneMask,
-} from "./onec-ui-kit.js?v=dg-kit-29";
+  showDocPostingOverlay,
+} from "./onec-ui-kit.js?v=dg-kit-31";
 import { formatDocumentFullTitle } from "./customer-history-view.js?v=customers-5";
 
 const CONTRACTS_COL_PREFS = "autoservice.customerContractsCols.v1";
@@ -1771,6 +1772,10 @@ export function createCustomerCardPcView({
     saveBtn.disabled = true;
     saveAndCloseBtn.disabled = true;
     setBanner("Сохранение в 1С…", "info");
+    const postingOverlay = showDocPostingOverlay(shell, {
+      title: isNewCustomer ? "Создание покупателя" : "Запись покупателя",
+      subtitle: "Сохранение данных в 1С…",
+    });
     try {
       const saved = await onSaveCustomer?.({
         customerId: isNewCustomer ? "" : (currentCustomer?.id || ""),
@@ -1812,6 +1817,7 @@ export function createCustomerCardPcView({
       }
       setBanner("", "info");
       if (closeAfter) {
+        postingOverlay.close();
         releaseLock();
         if (typeof onAfterSaveAndClose === "function" && saved?.customer && onAfterSaveAndClose(saved) === true) {
           return;
@@ -1821,6 +1827,7 @@ export function createCustomerCardPcView({
     } catch (err) {
       setBanner(err?.message || "Не удалось сохранить покупателя.", "error");
     } finally {
+      postingOverlay.close();
       saving = false;
       saveBtn.disabled = false;
       saveAndCloseBtn.disabled = false;
@@ -1839,6 +1846,10 @@ export function createCustomerCardPcView({
     saveBtn.disabled = true;
     saveAndCloseBtn.disabled = true;
     setBanner("Сохранение договора в 1С…", "info");
+    const postingOverlay = showDocPostingOverlay(shell, {
+      title: isNewContract ? "Создание договора" : "Запись договора",
+      subtitle: "Сохранение договора в 1С…",
+    });
     try {
       const saved = await onSaveContract?.({
         customerId: currentCustomer.id,
@@ -1884,6 +1895,7 @@ export function createCustomerCardPcView({
     } catch (err) {
       setBanner(err?.message || "Не удалось сохранить договор.", "error");
     } finally {
+      postingOverlay.close();
       saving = false;
       saveBtn.disabled = false;
       saveAndCloseBtn.disabled = false;
