@@ -627,16 +627,18 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
 
   const maybeTriggerAutoLoadMore = () => {
     if (!active || section.hidden || loading || !selectedBrandId || !rows.length) return;
+    const scrollable = Math.max(0, scrollWrap.scrollHeight - scrollWrap.clientHeight);
+    const prefetchPx = Math.min(1400, Math.max(120, Math.floor(scrollable * 0.45)));
     if (inTailMode) {
       if (!hasPrev) return;
-      if (scrollWrap.scrollHeight <= scrollWrap.clientHeight + 220 || scrollWrap.scrollTop <= 220) {
+      if (scrollable <= 60 || scrollWrap.scrollTop <= prefetchPx) {
         void runSearch({ reset: false, prepend: true });
       }
       return;
     }
     if (!hasMore) return;
-    if (scrollWrap.scrollHeight <= scrollWrap.clientHeight + 220
-      || scrollWrap.scrollTop + scrollWrap.clientHeight >= scrollWrap.scrollHeight - 220) {
+    const remainingBottom = scrollWrap.scrollHeight - (scrollWrap.scrollTop + scrollWrap.clientHeight);
+    if (scrollable <= 60 || remainingBottom <= prefetchPx) {
       void runSearch({ reset: false });
     }
   };
@@ -648,7 +650,7 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
           maybeTriggerAutoLoadMore();
         }
       },
-      { root: scrollWrap, rootMargin: "220px 0px" },
+      { root: scrollWrap, rootMargin: "120px 0px" },
     );
     sentinelObserver.observe(topSentinel);
     sentinelObserver.observe(scrollSentinel);
