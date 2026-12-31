@@ -12,7 +12,7 @@ import { bootstrapPersonnel } from "./personnel-ui.js?v=personnel-3";
 import { bootstrapSales } from "./sales-certificates-ui.js?v=certs-2";
 import { bootstrapCustomers } from "./customers-ui.js?v=customers-10";
 import { bootstrapVehicleParts } from "./vehicle-parts-ui.js";
-import { bootstrapLabelPrinting } from "./label-printing-ui.js?v=label-print-6";
+import { bootstrapLabelPrinting } from "./label-printing-ui.js?v=label-print-7";
 import { bootstrapDesktopWorkspace } from "./desktop-workspace.js?v=dw-label-print-1";
 import { moveApplicabilityGroupRelative, moveApplicabilityTabIntoGroup, moveApplicabilityTabOutOfGroup, moveApplicabilityTabRelative, nextApplicabilityGroupNumber, normalizeApplicabilityGroupName, restoreApplicabilityGroups } from "./applicability-tab-groups.js";
 

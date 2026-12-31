@@ -129,6 +129,30 @@ test("label printing form opens in desktop workspace, picks goods, scans barcode
           continue;
         }
 
+        if (job.options?.productEdit?.action === "assignLabelBarcodes") {
+          const reqIds = Array.isArray(job.options.productEdit.productIds) ? job.options.productEdit.productIds : [];
+          const items = reqIds.map((pid, i) => ({
+            productId: pid,
+            barcode: `20000990000${i + 1}8`,
+          }));
+          const assignBody = {
+            requestId: job.id,
+            leaseId: job.leaseId,
+            status: "completed",
+            products: [],
+            hasMore: false,
+            productEdit: { action: "assignLabelBarcodes", items },
+          };
+          const assignRes = await fetch(`${origin}/api/integration/1c/nomenclature/stock-results`, {
+            method: "POST",
+            ...json(assignBody, nomWorkerHeader),
+          });
+          if (!assignRes.ok) {
+            console.error("MOCK WORKER assignLabelBarcodes failed:", assignRes.status, await assignRes.text());
+          }
+          continue;
+        }
+
         if (job.options?.productEdit?.action === "labelPrintGoods") {
           const reqIds = Array.isArray(job.options.productEdit.productIds) ? job.options.productEdit.productIds : [];
           const items = reqIds
@@ -392,14 +416,45 @@ test("label printing form opens in desktop workspace, picks goods, scans barcode
     await page.locator(".lp-template-menu").waitFor({ state: "hidden" });
     assert.equal((await secondTplCell.textContent()).trim(), "Ценник 58×40");
 
-    // Test "Печать" warning for item without barcode (1C extension АС_Печать)
-    await page.click("#lp-print-btn");
-    const warnDialog = page.locator("dialog.dg-confirm-dialog[open]");
-    await warnDialog.waitFor({ state: "visible" });
-    assert.match(await warnDialog.textContent(), /не указан штрихкод/i);
-    await warnDialog.locator("button", { hasText: "Да" }).click();
+    // Set second row (no barcode) quantity to 50 to test BOTH missing-barcode green assign button and >5 quantity safeguard
+    const secondQtyCell = page.locator("#label-printing-function .lp-table tbody tr[data-row-uid]").nth(1).locator('td[data-col-key="quantity"]');
+    await secondQtyCell.dblclick();
+    const secondQtyInput = secondQtyCell.locator("input.lp-cell-input");
+    await secondQtyInput.fill("50");
+    await secondQtyInput.press("Enter");
+    assert.equal((await secondQtyCell.textContent()).trim(), "50");
 
-    // Mockup summary dialog appears next
+    // Test "Печать" -> 1) Missing barcode dialog with compact green "Установить штрихкод" button
+    await page.click("#lp-print-btn");
+    const missingBcDialog = page.locator('dialog.lp-print-check-dialog[open][aria-label*="нет штрихкода"]');
+    await missingBcDialog.waitFor({ state: "visible" });
+    const greenAssignBtn = missingBcDialog.locator("button.dg-btn--green", { hasText: "Установить штрихкод" });
+    await greenAssignBtn.waitFor({ state: "visible" });
+    await missingBcDialog.locator("button", { hasText: "Отменить печать" }).waitFor({ state: "visible" });
+    if (process.env.LABEL_PRINT_SCREENSHOT_DIR) {
+      await page.screenshot({ path: join(process.env.LABEL_PRINT_SCREENSHOT_DIR, "missing-barcode-dialog.png") });
+    }
+    await greenAssignBtn.click();
+    await missingBcDialog.waitFor({ state: "hidden" });
+
+    // Barcode was generated in 1C and written into the second row
+    const assignedBc = (await page.locator("#label-printing-function .lp-table tbody tr[data-row-uid]").nth(1).locator('td[data-col-key="barcode"]').textContent()).trim();
+    assert.equal(assignedBc, "2000099000018");
+
+    // 2) High quantity (> 5) safeguard dialog opens immediately with list of rows > 5
+    const highQtyDialog = page.locator('dialog.lp-print-check-dialog[open][aria-label*="большого количества"]');
+    await highQtyDialog.waitFor({ state: "visible" });
+    assert.match(await highQtyDialog.textContent(), /50\s*шт/i);
+    if (process.env.LABEL_PRINT_SCREENSHOT_DIR) {
+      await page.screenshot({ path: join(process.env.LABEL_PRINT_SCREENSHOT_DIR, "high-qty-dialog.png") });
+    }
+    // Use quick "→ 1" button to reduce 50 labels down to 1, then confirm print
+    await highQtyDialog.locator("button.lp-check-list__set1").first().click();
+    await highQtyDialog.locator("button", { hasText: "Да, печатать" }).click();
+    await highQtyDialog.waitFor({ state: "hidden" });
+    assert.equal((await secondQtyCell.textContent()).trim(), "1");
+
+    // 3) Mockup summary dialog appears next
     const mockupDialog = page.locator("dialog.dg-confirm-dialog[open]");
     await mockupDialog.waitFor({ state: "visible" });
     assert.match(await mockupDialog.textContent(), /Готово к печати/i);

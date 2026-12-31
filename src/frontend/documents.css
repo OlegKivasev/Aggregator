@@ -11227,3 +11227,26 @@ dialog.dg-repl-picker-dialog::backdrop {
   flex: 0 0 14px;
   opacity: 0.85;
 }
+
+/* Compact green positive action button in UI Kit dialogs */
+.dg-btn--green {
+  background: #16a34a;
+  border-color: #15803d;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.dg-btn--green:hover:not(:disabled) {
+  background: #15803d;
+  border-color: #166534;
+  color: #ffffff;
+}
+
+.dg-btn--green:active:not(:disabled) {
+  background: #166534;
+}
+
+.dg-btn--green:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}

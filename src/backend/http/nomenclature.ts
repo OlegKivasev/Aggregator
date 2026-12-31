@@ -17,6 +17,7 @@ import {
   parseStockAnalogsInput,
 } from "../nomenclature/replacements-contract.ts";
 import {
+  parseAssignLabelBarcodesInput,
   parseBrandSearchRequest,
   parseBulkEditProductsInput,
   parseBulkOemApplyInput,
@@ -737,6 +738,30 @@ export async function serveNomenclature(request: IncomingMessage, response: Serv
         ensureLabelPrintAccess();
         if (result.action !== "labelPrintGoods") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует чтению товаров для печати этикеток.");
         response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="labelPrintGoods"`);
+        serveJson(response, 200, { items: result.items });
+      } finally { response.removeListener("close", abort); }
+      return true;
+    }
+
+    if (url.pathname === "/api/nomenclature/label-barcodes") {
+      onlyMethod("POST");
+      if (url.search) throw new NomenclatureError(400, "query", "Неизвестные параметры запроса.");
+      ensureLabelPrintAccess();
+      const input = parseAssignLabelBarcodesInput(await jsonBody(64 * 1024));
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      response.once("close", abort);
+      const started = performance.now();
+      try {
+        const result = await service.loadProductEdit({
+          action: "assignLabelBarcodes",
+          productIds: input.productIds,
+          actionId: randomUUID(),
+        }, controller.signal);
+        if (response.destroyed) return true;
+        ensureLabelPrintAccess();
+        if (result.action !== "assignLabelBarcodes") throw new NomenclatureError(503, "stock_failed", "Ответ 1С не соответствует установке штрихкодов.");
+        response.setHeader("Server-Timing", `product-edit;dur=${(performance.now() - started).toFixed(1)};desc="assignLabelBarcodes"`);
         serveJson(response, 200, { items: result.items });
       } finally { response.removeListener("close", abort); }
       return true;

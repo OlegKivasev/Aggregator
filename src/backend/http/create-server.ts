@@ -192,7 +192,7 @@ function requiredPermission(url: URL, method = "GET"): UserPermission | "admin" 
   if (pathname === "/api/repairs" || pathname.startsWith("/api/repairs/")) return "repairs";
   if (pathname.startsWith("/api/applicability/")) return "applicability";
   if (pathname === "/api/nomenclature/settings" || pathname === "/api/nomenclature/1c-users") return "admin";
-  if (pathname === "/api/nomenclature/label-templates" || pathname === "/api/nomenclature/label-print-goods") return null;
+  if (pathname === "/api/nomenclature/label-templates" || pathname === "/api/nomenclature/label-print-goods" || pathname === "/api/nomenclature/label-barcodes") return null;
   if (pathname.startsWith("/api/nomenclature/")) return "nomenclature";
   if (pathname.startsWith("/api/purchasing/")) return "purchasing";
   if (pathname.startsWith("/api/personnel/")) return "personnel";

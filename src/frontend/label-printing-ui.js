@@ -1463,28 +1463,227 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
   // --- 2. Body: Table command bar (only red-highlighted controls) + Data Grid ---
   const body = node("div", undefined, "lp-body");
 
+  const HIGH_QTY_THRESHOLD = 5;
+
+  const openMissingBarcodeDialog = (missingRows) => new Promise((resolve) => {
+    const dialog = document.createElement("dialog");
+    dialog.className = "dg-confirm-dialog lp-print-check-dialog";
+    dialog.setAttribute("aria-label", "Печать этикеток и ценников — нет штрихкода");
+
+    const head = node("header", undefined, "dg-confirm-dialog__head");
+    const closeBtn = node("button", "×", "dg-confirm-dialog__close");
+    closeBtn.type = "button";
+    closeBtn.setAttribute("aria-label", "Закрыть");
+    head.append(node("h3", "Нет штрихкода у выбранных товаров", "dg-confirm-dialog__title"), closeBtn);
+
+    const bodyEl = node("div", undefined, "dg-confirm-dialog__body");
+    bodyEl.append(
+      node(
+        "div",
+        `Для ${missingRows.length === 1 ? "одного выбранного товара" : `нескольких выбранных товаров (${missingRows.length})`} не указан штрихкод:`,
+      ),
+    );
+
+    const listEl = node("ul", undefined, "lp-check-list");
+    for (const r of missingRows) {
+      const li = node("li", undefined, "lp-check-list__item");
+      const info = node("div", undefined, "lp-check-list__info");
+      const nameEl = node("span", r.name, "lp-check-list__name");
+      nameEl.title = r.name;
+      info.append(nameEl);
+      if (r.article) info.append(node("span", r.article, "lp-check-list__art"));
+      li.append(info);
+      listEl.append(li);
+    }
+    bodyEl.append(listEl);
+
+    const errEl = node("p", "", "lp-check-error");
+    errEl.hidden = true;
+    errEl.setAttribute("role", "alert");
+    bodyEl.append(errEl);
+
+    const actions = node("footer", undefined, "dg-confirm-dialog__actions lp-print-check-actions");
+    const cancelBtn = node("button", "Отменить печать", "dg-btn dg-btn--ghost");
+    cancelBtn.type = "button";
+    const skipBtn = node("button", "Печатать без ШК", "dg-btn dg-btn--outline");
+    skipBtn.type = "button";
+
+    const assignableIds = [...new Set(missingRows.map((r) => r.productId).filter(Boolean))];
+    const assignBtn = node("button", "Установить штрихкод", "dg-btn dg-btn--green");
+    assignBtn.type = "button";
+    assignBtn.title = "Установить штрихкод EAN-13 товарам, у которых его нет";
+    assignBtn.disabled = assignableIds.length === 0;
+
+    let settled = false;
+    const finish = (choice) => {
+      if (settled) return;
+      settled = true;
+      if (dialog.open) dialog.close();
+      dialog.remove();
+      resolve(choice);
+    };
+
+    cancelBtn.onclick = () => finish("cancel");
+    skipBtn.onclick = () => finish("proceed");
+    closeBtn.onclick = () => finish("cancel");
+    dialog.addEventListener("cancel", (e) => { e.preventDefault(); finish("cancel"); });
+
+    assignBtn.onclick = async () => {
+      if (!assignableIds.length) return;
+      errEl.hidden = true;
+      assignBtn.disabled = true;
+      skipBtn.disabled = true;
+      cancelBtn.disabled = true;
+      const prevLabel = assignBtn.textContent;
+      assignBtn.textContent = "Установка…";
+      try {
+        const res = await fetch("/api/nomenclature/label-barcodes", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ productIds: assignableIds }),
+          cache: "no-store",
+          signal: AbortSignal.timeout(25_000),
+        });
+        const payload = await res.json().catch(() => null);
+        if (!res.ok) {
+          throw new Error(payload?.message || `Не удалось установить штрихкоды (HTTP ${res.status}).`);
+        }
+        const byId = new Map();
+        for (const item of (Array.isArray(payload?.items) ? payload.items : [])) {
+          if (item?.productId && item?.barcode) byId.set(item.productId, item.barcode);
+        }
+        let assignedCount = 0;
+        for (const row of rows) {
+          if (!String(row.barcode || "").trim() && row.productId && byId.has(row.productId)) {
+            row.barcode = byId.get(row.productId);
+            assignedCount += 1;
+          }
+        }
+        persistRows();
+        renderTable();
+        if (assignedCount > 0) {
+          showBanner(`Установлены штрихкоды EAN-13 в 1С для позиций: ${assignedCount}`, "info", 4000);
+        }
+        finish("assigned");
+      } catch (err) {
+        errEl.textContent = err instanceof Error ? err.message : "Ошибка установки штрихкодов в 1С.";
+        errEl.hidden = false;
+        assignBtn.disabled = false;
+        skipBtn.disabled = false;
+        cancelBtn.disabled = false;
+        assignBtn.textContent = prevLabel;
+      }
+    };
+
+    actions.append(cancelBtn, skipBtn, assignBtn);
+    dialog.append(head, bodyEl, actions);
+    document.body.append(dialog);
+    dialog.showModal();
+    assignBtn.focus();
+  });
+
+  const openHighQuantityDialog = (highQtyRows) => new Promise((resolve) => {
+    const dialog = document.createElement("dialog");
+    dialog.className = "dg-confirm-dialog lp-print-check-dialog";
+    dialog.setAttribute("aria-label", "Проверка большого количества этикеток");
+
+    const head = node("header", undefined, "dg-confirm-dialog__head");
+    const closeBtn = node("button", "×", "dg-confirm-dialog__close");
+    closeBtn.type = "button";
+    closeBtn.setAttribute("aria-label", "Закрыть");
+    head.append(node("h3", "Проверьте количество этикеток", "dg-confirm-dialog__title"), closeBtn);
+
+    const bodyEl = node("div", undefined, "dg-confirm-dialog__body");
+    bodyEl.append(
+      node(
+        "div",
+        `Для следующих товаров указано количество больше ${HIGH_QTY_THRESHOLD}. Точно ли правильно указано количество для печати?`,
+      ),
+    );
+
+    const listEl = node("ul", undefined, "lp-check-list");
+    for (const r of highQtyRows) {
+      const li = node("li", undefined, "lp-check-list__item");
+      const info = node("div", undefined, "lp-check-list__info");
+      const nameEl = node("span", r.name, "lp-check-list__name");
+      nameEl.title = r.name;
+      info.append(nameEl);
+      if (r.article) info.append(node("span", r.article, "lp-check-list__art"));
+
+      const right = node("div", undefined, "lp-check-list__right");
+      const qtyBadge = node("span", `${qtyFmt.format(Number(r.quantity))} шт.`, "lp-check-list__qty");
+      const setOneBtn = node("button", "→ 1", "dg-btn dg-btn--outline lp-check-list__set1");
+      setOneBtn.type = "button";
+      setOneBtn.title = "Уменьшить количество до 1";
+      setOneBtn.onclick = () => {
+        r.quantity = 1;
+        qtyBadge.textContent = "1 шт.";
+        qtyBadge.style.background = "#dcfce7";
+        qtyBadge.style.borderColor = "#16a34a";
+        qtyBadge.style.color = "#166534";
+        setOneBtn.disabled = true;
+        persistRows();
+        renderTable();
+      };
+      right.append(qtyBadge, setOneBtn);
+      li.append(info, right);
+      listEl.append(li);
+    }
+    bodyEl.append(listEl);
+
+    const actions = node("footer", undefined, "dg-confirm-dialog__actions lp-print-check-actions");
+    const cancelBtn = node("button", "Отменить печать", "dg-btn dg-btn--outline");
+    cancelBtn.type = "button";
+    const confirmBtn = node("button", "Да, печатать", "dg-btn dg-btn--primary");
+    confirmBtn.type = "button";
+
+    let settled = false;
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      if (dialog.open) dialog.close();
+      dialog.remove();
+      resolve(ok);
+    };
+
+    cancelBtn.onclick = () => finish(false);
+    confirmBtn.onclick = () => finish(true);
+    closeBtn.onclick = () => finish(false);
+    dialog.addEventListener("cancel", (e) => { e.preventDefault(); finish(false); });
+
+    actions.append(cancelBtn, confirmBtn);
+    dialog.append(head, bodyEl, actions);
+    document.body.append(dialog);
+    dialog.showModal();
+    cancelBtn.focus();
+  });
+
   const handlePrint = async () => {
     const checked = rows.filter((r) => r.selected);
     if (!checked.length) {
       showBanner("Отметьте галочкой хотя бы один товар для печати.", "warn");
       return;
     }
-    // 1C extension logic АС_Печать: warn if any checked item has empty barcode
+
+    // 1. Missing barcode check with green "Установить штрихкод" action (1C EAN-13)
     const withoutBarcode = checked.filter((r) => !String(r.barcode || "").trim());
     if (withoutBarcode.length > 0) {
-      const proceed = await dgConfirmDialog({
-        title: "Печать этикеток и ценников",
-        text: "Для одного или нескольких выбранных товаров не указан штрихкод. Продолжить печать?",
-        confirmLabel: "Да",
-        cancelLabel: "Нет",
-      });
+      const choice = await openMissingBarcodeDialog(withoutBarcode);
+      if (choice === "cancel") return;
+    }
+
+    // 2. High quantity (> 5) safeguard to prevent accidentally printing 50 labels for small fasteners
+    const highQtyRows = rows.filter((r) => r.selected && Number(r.quantity) > HIGH_QTY_THRESHOLD);
+    if (highQtyRows.length > 0) {
+      const proceed = await openHighQuantityDialog(highQtyRows);
       if (!proceed) return;
     }
 
-    const totalLabels = checked.reduce((acc, r) => acc + Math.max(0, Number(r.quantity) || 0), 0);
+    const finalChecked = rows.filter((r) => r.selected);
+    const totalLabels = finalChecked.reduce((acc, r) => acc + Math.max(0, Number(r.quantity) || 0), 0);
     await dgConfirmDialog({
       title: "Печать на принтере (макет)",
-      text: `Готово к печати: позиций — ${checked.length}, всего этикеток/ценников — ${qtyFmt.format(totalLabels)}. Модуль прямой печати на принтере будет подключён на следующем этапе.`,
+      text: `Готово к печати: позиций — ${finalChecked.length}, всего этикеток/ценников — ${qtyFmt.format(totalLabels)}. Модуль прямой печати на принтере будет подключён на следующем этапе.`,
       confirmLabel: "Понятно",
       alertOnly: true,
     });

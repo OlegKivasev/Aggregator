@@ -191,6 +191,11 @@ export interface LabelPrintGoodsItem {
   template: string;
 }
 
+export interface AssignedLabelBarcodeItem {
+  productId: string;
+  barcode: string;
+}
+
 export interface BrandOption extends ReferenceOption {
   synonyms?: string;
   normalizeName?: boolean;
@@ -222,6 +227,7 @@ export type ProductEditRequest =
   | { action: "categories" }
   | { action: "labelTemplates" }
   | { action: "labelPrintGoods"; productIds: string[] }
+  | { action: "assignLabelBarcodes"; productIds: string[]; actionId: string }
   | { action: "categoryRules" }
   | { action: "saveCategoryRules"; rules: CategoryRuleInput[]; actionId: string }
   | { action: "resetCategoryRules"; actionId: string }
@@ -555,6 +561,7 @@ export type ProductEditResult =
   | { action: "categories"; items: ReferenceOption[] }
   | { action: "labelTemplates"; items: LabelTemplateOption[] }
   | { action: "labelPrintGoods"; items: LabelPrintGoodsItem[] }
+  | { action: "assignLabelBarcodes"; items: AssignedLabelBarcodeItem[] }
   | { action: "categoryRules"; rules: CategoryRule[] }
   | { action: "saveCategoryRules"; ok: boolean; error?: string; rules?: CategoryRule[] }
   | { action: "resetCategoryRules"; ok: boolean; error?: string; rules?: CategoryRule[]; missingCount?: number }
@@ -1580,6 +1587,36 @@ function parseReferenceList(value: unknown, limit: number): ReferenceOption[] {
   });
 }
 
+export function parseAssignLabelBarcodesInput(value: unknown): { productIds: string[] } {
+  const fields = objectFields(value, ["productIds"]);
+  if (!Array.isArray(fields.productIds) || fields.productIds.length === 0 || fields.productIds.length > 200) {
+    throw new NomenclatureError(400, "invalid_assign_label_barcodes", "Укажите от 1 до 200 идентификаторов товаров.");
+  }
+  const seen = new Set<string>();
+  const productIds: string[] = [];
+  for (const rawId of fields.productIds) {
+    const id = parseUuid(rawId);
+    if (!seen.has(id)) {
+      seen.add(id);
+      productIds.push(id);
+    }
+  }
+  return { productIds };
+}
+
+function parseAssignedLabelBarcodesList(value: unknown, limit: number): AssignedLabelBarcodeItem[] {
+  if (!Array.isArray(value) || value.length > limit) return invalid();
+  const seen = new Set<string>();
+  return value.map((item) => {
+    const row = objectFields(item, ["productId", "barcode"]);
+    const productId = parseUuid(row.productId);
+    if (seen.has(productId)) return invalid();
+    seen.add(productId);
+    const barcode = text(row.barcode, 200, false);
+    return { productId, barcode };
+  });
+}
+
 export function parseLabelPrintGoodsInput(value: unknown): { productIds: string[] } {
   const fields = objectFields(value, ["productIds"]);
   if (!Array.isArray(fields.productIds) || fields.productIds.length === 0 || fields.productIds.length > categoriesMaxResults) {
@@ -2247,7 +2284,7 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
     }
     return { action: "saveCategoryRules", ok: true, rules };
   }
-  if (action === "brands" || action === "categories" || action === "labelTemplates" || action === "labelPrintGoods") {
+  if (action === "brands" || action === "categories" || action === "labelTemplates" || action === "labelPrintGoods" || action === "assignLabelBarcodes") {
     if (fields.productId !== undefined || fields.ok !== undefined || fields.error !== undefined
       || fields.name !== undefined || fields.article !== undefined || fields.brand !== undefined
       || fields.brandId !== undefined || fields.category !== undefined || fields.categoryId !== undefined
@@ -2259,6 +2296,7 @@ export function parseProductEditResult(value: unknown): ProductEditResult {
     if (action === "brands") return { action: "brands", items: parseBrandList(fields.items, brandSearchMaxResults) };
     if (action === "labelTemplates") return { action: "labelTemplates", items: parseLabelTemplateList(fields.items, categoriesMaxResults) };
     if (action === "labelPrintGoods") return { action: "labelPrintGoods", items: parseLabelPrintGoodsList(fields.items, categoriesMaxResults) };
+    if (action === "assignLabelBarcodes") return { action: "assignLabelBarcodes", items: parseAssignedLabelBarcodesList(fields.items, 200) };
     return { action: "categories", items: parseReferenceList(fields.items, categoriesMaxResults) };
   }
   if (action === "getBrand") {

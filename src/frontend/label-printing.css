@@ -667,3 +667,99 @@ dialog.lp-barcode-dialog::backdrop {
   white-space: normal;
   line-height: 1.35;
 }
+
+/* Print pre-check dialogs (missing barcodes & high quantity > 5) */
+dialog.lp-print-check-dialog {
+  width: min(560px, 94vw);
+}
+
+.lp-check-list {
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  max-height: 240px;
+  overflow: auto;
+  border: 1px solid var(--dg-border, #e2e8f0);
+  border-radius: 6px;
+  background: var(--dg-surface-soft, #f8fafc);
+}
+
+.lp-check-list__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--dg-border, #e2e8f0);
+  font-size: 12.5px;
+}
+
+.lp-check-list__item:last-child {
+  border-bottom: 0;
+}
+
+.lp-check-list__info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.lp-check-list__name {
+  font-weight: 600;
+  color: var(--dg-ink, #1e293b);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lp-check-list__art {
+  font-size: 11.5px;
+  color: var(--dg-muted, #64748b);
+}
+
+.lp-check-list__right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.lp-check-list__qty {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #fef3c7;
+  border: 1px solid #f59e0b;
+  color: #92400e;
+  font-weight: 700;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.lp-check-list__set1 {
+  height: 24px;
+  padding: 0 7px;
+  font-size: 11.5px;
+}
+
+.lp-check-error {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: #b91c1c;
+}
+
+.lp-print-check-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lp-print-check-actions .dg-btn {
+  height: 30px;
+  padding: 0 11px;
+  font-size: 12.5px;
+}
