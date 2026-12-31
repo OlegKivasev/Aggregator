@@ -130,6 +130,7 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
 
   let rows = [];
   let hasMore = false;
+  let inTailMode = false;
   let hideArticles = false;
   let canOpenProductCards = true;
   let loading = false;
@@ -334,8 +335,36 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
   footerLeft.append(countMeta, loadMoreStatus, loadMoreBtn);
 
   const footerRight = node("div", undefined, "dg-footer__right");
+  const selectRowAtIndex = (idx, edge = "") => {
+    if (!rows.length) return;
+    const clamped = Math.max(0, Math.min(rows.length - 1, idx));
+    const nextKey = rowKeyOf(rows[clamped], clamped);
+    selectedKeys.clear();
+    selectedKeys.add(nextKey);
+    anchorKey = nextKey;
+    syncSelectionDom();
+    const tr = tbody.querySelector(`tr[data-vp-key="${CSS.escape(nextKey)}"]`);
+    if (edge === "end") {
+      scrollWrap.scrollTop = scrollWrap.scrollHeight;
+      requestAnimationFrame(() => {
+        scrollWrap.scrollTop = scrollWrap.scrollHeight;
+      });
+    } else if (edge === "start") {
+      scrollWrap.scrollTop = 0;
+    } else {
+      tr?.scrollIntoView({ block: "nearest" });
+    }
+  };
   const moveSelection = (dir) => {
     if (!rows.length) return;
+    if (dir === "end" && hasMore && !inTailMode) {
+      void runSearch({ reset: true, tail: true, selectEdge: "end" });
+      return;
+    }
+    if (dir === "top" && inTailMode) {
+      void runSearch({ reset: true, tail: false, selectEdge: "start" });
+      return;
+    }
     const orderedKeys = rows.map((r, i) => rowKeyOf(r, i));
     const curIdx = anchorKey ? orderedKeys.indexOf(anchorKey) : -1;
     let nextIdx = 0;
@@ -343,16 +372,7 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
     else if (dir === "end") nextIdx = orderedKeys.length - 1;
     else if (dir === "up") nextIdx = curIdx > 0 ? curIdx - 1 : 0;
     else if (dir === "down") nextIdx = curIdx >= 0 ? Math.min(orderedKeys.length - 1, curIdx + 1) : 0;
-    const nextKey = orderedKeys[nextIdx];
-    selectedKeys.clear();
-    selectedKeys.add(nextKey);
-    anchorKey = nextKey;
-    syncSelectionDom();
-    const tr = tbody.querySelector(`tr[data-vp-key="${CSS.escape(nextKey)}"]`);
-    tr?.scrollIntoView({ block: "nearest" });
-    if (dir === "end" && hasMore && !loading) {
-      maybeTriggerAutoLoadMore();
-    }
+    selectRowAtIndex(nextIdx, dir === "end" ? "end" : dir === "top" ? "start" : "");
   };
   const navCluster = createListNavCluster({
     onTop: () => moveSelection("top"),
@@ -589,7 +609,7 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
   };
 
   const maybeTriggerAutoLoadMore = () => {
-    if (!active || section.hidden || loading || !hasMore || !selectedBrandId) return;
+    if (!active || section.hidden || loading || !hasMore || inTailMode || !selectedBrandId) return;
     if (scrollWrap.scrollHeight <= scrollWrap.clientHeight + 220
       || scrollWrap.scrollTop + scrollWrap.clientHeight >= scrollWrap.scrollHeight - 220) {
       void runSearch({ reset: false });
@@ -822,20 +842,23 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
     }
   };
 
-  const runSearch = async ({ reset = true } = {}) => {
+  const runSearch = async ({ reset = true, tail = false, selectEdge = "" } = {}) => {
     if (!selectedBrandId) {
       setError("Сначала выберите марку автомобиля.");
       brandCombo.input?.focus();
       return;
     }
+    if (!reset && inTailMode) return;
     activeController?.abort();
     const ctrl = new AbortController();
     activeController = ctrl;
     loading = true;
     searchBtn.disabled = true;
     loadMoreBtn.disabled = true;
+    const jumpTail = Boolean(reset && tail);
     const offset = reset ? 0 : rows.length;
     if (reset) {
+      inTailMode = jumpTail;
       rows = [];
       selectedKeys.clear();
       anchorKey = null;
@@ -857,6 +880,7 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
       if (selectedPriceTypeId) params.set("priceTypeId", selectedPriceTypeId);
       const dateFrom = computeDateFrom(selectedPeriod);
       if (dateFrom) params.set("dateFrom", dateFrom);
+      if (jumpTail) params.set("tail", "1");
       params.set("offset", String(offset));
       params.set("limit", String(PAGE_SIZE));
 
@@ -869,13 +893,17 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
       if (!res.ok) throw new Error(payload?.message || "Не удалось выполнить поиск по авто.");
       const nextItems = Array.isArray(payload?.items) ? payload.items : [];
       rows = reset ? nextItems : [...rows, ...nextItems];
-      hasMore = Boolean(payload?.hasMore);
+      hasMore = !inTailMode && Boolean(payload?.hasMore);
       hideArticles = Boolean(payload?.hideArticles);
       canOpenProductCards = payload?.canOpenProductCards !== false;
       if (payload?.priceTypeName) selectedPriceTypeName = payload.priceTypeName;
       loading = false;
       setError("");
       renderTable();
+      if (rows.length) {
+        if (selectEdge === "end") selectRowAtIndex(rows.length - 1, "end");
+        else if (selectEdge === "start") selectRowAtIndex(0, "start");
+      }
     } catch (err) {
       if (ctrl.signal.aborted) return;
       loading = false;

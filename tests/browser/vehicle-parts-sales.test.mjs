@@ -160,13 +160,30 @@ test("vehicle parts sales search filters by brand/model/query, switches price ty
               const q = req.query.toLowerCase();
               filtered = filtered.filter((r) => r.name.toLowerCase().includes(q) || r.article.toLowerCase().includes(q));
             }
+            const isTailDemo = !req.modelId && !req.query && req.priceTypeId === cashlessPriceId;
+            if (isTailDemo && req.tail) {
+              filtered = [
+                ...Array.from({ length: 24 }, (_, idx) => ({
+                  ...allItems[0],
+                  documentId: randomUUID(),
+                  documentNumber: `НФНФ-0001${String(idx).padStart(2, "0")}`,
+                  name: `Старая запчасть #${idx + 1}`,
+                })),
+                {
+                  ...allItems[1],
+                  documentId: randomUUID(),
+                  documentNumber: "НФНФ-000001",
+                  name: "Самая ранняя запчасть (хвост)",
+                },
+              ];
+            }
             body.customers = {
               view: "vehiclePartsSales",
               brandId: req.brandId,
               modelId: req.modelId || "",
               priceTypeId: req.priceTypeId || retailPriceId,
               priceTypeName: useCashless ? "Безналичная" : "Розничная",
-              hasMore: false,
+              hasMore: isTailDemo && !req.tail,
               items: filtered,
             };
           }
@@ -263,7 +280,7 @@ test("vehicle parts sales search filters by brand/model/query, switches price ty
       "0",
     );
 
-    // Switch price type to "Безналичная" -> current price updates to 720
+    // Switch price type to "Безналичная" -> current price updates to 720, hasMore=true
     await page.locator(".vp-field--price button").first().click();
     await page.getByRole("option", { name: "Безналичная" }).first().click();
     await page.waitForFunction(
@@ -275,6 +292,42 @@ test("vehicle parts sales search filters by brand/model/query, switches price ty
       null,
       { timeout: 8_000 },
     );
+
+    // Click "В конец списка" when hasMore=true -> must jump to real tail in 1 click (tail=true) and scroll to very bottom
+    await page.locator('.vp-footer .dg-nav-btn[aria-label="В конец списка"]').click();
+    await page.waitForFunction(
+      () => {
+        const selected = document.querySelector("#vehicle-parts-function tbody tr.is-selected");
+        return Boolean(selected && selected.textContent?.includes("Самая ранняя запчасть (хвост)"));
+      },
+      null,
+      { timeout: 8_000 },
+    );
+    const tailState = await page.evaluate(() => {
+      const sc = document.querySelector(".vp-scroll");
+      const rows = document.querySelectorAll("#vehicle-parts-function tbody tr[data-vp-key]");
+      const selected = document.querySelector("#vehicle-parts-function tbody tr.is-selected");
+      return {
+        rowCount: rows.length,
+        selectedIdx: Number(selected?.getAttribute("data-vp-index") ?? -1),
+        atBottom: sc ? (sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 2) : false,
+      };
+    });
+    assert.equal(tailState.selectedIdx, tailState.rowCount - 1, "Last row must be selected after jumping to end");
+    assert.equal(tailState.atBottom, true, "Scroll container must be scrolled to the very bottom");
+    assert.ok(salesRequests.some((r) => r.tail === true), "Backend must receive tail=true on jump to end");
+
+    // Click "В начало списка" from tail mode -> must reload from start and scroll to top
+    await page.locator('.vp-footer .dg-nav-btn[aria-label="В начало списка"]').click();
+    await page.waitForFunction(
+      () => {
+        const selected = document.querySelector("#vehicle-parts-function tbody tr.is-selected");
+        return Boolean(selected && selected.textContent?.includes("Фильтр масляный"));
+      },
+      null,
+      { timeout: 8_000 },
+    );
+    assert.equal(await page.evaluate(() => document.querySelector(".vp-scroll")?.scrollTop ?? -1), 0);
 
     // Filter by model synonym "веста" -> matches "Vesta" without showing synonym text, and filters table
     await page.locator("#vp-model-input").fill("веста");

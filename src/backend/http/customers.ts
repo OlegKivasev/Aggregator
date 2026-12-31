@@ -267,7 +267,7 @@ export async function serveCustomers(
       if (url.search) throw new NomenclatureError(400, "invalid_customers", "Параметры URL не поддерживаются.");
       job = { view: "vehiclePartsInit" };
     } else if (pathname === "/api/customers/vehicle-parts-sales") {
-      const allowed = new Set(["brandId", "modelId", "query", "priceTypeId", "dateFrom", "dateTo", "offset", "limit"]);
+      const allowed = new Set(["brandId", "modelId", "query", "priceTypeId", "dateFrom", "dateTo", "tail", "offset", "limit"]);
       for (const key of searchParams.keys()) {
         if (!allowed.has(key)) throw new NomenclatureError(400, "invalid_customers", "Неизвестный параметр поиска по авто.");
       }
@@ -290,6 +290,10 @@ export async function serveCustomers(
       if (dateFrom && dateTo && dateFrom > dateTo) {
         throw new NomenclatureError(400, "invalid_customers", "Дата начала периода не может быть позже даты окончания.");
       }
+      const rawTail = searchParams.get("tail");
+      if (rawTail !== null && rawTail !== "1" && rawTail !== "0") {
+        throw new NomenclatureError(400, "invalid_customers", "Некорректный параметр tail.");
+      }
       const offset = parseOffsetParam(searchParams.get("offset"), 10000);
       const limit = parseLimitParam(searchParams.get("limit"), 100, 200);
       job = {
@@ -300,6 +304,7 @@ export async function serveCustomers(
         ...(priceTypeId ? { priceTypeId } : {}),
         ...(dateFrom ? { dateFrom } : {}),
         ...(dateTo ? { dateTo } : {}),
+        ...(rawTail === "1" ? { tail: true } : {}),
         offset,
         limit,
       };

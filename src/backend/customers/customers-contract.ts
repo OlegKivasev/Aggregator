@@ -126,6 +126,7 @@ export type CustomersRequest =
     priceTypeId?: string;
     dateFrom?: string;
     dateTo?: string;
+    tail?: boolean;
     offset?: number;
     limit?: number;
   };
