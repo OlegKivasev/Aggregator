@@ -34,6 +34,9 @@ import {
   attachPcRowSelectionGuard,
   attachPcTableEmptyContextMenu,
   formatShortFio,
+  formatRuPhone,
+  attachRuPhoneMask,
+  showDocPostingOverlay,
 } from "./onec-ui-kit.js?v=dg-kit-29";
 
 const PREVIEWABLE_FILE_EXTS = new Set(["pdf", "png", "jpg", "jpeg", "gif", "webp", "bmp", "txt"]);
@@ -505,8 +508,11 @@ function headerFields(purchasing, model, { onCreateCustomer } = {}) {
   if (model.workOrder) {
     add("kindId", "Вид заказ-наряда", false);
     links.kindId.placeholder = "Основной";
+    const mechPhoneSimple = input("tel", "", v => model.phone = v);
+    mechPhoneSimple.placeholder = "8 (999) 123-45-67";
+    attachRuPhoneMask(mechPhoneSimple);
     grid.append(field("Механик контрагента", input("text", "", v => model.mechanic = v)),
-      field("Телефон механика", input("tel", "", v => model.phone = v)));
+      field("Телефон механика", mechPhoneSimple));
   }
   let party = model.partyId;
   let contractAbort = null;
@@ -715,7 +721,8 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
     mileageInput.placeholder = "0";
 
     const phoneInput = input("tel", "", (v) => { model.phone = v; });
-    phoneInput.placeholder = "+7 (999) 123-45-67";
+    phoneInput.placeholder = "8 (999) 123-45-67";
+    attachRuPhoneMask(phoneInput);
     const phoneField = field("Телефон", phoneInput);
 
     const mechanicInput = input("text", "", (v) => { model.mechanic = v; });
@@ -723,7 +730,8 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
     const mechanicField = field("Механик", mechanicInput);
 
     const mechPhoneInput = input("tel", "", (v) => { model.phone = v; });
-    mechPhoneInput.placeholder = "Телефон механика";
+    mechPhoneInput.placeholder = "8 (999) 123-45-67";
+    attachRuPhoneMask(mechPhoneInput);
     const mechPhoneField = field("Телефон механика", mechPhoneInput);
 
     const legalContactRow = node("div", undefined, "dg-header-split-pair");
@@ -739,7 +747,7 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
         mechanicField.hidden = false;
         mechPhoneField.hidden = false;
         const mechName = typeof customerItem?.mechanic === "string" ? customerItem.mechanic : "";
-        const mechPhone = typeof customerItem?.mechanicPhone === "string" ? customerItem.mechanicPhone : "";
+        const mechPhone = typeof customerItem?.mechanicPhone === "string" ? formatRuPhone(customerItem.mechanicPhone) : "";
         model.mechanic = mechName;
         model.phone = mechPhone;
         mechanicInput.value = mechName;
@@ -751,7 +759,7 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
         model.mechanic = "";
         mechanicInput.value = "";
         phoneField.hidden = false;
-        const custPhone = typeof customerItem?.phone === "string" ? customerItem.phone : "";
+        const custPhone = typeof customerItem?.phone === "string" ? formatRuPhone(customerItem.phone) : "";
         model.phone = custPhone;
         phoneInput.value = custPhone;
       }
@@ -1927,6 +1935,12 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
       setBanner(shouldPost ? "Проводим заказ в 1С…" : "Записываем в 1С…", "info");
       form.inert = true;
       submitButtons.forEach((b) => { b.disabled = true; });
+      const postingOverlay = shouldPost
+        ? showDocPostingOverlay(form, {
+          title: workOrder ? "Проведение заказ-наряда" : "Проведение заказа покупателя",
+          subtitle: "Создание и проведение в 1С…",
+        })
+        : null;
       const { date, partyId, organizationId, contractId, warehouseId, responsibleId, kindId, mechanic, phone, mileage, comment } = model;
       try {
         const result = await api(false, {
@@ -1947,6 +1961,7 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
           post: shouldPost,
           workOrder,
         });
+        postingOverlay?.close();
         cleanupDraftResources();
         draftBridge.closeDraftTab(draftKey);
         if (submitMode === "postAndClose") {
@@ -1955,6 +1970,7 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
           onCreated(result.documentId);
         }
       } catch (error) {
+        postingOverlay?.close();
         form.inert = false;
         submitButtons.forEach((b) => { b.disabled = false; });
         setBanner(error?.message || "Не удалось создать заказ в 1С.", "error");
@@ -6215,8 +6231,15 @@ export function bootstrapReceipts(section) {
         }
       }
       form.inert = true;
-      message.textContent = "Сохранение в 1С…";
+      const isPostReceipt = action !== "Записать";
+      message.textContent = isPostReceipt ? "Проведение в 1С…" : "Сохранение в 1С…";
       message.dataset.tone = "loading";
+      const postingOverlay = isPostReceipt
+        ? showDocPostingOverlay(form, {
+          title: isCustomerReturn ? "Проведение возврата" : "Проведение приходной накладной",
+          subtitle: "Синхронизация и проведение в 1С…",
+        })
+        : null;
       try {
         const result = await api(!isCustomerReturn, { operation: "save", documentId: saved.documentId || "", version: saved.version || "",
           ...(isCustomerReturn ? { operationKind: "customerReturn", ...(model.baseOrderId ? { baseOrderId: model.baseOrderId } : {}) } : {}),
@@ -6224,9 +6247,11 @@ export function bootstrapReceipts(section) {
           vat: Boolean(model.vat), vatIncluded: Boolean(model.vatIncluded),
           rows,
           ...(batteryBanner.hasBatteries() ? { batterySerials: batteryBanner.getSlotsPayload() } : {}),
-          post: action !== "Записать" });
+          post: isPostReceipt });
         if (result.documentId && pendingUploadFiles.length > 0) {
-          message.textContent = `Прикрепление файлов (${pendingUploadFiles.length}) в 1С…`;
+          const uploadMsg = `Прикрепление файлов (${pendingUploadFiles.length}) в 1С…`;
+          message.textContent = uploadMsg;
+          postingOverlay?.update({ subtitle: uploadMsg });
           const queued = [...pendingUploadFiles];
           pendingUploadFiles = [];
           for (const pf of queued) {
@@ -6258,6 +6283,7 @@ export function bootstrapReceipts(section) {
         }
         const hasReturnCancelLines = isCustomerReturn && action !== "Записать"
           && Array.isArray(result.returnCancelLines) && result.returnCancelLines.length > 0 && result.baseOrderId;
+        postingOverlay?.close();
         if (action === "Провести и закрыть") {
           await closeTab(targetKey, true);
           if (orderSyncSuffix) {
@@ -6280,6 +6306,7 @@ export function bootstrapReceipts(section) {
           }));
         }
       } catch (error) {
+        postingOverlay?.close();
         form.inert = false;
         message.textContent = error.message;
         message.dataset.tone = "error";
@@ -8599,8 +8626,15 @@ export function bootstrapReceipts(section) {
         return;
       }
       form.inert = true;
-      message.textContent = "Сохранение установки цен в 1С…";
+      const isPostPrice = action !== "Записать";
+      message.textContent = isPostPrice ? "Проведение установки цен в 1С…" : "Сохранение установки цен в 1С…";
       message.dataset.tone = "loading";
+      const postingOverlay = isPostPrice
+        ? showDocPostingOverlay(form, {
+          title: "Проведение установки цен",
+          subtitle: "Синхронизация и проведение в 1С…",
+        })
+        : null;
       try {
         const result = await api(true, {
           operation: "priceSave",
@@ -8609,7 +8643,7 @@ export function bootstrapReceipts(section) {
           baseReceiptId: model.baseReceiptId || "",
           date: model.date || localDate(),
           comment: model.comment || "",
-          post: action !== "Записать",
+          post: isPostPrice,
           rows: model.rows.map(r => {
             const manualCells = (r.cells || [])
               .filter(c => c.manual && c.typeId !== model.purchasePriceTypeId && Number(c.price) > 0)
@@ -8659,6 +8693,7 @@ export function bootstrapReceipts(section) {
             }
           }
         }
+        postingOverlay?.close();
         if (action === "Провести и закрыть") {
           await closeTab(targetKey, true);
           status.textContent = `Установка цен № ${result.priceDoc?.number || ""} проведена в 1С.`.trim();
@@ -8668,6 +8703,7 @@ export function bootstrapReceipts(section) {
           openPriceSettingTab(result, result.priceDoc?.posted ? "Установка цен проведена в 1С" : "Установка цен записана в 1С", targetKey, lockSession);
         }
       } catch (error) {
+        postingOverlay?.close();
         form.inert = false;
         message.textContent = error.message;
         message.dataset.tone = "error";

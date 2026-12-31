@@ -30,6 +30,7 @@ import {
   applyDocumentLockState,
   loadVehicleSynonymsIndex,
   matchesVehicleSynonymQuery,
+  attachRuPhoneMask,
 } from "./onec-ui-kit.js?v=dg-kit-29";
 import { formatDocumentFullTitle } from "./customer-history-view.js?v=customers-5";
 
@@ -659,7 +660,8 @@ export function createCustomerCardPcView({
   modelInput.addEventListener("blur", () => setTimeout(closeAc, 160));
 
   // Phone & Contacts
-  const phoneInput = makeInput("phone", { placeholder: "+7 (___) ___-__-__", maxLength: 100 });
+  const phoneInput = makeInput("phone", { placeholder: "8 (999) 123-45-67", type: "tel", maxLength: 100 });
+  attachRuPhoneMask(phoneInput);
   const phoneNoteInput = makeInput("phoneNote", { placeholder: "Примечание", maxLength: 200 });
   const phoneRowWrap = node("div", undefined, "dg-cust-inline-pair");
   phoneRowWrap.append(phoneInput, phoneNoteInput);

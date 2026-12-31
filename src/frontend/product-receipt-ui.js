@@ -1,6 +1,7 @@
 import { canUseMiniPricing, createMiniPricingPanel } from "./mini-pricing.js";
 import { formatPrice } from "./result-formatting.js";
 import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-2";
+import { showDocPostingOverlay } from "./onec-ui-kit.js?v=dg-kit-29";
 
 const SUPPLIER_LABELS = {
   rossko: "Rossko",
@@ -534,6 +535,10 @@ export function renderProductReceiptView({
       submitBtn.disabled = true;
       closeAllStreams();
       showFeedback("Проводим «Оприходование запасов» в 1С…");
+      const postingOverlay = showDocPostingOverlay(body, {
+        title: "Проведение оприходования",
+        subtitle: "Синхронизация и проведение в 1С…",
+      });
 
       try {
         const response = await fetch(`/api/nomenclature/products/${encodeURIComponent(productId)}/receipt`, {
@@ -565,6 +570,7 @@ export function renderProductReceiptView({
           ? "1С не ответила вовремя. Проверьте проведение оприходования в 1С перед повтором."
           : error instanceof Error ? error.message : "Не удалось провести оприходование в 1С.", true);
       } finally {
+        postingOverlay.close();
         submitting = false;
         cancelBtn.disabled = false;
         refreshSummary();

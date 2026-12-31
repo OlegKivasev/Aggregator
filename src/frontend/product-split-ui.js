@@ -2,6 +2,7 @@ import { cancelBarcodeScanner, openBarcodeScanner } from "./barcode-scanner.js?v
 import { createInlineBrandCreator } from "./brand-creator.js?v=brand-edit-1";
 import { createMiniPricingPanel } from "./mini-pricing.js";
 import { formatPrice } from "./result-formatting.js";
+import { showDocPostingOverlay } from "./onec-ui-kit.js?v=dg-kit-29";
 
 const MAX_SPLIT_ITEMS = 20;
 
@@ -1233,6 +1234,10 @@ export function renderProductSplitView({
       addRowBtn.disabled = true;
       showFeedback("Создаём карточки и проводим разделение в 1С…");
       closeAllStreams();
+      const postingOverlay = showDocPostingOverlay(body, {
+        title: "Проведение разделения",
+        subtitle: "Создание карточек и проведение в 1С…",
+      });
 
       try {
         const response = await fetch(`/api/nomenclature/products/${encodeURIComponent(productId)}/split`, {
@@ -1274,6 +1279,7 @@ export function renderProductSplitView({
           ? "1С не ответила вовремя. Обновите карточку, чтобы проверить результат."
           : error instanceof Error ? error.message : "Не удалось выполнить разделение товара.", true);
       } finally {
+        postingOverlay.close();
         submitting = false;
         submitBtn.disabled = false;
         cancelBtn.disabled = false;

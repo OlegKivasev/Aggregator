@@ -1,4 +1,5 @@
 // Header edits stay with the order until the existing «Провести» action succeeds.
+import { attachRuPhoneMask } from "./onec-ui-kit.js?v=dg-kit-29";
 const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
 
 export function projectedHeader(view) {
@@ -174,7 +175,8 @@ export function openRepairHeader(view, stage) {
   } else {
     field("organizationId", "Организация", data.header?.organization, "text", { readOnly: true });
   }
-  field("phone", "Телефон", card.contactPhone, "tel", { maxLength: 50 });
+  field("phone", "Телефон", card.contactPhone, "tel", { maxLength: 50, placeholder: "8 (999) 123-45-67" });
+  attachRuPhoneMask(inputs.phone);
   field("vin", "VIN", data.vin, "text", { maxLength: 17 });
   lookup("responsibleId", "Ответственный", card.responsibleFio);
   field("mileage", "Пробег, км", data.mileage, "number", { min: 0, max: 9999999999, required: true });

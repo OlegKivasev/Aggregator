@@ -1,3 +1,5 @@
+import { showDocPostingOverlay } from "./onec-ui-kit.js?v=dg-kit-29";
+
 const quantityFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 
 function el(tag, text, className) {
@@ -283,6 +285,10 @@ export function renderProductServiceExpenseView({
       cancelBtn.disabled = true;
       submitBtn.textContent = "Проводим перемещение…";
       showFeedback("");
+      const postingOverlay = showDocPostingOverlay(body, {
+        title: "Проведение перемещения",
+        subtitle: "Списание на расходы сервиса в 1С…",
+      });
 
       try {
         const response = await fetch(`/api/nomenclature/products/${encodeURIComponent(productId)}/service-expense`, {
@@ -310,6 +316,7 @@ export function renderProductServiceExpenseView({
         if (viewAbort.signal.aborted || !isCurrent()) return;
         showFeedback(error instanceof Error ? error.message : "Не удалось провести перемещение.", true);
       } finally {
+        postingOverlay.close();
         submitting = false;
         submitBtn.disabled = false;
         cancelBtn.disabled = false;

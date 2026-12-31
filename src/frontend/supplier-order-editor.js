@@ -51,6 +51,7 @@ import {
   applyPcRowSelectionClick,
   attachPcSelectAllShortcut,
   attachPcTableEmptyContextMenu,
+  showDocPostingOverlay,
 } from "./onec-ui-kit.js?v=dg-kit-29";
 
 const ENDPOINT = "/api/purchasing/supplier-orders";
@@ -1837,6 +1838,14 @@ export function createSupplierOrderTab({
     saving = true;
     syncActionButtons();
     const creatingNewWorkOrder = Boolean(model.newWorkOrder && !model.customerOrderId);
+    const postingOverlay = post
+      ? showDocPostingOverlay(form, {
+        title: "Проведение заказа поставщику",
+        subtitle: creatingNewWorkOrder
+          ? "Создание заказ-наряда и проведение в 1С…"
+          : "Проведение документа в 1С…",
+      })
+      : null;
     setFeedback(
       creatingNewWorkOrder
         ? (post ? "Создаём новый заказ-наряд и проводим заказ поставщику в 1С…" : "Создаём новый заказ-наряд и записываем заказ поставщику в 1С…")
@@ -1945,6 +1954,7 @@ export function createSupplierOrderTab({
     } catch (error) {
       setFeedback(error?.message || "Не удалось сохранить заказ поставщику.", "error");
     } finally {
+      postingOverlay?.close();
       saving = false;
       syncActionButtons();
     }

@@ -50,6 +50,7 @@ import {
   attachPcSelectAllShortcut,
   attachPcTableEmptyContextMenu,
   formatShortFio,
+  syncDocPostingOverlay,
 } from "./onec-ui-kit.js?v=dg-kit-29";
 
 const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
@@ -1435,6 +1436,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
 
   const renderPcCommandToolbar = (view) => {
     if (!isPcTab()) {
+      syncDocPostingOverlay(dialog, false);
       pcToolbarHost.hidden = true;
       pcToolbarHost.replaceChildren();
       return;
@@ -1444,6 +1446,10 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     const labels = formatOrderLabels(card, view.documentType);
     const ed = view.editor;
     const saving = Boolean(ed?.isSaving());
+    syncDocPostingOverlay(dialog, saving, {
+      title: view.documentType === "order" ? "Проведение заказа покупателя" : "Проведение заказ-наряда",
+      subtitle: "Синхронизация с 1С…",
+    });
     const dirty = Boolean(ed?.isDirty());
     const posted = data?.header?.posted !== undefined ? Boolean(data.header.posted) : !card.unposted;
 

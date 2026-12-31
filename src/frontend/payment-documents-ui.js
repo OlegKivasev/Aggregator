@@ -30,6 +30,7 @@ import {
   attachPcSelectAllShortcut,
   createContextMenu,
   attachManualTableColumnResizers,
+  showDocPostingOverlay,
 } from "./onec-ui-kit.js?v=dg-kit-29";
 import { openRelatedDocsForDocument } from "./documents.js";
 
@@ -495,6 +496,12 @@ function createPaymentTabController({ key, kind, initialPayload, onReturnToSourc
       if (r?.orderId) prevAffectedOrderIds.add(String(r.orderId));
     }
     render();
+    const postingOverlay = post
+      ? showDocPostingOverlay(root, {
+        title: model.kind === "cashReceipt" ? "Проведение поступления в кассу" : "Проведение поступления на счёт",
+        subtitle: "Проведение платежа в 1С…",
+      })
+      : null;
     try {
       const wasNew = !documentId;
       const payload = await paymentApi({
@@ -550,12 +557,15 @@ function createPaymentTabController({ key, kind, initialPayload, onReturnToSourc
       document.dispatchEvent(new Event("orders-updated"));
       notifyTabsChanged();
       if (closeAfter) {
+        postingOverlay?.close();
         await closeDesktopPaymentDoc(key, { force: true });
         return true;
       }
+      postingOverlay?.close();
       render();
       return true;
     } catch (err) {
+      postingOverlay?.close();
       saving = false;
       feedback = { tone: "error", text: err?.message || "Не удалось сохранить платёжный документ." };
       render();

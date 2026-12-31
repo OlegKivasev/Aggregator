@@ -13,6 +13,7 @@ import {
   createVatModeDropdown,
   createUiKitSelect,
   createDocHeaderGroup,
+  attachRuPhoneMask,
 } from "./onec-ui-kit.js?v=dg-kit-29";
 import {
   LEGAL_MILEAGE_ERROR_MESSAGE,
@@ -321,10 +322,11 @@ export function buildPcOrderHeader({
   const phoneCtrl = makeCopyableInput(card.contactPhone || "", {
     type: "tel",
     maxLength: 50,
-    placeholder: "+7…",
+    placeholder: "8 (999) 123-45-67",
     copyLabel: "телефон",
     onCommit: (v) => patchField("phone", v),
   });
+  attachRuPhoneMask(phoneCtrl.input);
   if (buyerChanged) phoneCtrl.input.disabled = true;
 
   const vinCtrl = makeCopyableInput(data.vin || "", {
@@ -805,8 +807,9 @@ export function buildPcOrderHeader({
   mechPhoneInp.type = "tel";
   mechPhoneInp.maxLength = 100;
   mechPhoneInp.value = header.mechanicPhone || "";
-  mechPhoneInp.placeholder = canEdit ? "Телефон механика" : "—";
+  mechPhoneInp.placeholder = canEdit ? "8 (999) 123-45-67" : "—";
   mechPhoneInp.readOnly = !canEdit;
+  attachRuPhoneMask(mechPhoneInp);
   if (canEdit) mechPhoneInp.addEventListener("change", () => patchField("mechanicPhone", mechPhoneInp.value.trim()));
 
   const certWrap = node("div", undefined, "dg-ro-picker__row");

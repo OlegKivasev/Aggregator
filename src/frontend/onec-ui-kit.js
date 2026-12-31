@@ -4729,12 +4729,55 @@ export function attachPcTableEmptyContextMenu(containerEl, {
 // --- Shared 1C Vehicle Brand/Model Synonym & Plate-Layout Search (UI Kit) ---
 const _VS_CYR = "авекмнорстух";
 const _VS_LAT = "abekmhopctyx";
+const _VS_CYR_TO_LAT = {
+  а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ж: "zh", з: "z",
+  и: "i", й: "y", к: "k", л: "l", м: "m", н: "n", о: "o", п: "p",
+  р: "r", с: "s", т: "t", у: "u", ф: "f", х: "h", ц: "c", ч: "ch",
+  ш: "sh", щ: "shch", ъ: "", ы: "y", ь: "", э: "e", ю: "yu", я: "ya",
+};
+const _VS_LAT_DIGRAPHS = [
+  ["shch", "щ"], ["sch", "щ"], ["zh", "ж"], ["kh", "х"],
+  ["ts", "ц"], ["ch", "ч"], ["sh", "ш"], ["yu", "ю"], ["ya", "я"], ["yo", "е"],
+];
+const _VS_LAT_TO_CYR = {
+  a: "а", b: "б", c: "к", d: "д", e: "е", f: "ф", g: "г", h: "х",
+  i: "и", j: "дж", k: "к", l: "л", m: "м", n: "н", o: "о", p: "п",
+  q: "к", r: "р", s: "с", t: "т", u: "у", v: "в", w: "в", x: "кс",
+  y: "и", z: "з",
+};
 let _vehicleSynonymsMap = new Map();
 let _vehicleSynonymsPromise = null;
 let _vehicleSynonymsLoaded = false;
 
 function _normVehicleSearch(str) {
   return String(str || "").trim().toLocaleLowerCase("ru-RU").replaceAll("ё", "е");
+}
+
+function _translitCyrToLat(word) {
+  let out = "";
+  for (const ch of word) out += _VS_CYR_TO_LAT[ch] ?? ch;
+  return out;
+}
+
+function _translitLatToCyr(word) {
+  let out = "";
+  for (let i = 0; i < word.length; ) {
+    let matched = false;
+    for (const [lat, cyr] of _VS_LAT_DIGRAPHS) {
+      if (word.startsWith(lat, i)) {
+        out += cyr;
+        i += lat.length;
+        matched = true;
+        break;
+      }
+    }
+    if (!matched) {
+      const ch = word[i];
+      out += _VS_LAT_TO_CYR[ch] ?? ch;
+      i += 1;
+    }
+  }
+  return out;
 }
 
 function _plateLayoutVariants(word) {
@@ -4748,9 +4791,45 @@ function _plateLayoutVariants(word) {
     toCyr += li >= 0 ? _VS_CYR[li] : ch;
     toLat += ci >= 0 ? _VS_LAT[ci] : ch;
   }
-  const out = [w];
-  if (toCyr !== w) out.push(toCyr);
-  if (toLat !== w && toLat !== toCyr) out.push(toLat);
+  const out = new Set([w]);
+  if (toCyr !== w) out.add(toCyr);
+  if (toLat !== w) out.add(toLat);
+
+  // Phonetic transliteration fallback (e.g. "лада" <-> "lada", "приора" <-> "priora")
+  const hasCyr = /[а-я]/i.test(w);
+  const hasLat = /[a-z]/i.test(w);
+  if (hasCyr && !hasLat) {
+    const lat = _translitCyrToLat(w);
+    if (lat && lat !== w) {
+      out.add(lat);
+      if (lat.includes("k")) out.add(lat.replaceAll("k", "c"));
+      if (lat.includes("sh")) out.add(lat.replaceAll("sh", "s"));
+    }
+  } else if (hasLat && !hasCyr) {
+    const cyr = _translitLatToCyr(w);
+    if (cyr && cyr !== w) {
+      out.add(cyr);
+      if (w.includes("c")) out.add(_translitLatToCyr(w.replaceAll("c", "s")));
+    }
+  }
+  return [...out];
+}
+
+function _expandVehicleTerm(raw) {
+  const norm = _normVehicleSearch(raw);
+  if (!norm) return [];
+  const out = [norm];
+  // Extract base name and parenthetical aliases, e.g. "Lada (ВАЗ)" -> "lada", "ваз"
+  if (norm.includes("(")) {
+    const base = norm.replace(/\([^)]*\)/g, " ").replace(/\s+/g, " ").trim();
+    if (base && base !== norm) out.push(base);
+    for (const m of norm.matchAll(/\(([^)]+)\)/g)) {
+      for (const part of m[1].split(/[,;/]+/g)) {
+        const clean = part.trim();
+        if (clean) out.push(clean);
+      }
+    }
+  }
   return out;
 }
 
@@ -4763,15 +4842,18 @@ export function loadVehicleSynonymsIndex() {
   })
     .then((res) => (res.ok ? res.json() : null))
     .then((payload) => {
+      if (!payload) {
+        _vehicleSynonymsPromise = null;
+        return false;
+      }
       const items = Array.isArray(payload?.items) ? payload.items : [];
       const map = new Map();
       for (const item of items) {
-        const terms = [
+        const rawTerms = [
           item?.name || "",
           ...String(item?.synonyms || "").split(/[,;\r\n]+/g),
-        ]
-          .map(_normVehicleSearch)
-          .filter(Boolean);
+        ];
+        const terms = [...new Set(rawTerms.flatMap(_expandVehicleTerm))];
         if (terms.length < 2) continue;
         for (const term of terms) {
           let set = map.get(term);
@@ -4827,4 +4909,183 @@ export function matchesVehicleSynonymQuery(haystack, query) {
     if (!matched) return false;
   }
   return true;
+}
+
+// --- Shared Russian Phone Dynamic Auto-Formatting: "8 (917) 103-31-11" ---
+export function formatRuPhone(raw) {
+  const str = String(raw || "");
+  let digits = str.replace(/\D/g, "");
+  if (!digits) return "";
+  const first = digits[0];
+  if (first === "7") {
+    digits = "8" + digits.slice(1);
+  } else if (first === "9") {
+    digits = "8" + digits;
+  } else if (first !== "8") {
+    if (digits.length === 10) {
+      digits = "8" + digits;
+    } else {
+      return str;
+    }
+  }
+  digits = digits.slice(0, 11);
+  let out = digits[0];
+  if (digits.length > 1) out += ` (${digits.slice(1, 4)}`;
+  if (digits.length > 4) out += `) ${digits.slice(4, 7)}`;
+  if (digits.length > 7) out += `-${digits.slice(7, 9)}`;
+  if (digits.length > 9) out += `-${digits.slice(9, 11)}`;
+  return out;
+}
+
+export function attachRuPhoneMask(inputEl) {
+  if (!inputEl) return inputEl;
+  const onInput = () => {
+    const raw = inputEl.value;
+    const formatted = formatRuPhone(raw);
+    if (formatted === raw) return;
+
+    const selStart = inputEl.selectionStart;
+    let newPos = formatted.length;
+    if (selStart !== null && selStart < raw.length) {
+      const rawBefore = raw.slice(0, selStart);
+      let digitsBefore = rawBefore.replace(/\D/g, "").length;
+      const allDigits = raw.replace(/\D/g, "");
+      if (allDigits && allDigits[0] === "9" && digitsBefore > 0) {
+        digitsBefore += 1;
+      }
+      if (digitsBefore === 0) {
+        newPos = 0;
+      } else {
+        let seen = 0;
+        newPos = formatted.length;
+        for (let i = 0; i < formatted.length; i += 1) {
+          if (/\d/.test(formatted[i])) {
+            seen += 1;
+            if (seen === digitsBefore) {
+              newPos = i + 1;
+              break;
+            }
+          }
+        }
+      }
+    }
+    inputEl.value = formatted;
+    if (document.activeElement === inputEl && typeof inputEl.setSelectionRange === "function") {
+      try { inputEl.setSelectionRange(newPos, newPos); } catch {}
+    }
+  };
+  inputEl.addEventListener("input", onInput, true);
+  return inputEl;
+}
+
+// --- Shared PC UI Kit Document Posting Blur Overlay ---
+const _postingOverlayByHost = new WeakMap();
+
+export function showDocPostingOverlay(containerEl, {
+  title = "Проведение документа",
+  subtitle = "Синхронизация с 1С…",
+} = {}) {
+  const noop = { update() {}, close() {} };
+  if (!containerEl || !isPcDesktopWorkspace()) return noop;
+
+  const existing = _postingOverlayByHost.get(containerEl);
+  if (existing) {
+    existing.update({ title, subtitle });
+    return existing;
+  }
+
+  const prevInlinePos = containerEl.style.position;
+  const computedPos = window.getComputedStyle(containerEl).position;
+  const patchedPos = computedPos === "static";
+  if (patchedPos) containerEl.style.position = "relative";
+
+  containerEl.classList.add("dg-posting-host");
+  containerEl.setAttribute("aria-busy", "true");
+
+  const overlay = document.createElement("div");
+  overlay.className = "dg-posting-overlay";
+  overlay.setAttribute("role", "status");
+  overlay.setAttribute("aria-live", "polite");
+
+  const viewport = document.createElement("div");
+  viewport.className = "dg-posting-overlay__viewport";
+
+  const card = document.createElement("div");
+  card.className = "dg-posting-card";
+
+  const visual = document.createElement("div");
+  visual.className = "dg-posting-visual";
+  visual.setAttribute("aria-hidden", "true");
+  visual.innerHTML = `
+    <span class="dg-posting-visual__pulse"></span>
+    <span class="dg-posting-visual__ring"></span>
+    <svg class="dg-posting-visual__doc" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <path class="dg-posting-visual__sheet" d="M10 5.5h10.5L26 11v19.5a1.5 1.5 0 0 1-1.5 1.5h-14A1.5 1.5 0 0 1 9 30.5V7A1.5 1.5 0 0 1 10.5 5.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+      <path d="M20 5.5V11h5.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+      <path class="dg-posting-visual__line dg-posting-visual__line--1" d="M13 16.5h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+      <path class="dg-posting-visual__line dg-posting-visual__line--2" d="M13 21h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+      <path class="dg-posting-visual__line dg-posting-visual__line--3" d="M13 25.5h6.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+    </svg>
+  `;
+
+  const titleEl = document.createElement("div");
+  titleEl.className = "dg-posting-card__title";
+  titleEl.textContent = title;
+
+  const subEl = document.createElement("div");
+  subEl.className = "dg-posting-card__sub";
+  subEl.textContent = subtitle;
+
+  const track = document.createElement("div");
+  track.className = "dg-posting-progress";
+  const bar = document.createElement("div");
+  bar.className = "dg-posting-progress__bar";
+  track.append(bar);
+
+  card.append(visual, titleEl, subEl, track);
+  viewport.append(card);
+  overlay.append(viewport);
+  containerEl.append(overlay);
+
+  // Trigger smooth CSS entrance on next frame
+  requestAnimationFrame(() => {
+    if (overlay.isConnected) overlay.classList.add("is-visible");
+  });
+
+  let closed = false;
+  const handle = {
+    update(next = {}) {
+      if (closed) return;
+      if (typeof next.title === "string") titleEl.textContent = next.title;
+      if (typeof next.subtitle === "string") subEl.textContent = next.subtitle;
+    },
+    close() {
+      if (closed) return;
+      closed = true;
+      if (_postingOverlayByHost.get(containerEl) === handle) {
+        _postingOverlayByHost.delete(containerEl);
+      }
+      containerEl.classList.remove("dg-posting-host");
+      containerEl.removeAttribute("aria-busy");
+      if (patchedPos) containerEl.style.position = prevInlinePos;
+      overlay.classList.remove("is-visible");
+      overlay.classList.add("is-leaving");
+      const removeNow = () => {
+        if (overlay.parentNode) overlay.remove();
+      };
+      setTimeout(removeNow, 170);
+    },
+  };
+
+  _postingOverlayByHost.set(containerEl, handle);
+  return handle;
+}
+
+export function syncDocPostingOverlay(containerEl, active, opts = {}) {
+  if (!containerEl) return;
+  if (active) {
+    showDocPostingOverlay(containerEl, opts);
+  } else {
+    _postingOverlayByHost.get(containerEl)?.close();
+  }
 }

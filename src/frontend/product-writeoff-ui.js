@@ -1,4 +1,5 @@
 import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-2";
+import { showDocPostingOverlay } from "./onec-ui-kit.js?v=dg-kit-29";
 
 const quantityFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 
@@ -590,6 +591,12 @@ export function renderProductWriteOffView({
       cancelBtn.disabled = true;
       submitBtn.textContent = orderRemovals.length > 0 ? "Списываем и обновляем заказы…" : "Проводим списание…";
       showFeedback("");
+      const postingOverlay = showDocPostingOverlay(body, {
+        title: "Проведение списания",
+        subtitle: orderRemovals.length > 0
+          ? "Списание и обновление заказов в 1С…"
+          : "Проведение документа в 1С…",
+      });
 
       try {
         const response = await fetch(`/api/nomenclature/products/${encodeURIComponent(productId)}/write-off`, {
@@ -619,6 +626,7 @@ export function renderProductWriteOffView({
         if (viewAbort.signal.aborted || !isCurrent()) return;
         showFeedback(error instanceof Error ? error.message : "Не удалось провести списание.", true);
       } finally {
+        postingOverlay.close();
         submitting = false;
         submitBtn.disabled = false;
         cancelBtn.disabled = false;
