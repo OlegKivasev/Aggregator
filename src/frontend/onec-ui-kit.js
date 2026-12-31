@@ -3014,7 +3014,7 @@ export function createSearchableCombobox({
           btn.dataset.comboOptionId = opt.id;
           const main = node("span", undefined, "dg-picker-option__main");
           main.append(node("span", opt.name, "dg-picker-option__name dg-ctx-menu__label"));
-          const metaText = opt.meta || opt.synonyms || "";
+          const metaText = opt.meta || "";
           if (metaText) {
             main.append(node("span", metaText, "dg-picker-option__meta"));
           }

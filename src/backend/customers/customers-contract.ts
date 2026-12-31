@@ -162,6 +162,7 @@ export interface CustomerContactItem {
 export interface VehicleOptionItem {
   id: string;
   name: string;
+  synonyms?: string;
 }
 
 export interface CustomerCardInfo {
@@ -1127,8 +1128,9 @@ export function parseCustomersResult(value: unknown): CustomersResult {
     return {
       view: "vehicleOptions",
       items: data.items.map((entry) => {
-        const obj = objectFields(entry, ["id", "name"]);
-        return { id: parseUuid(obj.id), name: text(obj.name, 200) };
+        const obj = objectFields(entry, ["id", "name", "synonyms"]);
+        const synonyms = obj.synonyms === undefined ? undefined : text(obj.synonyms, 300);
+        return { id: parseUuid(obj.id), name: text(obj.name, 200), ...(synonyms ? { synonyms } : {}) };
       }),
     };
   }

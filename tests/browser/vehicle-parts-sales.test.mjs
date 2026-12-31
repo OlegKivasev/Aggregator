@@ -90,8 +90,8 @@ test("vehicle parts sales search filters by brand/model/query, switches price ty
             body.customers = {
               view: "vehicleOptions",
               items: [
-                { id: modelVesta, name: "Vesta" },
-                { id: modelGranta, name: "Granta" },
+                { id: modelVesta, name: "Vesta", synonyms: "Веста" },
+                { id: modelGranta, name: "Granta", synonyms: "Гранта" },
               ],
             };
           } else if (req.view === "vehiclePartsSales") {
@@ -210,10 +210,12 @@ test("vehicle parts sales search filters by brand/model/query, switches price ty
     assert.ok(layoutMetrics.iconW > 0 && layoutMetrics.iconW <= 24, `Icon width should be compact, got ${layoutMetrics.iconW}`);
     assert.ok(layoutMetrics.scrollH >= 600, `Table container should stretch full height on 900px viewport, got ${layoutMetrics.scrollH}`);
 
-    // Typing synonym "лада" must match "Lada"
+    // Typing synonym "лада" must match "Lada" AND synonyms text must NOT be rendered in dropdown option
     await page.locator("#vp-brand-input").fill("лада");
-    await page.getByRole("option", { name: /Lada/i }).first().waitFor({ state: "visible", timeout: 5_000 });
+    const ladaOpt = page.getByRole("option", { name: /Lada/i }).first();
+    await ladaOpt.waitFor({ state: "visible", timeout: 5_000 });
     assert.equal(await page.getByRole("option", { name: /Audi/i }).count(), 0);
+    assert.equal((await ladaOpt.textContent()).includes("ВАЗ"), false, "Synonyms must NOT be displayed in dropdown list");
 
     // Typing exact brand "lada" must keep dropdown filtered to "Lada" (not reset to full unfiltered list)
     await page.locator("#vp-brand-input").fill("lada");
@@ -253,9 +255,12 @@ test("vehicle parts sales search filters by brand/model/query, switches price ty
       { timeout: 8_000 },
     );
 
-    // Filter by model Vesta -> only Vesta row remains
-    await page.locator("#vp-model-input").click();
-    await page.getByRole("option", { name: "Vesta" }).first().click();
+    // Filter by model synonym "веста" -> matches "Vesta" without showing synonym text, and filters table
+    await page.locator("#vp-model-input").fill("веста");
+    const vestaOpt = page.getByRole("option", { name: /Vesta/i }).first();
+    await vestaOpt.waitFor({ state: "visible", timeout: 5_000 });
+    assert.equal((await vestaOpt.textContent()).includes("Веста"), false, "Model synonyms must NOT be displayed in dropdown list");
+    await vestaOpt.click();
     await page.waitForFunction(
       () => {
         const rows = document.querySelectorAll("#vehicle-parts-function tbody tr[data-vp-key]");
