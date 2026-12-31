@@ -245,6 +245,9 @@ test("label printing form opens in desktop workspace, picks goods, scans barcode
     await page.waitForTimeout(200);
     assert.equal(stockRequestsCount, stockBeforeOpen, "Opening empty label printing form must not hit 1C");
 
+    // No duplicate top title bar inside the form (UI Kit: title is in workspace topbar)
+    assert.equal(await page.locator("#label-printing-function .lp-topbar").count(), 0, "Form must not render duplicate topbar title");
+
     // Verify default visible columns and zero header truncation
     const headerCheck = await page.evaluate(() => {
       const ths = [...document.querySelectorAll("#label-printing-function .lp-table thead th")];
@@ -290,6 +293,18 @@ test("label printing form opens in desktop workspace, picks goods, scans barcode
       { timeout: 5_000 },
     );
 
+    // Picker tables must use unified UI Kit .dg-table with column resizers and zero pre-selected rows
+    const pickerUiKitCheck = await page.evaluate(() => ({
+      listIsDgTable: Boolean(document.querySelector("dialog.lp-picker-dialog table.dg-table.lp-picker__table")),
+      basketIsDgTable: Boolean(document.querySelector("dialog.lp-picker-dialog table.dg-table.lp-basket__table")),
+      resizerCount: document.querySelectorAll("dialog.lp-picker-dialog .lp-picker__table thead th .dg-col-resizer").length,
+      preselectedListRows: document.querySelectorAll("dialog.lp-picker-dialog .lp-picker__table tbody tr.is-selected").length,
+    }));
+    assert.equal(pickerUiKitCheck.listIsDgTable, true, "Picker list must use unified UI Kit .dg-table");
+    assert.equal(pickerUiKitCheck.basketIsDgTable, true, "Picker basket must use unified UI Kit .dg-table");
+    assert.ok(pickerUiKitCheck.resizerCount >= 5, "Picker table columns must have UI Kit resizers");
+    assert.equal(pickerUiKitCheck.preselectedListRows, 0, "Picker list must not pre-select rows before user click");
+
     // Empty basket must be hidden on open (UI Kit auto-hide empty rule)
     assert.equal(
       await page.locator("dialog.lp-picker-dialog .lp-basket").isVisible(),
@@ -325,6 +340,8 @@ test("label printing form opens in desktop workspace, picks goods, scans barcode
 
     const rowCountAfterPick = await page.locator("#label-printing-function .lp-table tbody tr[data-row-uid]").count();
     assert.equal(rowCountAfterPick, 2);
+    const selectedAfterPick = await page.locator("#label-printing-function .lp-table tbody tr.is-selected").count();
+    assert.equal(selectedAfterPick, 0, "Transferred rows must NOT be pre-selected by default");
 
     // Lookup existing barcode via barcode dialog -> increments quantity on prodWithBc from 1 to 2
     await page.click("#lp-barcode-btn");

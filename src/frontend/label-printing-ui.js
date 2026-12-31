@@ -317,12 +317,12 @@ function createNomenclaturePickerModal({ onTransfer, onBarcodeRequest }) {
   const basketWrap = node("div", undefined, "lp-basket dg-auto-hide-empty");
   basketWrap.hidden = true;
   const basketScroll = node("div", undefined, "lp-basket__scroll");
-  const basketTable = node("table", undefined, "lp-basket__table");
+  const basketTable = node("table", undefined, "dg-table lp-basket__table");
   basketTable.innerHTML = `
     <colgroup>
       <col style="width: auto">
-      <col style="width: 130px">
-      <col style="width: 94px">
+      <col style="width: 132px">
+      <col style="width: 96px">
       <col style="width: 68px">
       <col style="width: 98px">
       <col style="width: 36px">
@@ -331,9 +331,9 @@ function createNomenclaturePickerModal({ onTransfer, onBarcodeRequest }) {
       <tr>
         <th>Номенклатура</th>
         <th>Артикул</th>
-        <th style="text-align:right">Количество</th>
-        <th style="text-align:center">Ед.</th>
-        <th style="text-align:right">Цена</th>
+        <th class="lp-col-num">Количество</th>
+        <th class="lp-col-center">Ед.</th>
+        <th class="lp-col-num">Цена</th>
         <th></th>
       </tr>
     </thead>
@@ -505,7 +505,7 @@ function createNomenclaturePickerModal({ onTransfer, onBarcodeRequest }) {
   });
 
   const searchCtrl = createToolbarSearch({
-    placeholder: "Поиск: введите строку и нажмите Enter",
+    placeholder: "Поиск по названию, артикулу, ШК…",
     ariaLabel: "Поиск номенклатуры",
     className: "lp-picker__search-wrap",
     onInput: (val) => {
@@ -535,32 +535,36 @@ function createNomenclaturePickerModal({ onTransfer, onBarcodeRequest }) {
     right: [searchCtrl.el],
   });
 
-  const listScroll = node("div", undefined, "lp-picker__scroll");
-  const listTable = node("table", undefined, "lp-picker__table");
-  listTable.innerHTML = `
-    <colgroup>
-      <col style="width: auto">
-      <col style="width: 145px">
-      <col style="width: 96px">
-      <col style="width: 96px">
-      <col style="width: 148px">
-      <col data-picker-price-col style="width: 98px">
-    </colgroup>
-    <thead>
-      <tr>
-        <th>Наименование</th>
-        <th>Артикул</th>
-        <th style="text-align:center">Остаток<div class="lp-picker__subhead"><span>О</span><span>З</span></div></th>
-        <th style="text-align:center">Поступление<div class="lp-picker__subhead"><span>О</span><span>З</span></div></th>
-        <th>Штрихкод</th>
-        <th data-picker-price-th style="text-align:right">Цена</th>
-      </tr>
-    </thead>
-    <tbody></tbody>
-  `;
-  const listTbody = listTable.querySelector("tbody");
-  const priceColEl = listTable.querySelector("col[data-picker-price-col]");
-  const priceThEl = listTable.querySelector("th[data-picker-price-th]");
+  const listScroll = node("div", undefined, "dg-scroll dg-doc-scroll lp-picker__scroll");
+  const listTable = node("table", undefined, "dg-table lp-picker__table");
+  const listThead = document.createElement("thead");
+  const listHeadTr = document.createElement("tr");
+  const thPickerName = node("th", "Наименование");
+  const thPickerArticle = node("th", "Артикул");
+  const thPickerStock = node("th", undefined, "lp-col-split");
+  thPickerStock.append(stockColumnHeader("Остаток"));
+  const thPickerIncoming = node("th", undefined, "lp-col-split");
+  thPickerIncoming.append(stockColumnHeader("Поступление"));
+  const thPickerBarcode = node("th", "Штрихкод");
+  const thPickerPrice = node("th", "Цена", "lp-col-num");
+  thPickerPrice.dataset.pickerPriceTh = "1";
+  listHeadTr.append(thPickerName, thPickerArticle, thPickerStock, thPickerIncoming, thPickerBarcode, thPickerPrice);
+  listThead.append(listHeadTr);
+  const listTbody = document.createElement("tbody");
+  listTable.append(listThead, listTbody);
+
+  attachManualTableColumnResizers(listTable, "label-printing-picker", [
+    { th: thPickerName, key: "name", label: "Наименование", minWidth: 220, stretch: true },
+    { th: thPickerArticle, key: "article", label: "Артикул", width: 145, minWidth: 80, stretch: false },
+    { th: thPickerStock, key: "stock", label: "Остаток", width: 96, minWidth: 72, stretch: false },
+    { th: thPickerIncoming, key: "incoming", label: "Поступление", width: 96, minWidth: 72, stretch: false },
+    { th: thPickerBarcode, key: "barcode", label: "Штрихкод", width: 148, minWidth: 96, stretch: false },
+    { th: thPickerPrice, key: "price", label: "Цена", width: 102, minWidth: 72, stretch: false },
+  ], { title: "Ширина столбцов — Подбор номенклатуры" });
+  attachPcRowSelectionGuard(listTable);
+
+  const priceColEl = listTable.querySelector('colgroup col[data-dg-col="price"]');
+  const priceThEl = thPickerPrice;
   const sentinel = node("div");
   sentinel.style.height = "1px";
   listScroll.append(listTable, sentinel);
@@ -681,7 +685,6 @@ function createNomenclaturePickerModal({ onTransfer, onBarcodeRequest }) {
     const existing = basketItems.find((b) => b.key === key);
     if (existing) {
       existing.quantity = Math.max(1, (Number(existing.quantity) || 0) + qtyDelta);
-      selectedBasketKey = existing.key;
     } else {
       const item = {
         key,
@@ -697,11 +700,10 @@ function createNomenclaturePickerModal({ onTransfer, onBarcodeRequest }) {
         replacements: product.replacements || [],
       };
       basketItems.push(item);
-      selectedBasketKey = item.key;
     }
     renderBasket();
     syncListBasketMarks();
-    const tr = basketTbody.querySelector(`tr[data-basket-key="${CSS.escape(selectedBasketKey)}"]`);
+    const tr = basketTbody.querySelector(`tr[data-basket-key="${CSS.escape(key)}"]`);
     tr?.scrollIntoView({ block: "nearest" });
   };
 
@@ -779,23 +781,13 @@ function createNomenclaturePickerModal({ onTransfer, onBarcodeRequest }) {
     const tdArt = node("td", product.article || "");
     tdArt.title = product.article || "";
 
-    // Остаток О | З
-    const tdStock = node("td");
-    tdStock.style.textAlign = "center";
-    if (product.stockDetails) {
-      tdStock.append(stockQuantity(product, product.quantity, incomingPopover, catalogueUrl(product)));
-    } else {
-      const pair = node("div", undefined, "lp-picker__pair");
-      const orig = node("span", product.quantity > 0 ? qtyFmt.format(product.quantity) : "");
-      if (product.quantity > 0) orig.className = "lp-stock-orig";
-      pair.append(orig, node("span", ""));
-      tdStock.append(pair);
-    }
+    // Остаток О | З (unified UI Kit stockQuantity + applyStockIndication)
+    const tdStock = node("td", undefined, "lp-col-center");
+    tdStock.append(stockQuantity(product, product.quantity, incomingPopover, catalogueUrl(product)));
     applyStockIndication(tdStock, product, product.quantity);
 
     // Поступление О | З
-    const tdInc = node("td");
-    tdInc.style.textAlign = "center";
+    const tdInc = node("td", undefined, "lp-col-center");
     const incPair = node("div", undefined, "lp-picker__pair");
     const incOrig = Number(product.incoming?.original) || 0;
     const incRepl = Number(product.incoming?.replacement) || 0;
@@ -811,9 +803,8 @@ function createNomenclaturePickerModal({ onTransfer, onBarcodeRequest }) {
     tdBc.title = bc;
 
     // Цена
-    const tdPrice = node("td", formatPriceCell(extractProductPrice(product)) || "—");
+    const tdPrice = node("td", formatPriceCell(extractProductPrice(product)) || "—", "lp-col-num");
     tdPrice.dataset.pickerPriceTd = "1";
-    tdPrice.style.textAlign = "right";
     tdPrice.hidden = !priceEnabled;
 
     tr.append(tdName, tdArt, tdStock, tdInc, tdBc, tdPrice);
@@ -900,7 +891,7 @@ function createNomenclaturePickerModal({ onTransfer, onBarcodeRequest }) {
       const incoming = Array.isArray(payload?.products) ? payload.products : [];
       if (reset) {
         stockRows = incoming;
-        selectedStockId = incoming[0]?.id || null;
+        selectedStockId = null;
         // Sync prices into already-added basket items if prices just arrived
         if (basketItems.length > 0) {
           let basketUpdated = false;
@@ -1201,18 +1192,8 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
   // Load global admin defaults once (no extra requests on subsequent opens)
   void loadGlobalFormLayoutsOnce();
 
-  // --- Root Shell ---
+  // --- Root Shell (no duplicate top title bar — active form title is in desktop-workspace topbar) ---
   const shell = node("div", undefined, "lp-shell dg-doc-section");
-
-  // --- 1. Top Form Bar (Title + "Ещё ▾" + Close "×") ---
-  const topbar = node("div", undefined, "lp-topbar");
-  const topbarLeft = node("div", undefined, "lp-topbar__left");
-  const topbarTitle = node("h2", "Печать этикеток и ценников", "lp-topbar__title");
-  const mockupBadge = node("span", "Макет печати", "lp-topbar__badge");
-  mockupBadge.title = "Подбор, сканирование и редактирование списка работают с 1С. Печать на принтере будет подключена на следующем этапе.";
-  topbarLeft.append(topbarTitle, mockupBadge);
-
-  const topbarRight = node("div", undefined, "lp-topbar__right");
 
   const openColumnsDialog = () => {
     const globalDef = getCachedGlobalFormLayout(FORM_KEY);
@@ -1349,8 +1330,7 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
     },
   });
 
-  topbarRight.append(moreMenu, formCloseBtn);
-  topbar.append(topbarLeft, topbarRight);
+  // "Ещё ▾" and "×" live on the right side of the unified table toolbar (UI Kit standard)
 
   // --- Non-blocking info/warning banner ---
   const banner = node("div", undefined, "lp-banner");
@@ -1539,7 +1519,7 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
 
   const toolbar = createTableToolbar({
     left: [printBtn, pickGoodsBtn, barcodeBtn, rowToolsGroup],
-    right: [tableSearch.el],
+    right: [tableSearch.el, moreMenu, formCloseBtn],
   });
 
   const tableScroll = node("div", undefined, "dg-scroll dg-doc-scroll");
@@ -1566,7 +1546,7 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
   footerRight.append(navCluster.el);
   footer.append(footerLeft, footerRight);
 
-  shell.append(topbar, banner, body, footer);
+  shell.append(banner, body, footer);
   section.replaceChildren(shell);
 
   // --- Helpers for columns & data ---
@@ -1661,16 +1641,15 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
       }
     }
 
-    if (addedUids.length) {
-      selectedUids.clear();
-      for (const uid of addedUids) selectedUids.add(uid);
-      anchorUid = addedUids[addedUids.length - 1];
-    }
+    // Do not auto-select rows on add/transfer (UI Kit: rows are highlighted only on explicit user click/keyboard nav)
+    selectedUids.clear();
+    anchorUid = null;
 
     renderTable({ flashUids: flash ? new Set(addedUids) : null });
 
-    if (anchorUid) {
-      const tr = tbody.querySelector(`tr[data-row-uid="${CSS.escape(anchorUid)}"]`);
+    const lastAdded = addedUids[addedUids.length - 1];
+    if (lastAdded) {
+      const tr = tbody.querySelector(`tr[data-row-uid="${CSS.escape(lastAdded)}"]`);
       tr?.scrollIntoView({ block: "nearest" });
     }
   };
@@ -2228,15 +2207,18 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
     const tr = event.target.closest("tr[data-row-uid]");
     if (!tr) return;
     const displayed = getDisplayedRows();
-    const orderedIds = displayed.map((r) => r.uid);
+    const orderedKeys = displayed.map((r) => r.uid);
     const uid = tr.dataset.rowUid;
-    anchorUid = applyPcRowSelectionClick(event, {
-      id: uid,
-      orderedIds,
+    const res = applyPcRowSelectionClick(event, {
+      key: uid,
+      orderedKeys,
       selectedSet: selectedUids,
-      anchorId: anchorUid,
+      anchorKey: anchorUid,
     });
-    syncSelectionStyles();
+    if (res.changed) {
+      anchorUid = res.anchorKey;
+      syncSelectionStyles();
+    }
   });
 
   // Row context menu (ПКМ)

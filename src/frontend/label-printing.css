@@ -14,56 +14,6 @@
   font-family: inherit;
 }
 
-/* Top bar of the form: title + "Ещё ▾" + close "×" */
-.lp-topbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 8px 14px;
-  border-bottom: 1px solid var(--dg-border, #e2e8f0);
-  background: var(--dg-surface, #fff);
-  flex-shrink: 0;
-}
-
-.lp-topbar__left {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-
-.lp-topbar__title {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 700;
-  line-height: 1.25;
-  color: var(--dg-ink, #1e293b);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.lp-topbar__badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--dg-muted, #64748b);
-  background: var(--dg-surface-soft, #f8fafc);
-  border: 1px solid var(--dg-border, #e2e8f0);
-  white-space: nowrap;
-}
-
-.lp-topbar__right {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
 /* Non-blocking status / toast banner inside form */
 .lp-banner {
   display: flex;
@@ -112,7 +62,7 @@
   background: rgba(15, 23, 42, 0.08);
 }
 
-/* Main table area */
+/* Main table area (no duplicate form title bar — title is in desktop-workspace topbar) */
 .lp-body {
   display: flex;
   flex-direction: column;
@@ -342,7 +292,7 @@ dialog.lp-picker-dialog [hidden] {
   overflow: hidden;
 }
 
-/* Top basket panel (chosen goods before transfer) */
+/* Top basket panel (chosen goods before transfer — unified UI Kit .dg-table) */
 .lp-basket {
   display: flex;
   flex-direction: column;
@@ -354,10 +304,10 @@ dialog.lp-picker-dialog [hidden] {
 }
 
 .lp-basket__scroll {
-  height: 150px;
+  max-height: 165px;
   overflow: auto;
   border-bottom: 1px solid var(--dg-border, #e2e8f0);
-  background: #fff;
+  background: var(--dg-surface, #fff);
 }
 
 .lp-basket.is-collapsed .lp-basket__scroll {
@@ -366,46 +316,36 @@ dialog.lp-picker-dialog [hidden] {
 
 .lp-basket__table {
   width: 100%;
-  border-collapse: separate;
-  border-spacing: 0;
   table-layout: fixed;
-  font-size: 12.5px;
   font-variant-numeric: tabular-nums;
 }
 
-.lp-basket__table thead th {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  background: #fefce8;
-  border-bottom: 1px solid #e5e0b8;
-  border-right: 1px solid #eee9c6;
-  padding: 5px 8px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--dg-ink, #334155);
-  text-align: left;
-  white-space: nowrap;
+.lp-basket__table td {
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.lp-basket__table thead th:last-child {
-  border-right: 0;
-}
-
-.lp-basket__table tbody td {
-  padding: 4px 8px;
-  border-bottom: 1px solid #f1f5f9;
-  border-right: 1px solid #f1f5f9;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  vertical-align: middle;
 }
 
-.lp-basket__table tbody tr.is-selected {
-  background: var(--dg-selected-row, #fde68a) !important;
+.dg-table.lp-basket__table td:last-child,
+.dg-table.lp-basket__table th:last-child {
+  padding-left: 4px;
+  padding-right: 4px;
+  text-align: center;
+  text-overflow: clip;
+}
+
+.dg-table.lp-picker__table th.lp-col-num,
+.dg-table.lp-picker__table td.lp-col-num,
+.dg-table.lp-basket__table th.lp-col-num,
+.dg-table.lp-basket__table td.lp-col-num {
+  text-align: right;
+}
+
+.dg-table.lp-picker__table th.lp-col-center,
+.dg-table.lp-picker__table td.lp-col-center,
+.dg-table.lp-basket__table th.lp-col-center,
+.dg-table.lp-basket__table td.lp-col-center {
+  text-align: center;
 }
 
 .lp-basket__qty-input {
@@ -484,11 +424,11 @@ dialog.lp-picker-dialog [hidden] {
   opacity: 0.8;
 }
 
-/* Collapsible 1C filter block inside picker */
+/* Collapsible filter block inside picker — unified UI Kit surface */
 .lp-picker-filters {
-  border: 1px solid #e9e4c5;
+  border: 1px solid var(--dg-border, #e2e8f0);
   border-radius: 6px;
-  background: #fefce8;
+  background: var(--dg-surface-soft, #f8fafc);
   padding: 6px 10px;
   flex-shrink: 0;
 }
@@ -499,7 +439,7 @@ dialog.lp-picker-dialog [hidden] {
   gap: 6px;
   font-size: 12.5px;
   font-weight: 600;
-  color: #15803d;
+  color: var(--dg-ink-secondary, #334155);
   cursor: pointer;
   user-select: none;
   list-style: none;
@@ -526,10 +466,10 @@ dialog.lp-picker-dialog [hidden] {
 }
 
 .lp-picker-filter-item .dg-uiselect {
-  min-width: 150px;
+  min-width: 156px;
 }
 
-/* Picker list toolbar & table */
+/* Picker list toolbar & unified UI Kit .dg-table */
 .lp-picker__list-wrap {
   display: flex;
   flex-direction: column;
@@ -546,8 +486,8 @@ dialog.lp-picker-dialog [hidden] {
 }
 
 .lp-picker__search-wrap {
-  min-width: 280px;
-  width: min(380px, 42vw);
+  min-width: 300px;
+  width: min(400px, 44vw);
 }
 
 .lp-picker__scroll {
@@ -556,81 +496,36 @@ dialog.lp-picker-dialog [hidden] {
   overflow: auto;
   border: 1px solid var(--dg-border, #e2e8f0);
   border-radius: 0 0 6px 6px;
-  background: #fff;
+  background: var(--dg-surface, #fff);
 }
 
 .lp-picker__table {
   width: 100%;
-  border-collapse: separate;
-  border-spacing: 0;
   table-layout: fixed;
-  font-size: 12.5px;
   font-variant-numeric: tabular-nums;
 }
 
-.lp-picker__table thead th {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  background: var(--dg-head-bg, #f8fafc);
-  border-bottom: 1px solid var(--dg-border, #cbd5e1);
-  border-right: 1px solid var(--dg-border, #e2e8f0);
-  padding: 5px 8px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--dg-ink, #334155);
-  text-align: left;
+.lp-picker__table th {
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
-.lp-picker__table thead th:last-child {
-  border-right: 0;
-}
-
-.lp-picker__subhead {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 2px;
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--dg-muted, #64748b);
-  margin-top: 2px;
-  border-top: 1px solid var(--dg-border, #e2e8f0);
-  padding-top: 2px;
-}
-
-.lp-picker__subhead span {
+.lp-picker__table th.lp-col-split {
+  height: auto;
+  padding-top: 4px;
+  padding-bottom: 3px;
   text-align: center;
 }
 
-.lp-picker__table tbody tr {
-  cursor: pointer;
-}
-
-.lp-picker__table tbody tr:hover {
-  background: #f8fafc;
-}
-
-.lp-picker__table tbody tr.is-selected {
-  background: var(--dg-selected-row, #fde68a) !important;
+.lp-picker__table td {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .lp-picker__table tbody tr.is-in-basket td:first-child::after {
   content: " ✓";
-  color: #15803d;
+  color: var(--dg-primary, #15803d);
   font-weight: 700;
-}
-
-.lp-picker__table tbody td {
-  padding: 5px 8px;
-  border-bottom: 1px solid #f1f5f9;
-  border-right: 1px solid #f1f5f9;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  vertical-align: middle;
 }
 
 .lp-picker__name-cell {
