@@ -1200,14 +1200,12 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       }
       if (view.card) view.card.deletionMark = nextDeleted;
       document.dispatchEvent(new Event("orders-updated"));
-      await dgConfirmDialog({
-        title: nextDeleted ? "Помечен на удаление" : "Пометка удаления снята",
-        text: nextDeleted
-          ? `Документ «${docLabel}${numStr}» помечен на удаление в 1С.`
-          : `Пометка удаления с документа «${docLabel}${numStr}» снята в 1С.`,
-        confirmLabel: "ОК",
-        alertOnly: true,
-      });
+      if (nextDeleted) {
+        overlay?.close();
+        view.deletionBusy = false;
+        if (current === view) forceClose();
+        return;
+      }
     } catch (error) {
       await dgConfirmDialog({
         title: "Пометка на удаление",

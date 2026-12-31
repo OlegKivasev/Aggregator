@@ -720,10 +720,6 @@ function createPaymentTabController({ key, kind, initialPayload, onReturnToSourc
         const updated = Array.isArray(res?.updated) ? res.updated[0] : null;
         model.deletionMark = updated ? Boolean(updated.deletionMark) : !curDeleted;
         if (updated && "posted" in updated) model.posted = Boolean(updated.posted);
-        feedback = {
-          tone: "success",
-          text: model.deletionMark ? "Документ помечен на удаление в 1С." : "Пометка удаления снята в 1С.",
-        };
         const affectedOrderIds = new Set();
         if (model.baseDocumentId) affectedOrderIds.add(String(model.baseDocumentId));
         for (const r of (model.rows || [])) {
@@ -736,12 +732,22 @@ function createPaymentTabController({ key, kind, initialPayload, onReturnToSourc
         }
         document.dispatchEvent(new Event("orders-updated"));
         notifyTabsChanged();
+        if (model.deletionMark) {
+          overlay?.close();
+          saving = false;
+          await closeDesktopPaymentDoc(key, { force: true });
+          return;
+        }
+        feedback = {
+          tone: "success",
+          text: "Пометка удаления снята в 1С.",
+        };
       } catch (err) {
         feedback = { tone: "error", text: err?.message || "Не удалось изменить пометку удаления." };
       } finally {
         overlay?.close();
         saving = false;
-        render();
+        if (root.isConnected) render();
       }
     };
 

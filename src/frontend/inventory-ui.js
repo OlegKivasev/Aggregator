@@ -1260,13 +1260,17 @@ export function bootstrapInventory(section) {
         doc.deletionMark = updated ? Boolean(updated.deletionMark) : !curDeleted;
         const listRow = listItems.find((x) => x.id === docId);
         if (listRow) listRow.deletionMark = Boolean(doc.deletionMark);
+        if (doc.deletionMark) {
+          dirty = false;
+          overlay?.close();
+          deletionBusy = false;
+          void closeTab(key);
+          return;
+        }
         syncHeaderState();
         renderLocalTabStrip();
         notifyWorkspace();
-        showToast(
-          doc.deletionMark ? "Инвентаризация помечена на удаление в 1С." : "Пометка удаления снята в 1С.",
-          "success",
-        );
+        showToast("Пометка удаления снята в 1С.", "success");
       } catch (error) {
         showToast(error?.message || "Не удалось изменить пометку удаления.", "error", 7000);
       } finally {

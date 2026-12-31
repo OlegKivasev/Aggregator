@@ -4132,16 +4132,20 @@ export function bootstrapReceipts(section) {
           }
           goodsCache.delete(saved.documentId);
           stale = true;
-          message.textContent = model.deletionMark
-            ? "Документ помечен на удаление в 1С."
-            : "Пометка удаления снята в 1С.";
-          message.dataset.tone = "success";
           window.dispatchEvent(new CustomEvent("aggregator-nomenclature-stock-changed", {
             detail: { source: "receipt-form-deletion", documentIds: [saved.documentId] },
           }));
           if (isCustomerReturn) {
             document.dispatchEvent(new Event("orders-updated"));
           }
+          if (model.deletionMark) {
+            overlay?.close();
+            receiptDeletionBusy = false;
+            void closeTab(targetKey, true);
+            return;
+          }
+          message.textContent = "Пометка удаления снята в 1С.";
+          message.dataset.tone = "success";
         } catch (error) {
           message.textContent = error?.message || "Не удалось изменить пометку удаления.";
           message.dataset.tone = "error";
@@ -8748,9 +8752,13 @@ export function bootstrapReceipts(section) {
               posted: Boolean(model.posted && !model.deletionMark),
             });
           }
-          message.textContent = model.deletionMark
-            ? "Установка цен помечена на удаление в 1С."
-            : "Пометка удаления снята в 1С.";
+          if (model.deletionMark) {
+            overlay?.close();
+            priceDeletionBusy = false;
+            void closeTab(targetKey, true);
+            return;
+          }
+          message.textContent = "Пометка удаления снята в 1С.";
           message.dataset.tone = "success";
         } catch (error) {
           message.textContent = error?.message || "Не удалось изменить пометку удаления.";
