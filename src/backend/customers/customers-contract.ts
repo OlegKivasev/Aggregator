@@ -1125,7 +1125,7 @@ export function parseCustomersResult(value: unknown): CustomersResult {
   }
   if (view === "vehicleOptions") {
     const data = objectFields(value, ["view", "items"]);
-    if (!Array.isArray(data.items) || data.items.length > 100) invalid();
+    if (!Array.isArray(data.items) || data.items.length > 2000) invalid();
     return {
       view: "vehicleOptions",
       items: data.items.map((entry) => {
