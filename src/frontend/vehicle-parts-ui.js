@@ -375,14 +375,30 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
           return;
         }
       }
-      if (row.documentType === "order" && typeof bridge?.openCustomerOrder === "function") {
-        bridge.openCustomerOrder({
-          documentId: row.documentId,
-          number: row.documentNumber || "",
-          date: row.date || "",
-          customerName: row.customerName || "",
-        });
-        return;
+      if (row.documentType === "order") {
+        const isArchived = /завершен|завершён|отменен|отменён/i.test(String(row.documentStatus || ""));
+        if (isArchived && typeof bridge?.openArchiveOrder === "function") {
+          bridge.openArchiveOrder({
+            documentId: row.documentId,
+            documentType: "order",
+            number: row.documentNumber || "",
+            date: row.date || "",
+            status: row.documentStatus || "Завершен успешно",
+            customerName: row.customerName || "",
+            contractName: row.contractName || "",
+            vehicleName: row.contractName || row.customerName || "",
+          });
+          return;
+        }
+        if (typeof bridge?.openCustomerOrder === "function") {
+          bridge.openCustomerOrder({
+            documentId: row.documentId,
+            number: row.documentNumber || "",
+            date: row.date || "",
+            customerName: row.customerName || "",
+          });
+          return;
+        }
       }
     }
     docDialog.open({

@@ -145,14 +145,31 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
           return;
         }
       }
-      if (row.documentType === "order" && typeof bridge?.openCustomerOrder === "function") {
-        bridge.openCustomerOrder({
-          documentId: row.documentId,
-          number: row.documentNumber || "",
-          date: row.date || "",
-          customerName: currentCustomerFallbackName || currentCard?.customer?.name || "",
-        });
-        return;
+      if (row.documentType === "order") {
+        const customerName = currentCustomerFallbackName || currentCard?.customer?.name || "";
+        const isArchived = /завершен|завершён|отменен|отменён/i.test(String(row.documentStatus || ""));
+        if (isArchived && typeof bridge?.openArchiveOrder === "function") {
+          bridge.openArchiveOrder({
+            documentId: row.documentId,
+            documentType: "order",
+            number: row.documentNumber || "",
+            date: row.date || "",
+            status: row.documentStatus || "Завершен успешно",
+            customerName,
+            contractName: row.contractName || "",
+            vehicleName: row.contractName || customerName,
+          });
+          return;
+        }
+        if (typeof bridge?.openCustomerOrder === "function") {
+          bridge.openCustomerOrder({
+            documentId: row.documentId,
+            number: row.documentNumber || "",
+            date: row.date || "",
+            customerName,
+          });
+          return;
+        }
       }
     }
     const docType = row.documentType === "receipt" ? "receipt" : "order";
