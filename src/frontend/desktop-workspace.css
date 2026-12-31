@@ -631,6 +631,31 @@ html:not(.desktop-workspace) .repairs-pc-filters-toggle {
     box-shadow: 0 1px 2px rgba(17, 24, 34, 0.05);
   }
 
+  html.desktop-workspace .dw-open-split-group.is-suspended {
+    border-style: dashed;
+    border-color: var(--dw-border-strong);
+    background: rgba(255, 255, 255, 0.42);
+    box-shadow: none;
+  }
+
+  html.desktop-workspace .dw-open-split-group.is-suspended .dw-open-split-group__head {
+    cursor: pointer;
+  }
+
+  html.desktop-workspace .dw-open-split-group.is-suspended .dw-open-split-group__label {
+    color: var(--muted);
+  }
+
+  html.desktop-workspace .dw-open-split-group.is-suspended:hover {
+    background: rgba(255, 255, 255, 0.68);
+  }
+
+  html.desktop-workspace .dw-open-split-group.is-suspended .dw-open-tab__slot {
+    background: rgba(15, 23, 42, 0.06);
+    border-color: var(--dw-border);
+    color: var(--muted);
+  }
+
   html.desktop-workspace[data-dw-rail="collapsed"] .dw-open-split-group {
     padding: 3px;
   }
