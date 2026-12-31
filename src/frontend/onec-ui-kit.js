@@ -503,6 +503,12 @@ export function createContextMenu() {
     el.replaceChildren();
   };
 
+  document.addEventListener("pointerdown", (event) => {
+    if (!el.hidden && !el.contains(event.target)) {
+      close();
+    }
+  }, true);
+
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !el.hidden) {
       event.preventDefault();
@@ -619,7 +625,7 @@ export function createContextMenu() {
       });
       btn.onclick = () => {
         close();
-        entry.run?.();
+        (entry.run || entry.onClick)?.();
       };
     }
     return btn;

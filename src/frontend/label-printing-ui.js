@@ -42,7 +42,7 @@ import {
   stepPcRowCellEditor,
   svgIcon,
   syncAutoHideEmptyContainer,
-} from "./onec-ui-kit.js?v=dg-kit-29";
+} from "./onec-ui-kit.js?v=dg-kit-30";
 import { createHidBarcodeScanner, normalizeScannedBarcode } from "./hid-barcode-scanner.js";
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
 import { applyStockIndication, stockColumnHeader, stockQuantity } from "./stock-details.js?v=split-stock-1";
@@ -1423,12 +1423,13 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
       if (rows.length > 0) {
         const ok = await dgConfirmDialog({
           title: "Закрыть форму печати?",
-          text: `В списке есть добавленные товары (${rows.length}). Закрыть окно?`,
+          text: `В списке есть добавленные товары (${rows.length}). При закрытии список будет очищен. Закрыть окно?`,
           confirmLabel: "Закрыть",
           cancelLabel: "Остаться",
         });
         if (!ok) return;
       }
+      clearFormData();
       onClose?.();
     },
   });
@@ -2491,6 +2492,21 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
     renderTable();
   };
 
+  const clearFormData = () => {
+    rows = [];
+    selectedUids.clear();
+    anchorUid = null;
+    searchFilter = "";
+    tableSearch.setValue?.("");
+    if (tableSearch.input) tableSearch.input.value = "";
+    hydratedDraftKey = draftStore.getKey();
+    draftStore.clear();
+    ctxMenu.close();
+    stockPopover.close();
+    hideBanner();
+    renderTable();
+  };
+
   // Delegated click & checkbox change on tbody
   tbody.addEventListener("change", (event) => {
     const cb = event.target.closest("input[data-row-check]");
@@ -2551,7 +2567,7 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
       items.push({
         label: "Открыть карточку товара",
         icon: ICONS.externalLink,
-        onClick: () => {
+        run: () => {
           const prod = { id: row.productId, name: row.name, article: row.article };
           void openProductCard(prod, tr, catalogueUrl(prod));
         },
@@ -2560,7 +2576,7 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
         items.push({
           label: "Быстрое редактирование (F2)",
           icon: ICONS.pencil,
-          onClick: () => openQuickEditProductDialog({
+          run: () => openQuickEditProductDialog({
             id: row.productId,
             name: row.name,
             article: row.article,
@@ -2574,7 +2590,7 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
       {
         label: selectedUids.size > 1 ? `Установить шаблон печати (${selectedUids.size})…` : "Выбрать шаблон печати…",
         icon: ICONS.priceTag,
-        onClick: () => {
+        run: () => {
           const targetCell = tr.querySelector('td[data-col-key="template"]') || tr.firstElementChild;
           const selectedRows = rows.filter((r) => selectedUids.has(r.uid));
           openTemplatePicker(targetCell, selectedRows.length ? selectedRows : [row]);
@@ -2584,18 +2600,18 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
         label: "Переместить вверх",
         icon: ICONS.arrowUp,
         disabled: rows.length < 2,
-        onClick: () => moveRows(-1),
+        run: () => moveRows(-1),
       },
       {
         label: "Переместить вниз",
         icon: ICONS.arrowDown,
         disabled: rows.length < 2,
-        onClick: () => moveRows(1),
+        run: () => moveRows(1),
       },
       {
         label: "Дублировать строку",
         icon: ICONS.copy,
-        onClick: () => {
+        run: () => {
           const idx = rows.findIndex((r) => r.uid === row.uid);
           const clone = { ...row, uid: `lp-${nextUid++}` };
           rows.splice(idx + 1, 0, clone);
@@ -2612,14 +2628,14 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
       items.push({
         label: "Скопировать артикул",
         icon: ICONS.copy,
-        onClick: () => void copyText(row.article),
+        run: () => void copyText(row.article),
       });
     }
     if (row.barcode) {
       items.push({
         label: "Скопировать штрихкод",
         icon: ICONS.barcode,
-        onClick: () => void copyText(row.barcode),
+        run: () => void copyText(row.barcode),
       });
     }
 
@@ -2629,7 +2645,7 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
         label: selectedUids.size > 1 ? `Удалить выбранные (${selectedUids.size})` : "Удалить строку (Del)",
         icon: ICONS.trash,
         danger: true,
-        onClick: () => deleteSelectedRows(),
+        run: () => deleteSelectedRows(),
       },
     );
 
@@ -2643,12 +2659,12 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
       {
         label: "Подобрать товары…",
         icon: ICONS.box,
-        onClick: () => pickerModal.open(),
+        run: () => pickerModal.open(),
       },
       {
         label: "Найти по штрихкоду (F7)",
         icon: ICONS.barcode,
-        onClick: () => barcodeDialog.open(),
+        run: () => barcodeDialog.open(),
       },
     ],
   });
@@ -2745,6 +2761,12 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
   document.addEventListener("aggregator-auth-ready", () => {
     restoreDraftIfNeeded();
     if (active) renderTable();
+  });
+
+  // Clear working list & persisted draft when the tab/form is explicitly closed
+  document.addEventListener("aggregator-dw-function-closed", (event) => {
+    if (event.detail?.functionKey !== "label-printing") return;
+    clearFormData();
   });
 
   document.addEventListener("aggregator-clear-user-session-cache", () => {

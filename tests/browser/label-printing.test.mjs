@@ -673,6 +673,78 @@ test("label printing form opens in desktop workspace, picks goods, scans barcode
     assert.equal(afterReload[0].template, "Этикетка 58×40");
     assert.equal(afterReload[0].qty, "3");
 
+    // 3. Right-click (ПКМ) -> "Дублировать строку", then ПКМ -> "Удалить строку (Del)" must actually work
+    const firstRow = page.locator("#label-printing-function .lp-table tbody tr[data-row-uid]").first();
+    await firstRow.click({ button: "right" });
+    const ctxMenu = page.locator(".dg-ctx-menu:not([hidden])");
+    await ctxMenu.waitFor({ state: "visible" });
+    await ctxMenu.locator('button[role="menuitem"]', { hasText: "Дублировать строку" }).click();
+    assert.equal(
+      await page.locator("#label-printing-function .lp-table tbody tr[data-row-uid]").count(),
+      2,
+      "Context menu 'Дублировать строку' must duplicate the row",
+    );
+
+    await page.locator("#label-printing-function .lp-table tbody tr[data-row-uid]").first().click({ button: "right" });
+    await ctxMenu.waitFor({ state: "visible" });
+    await ctxMenu.locator('button[role="menuitem"]', { hasText: "Удалить строку" }).click();
+    assert.equal(
+      await page.locator("#label-printing-function .lp-table tbody tr[data-row-uid]").count(),
+      1,
+      "Context menu 'Удалить строку' must delete the row",
+    );
+
+    // Clicking outside an open context menu must close it automatically
+    await page.locator("#label-printing-function .lp-table tbody tr[data-row-uid]").first().click({ button: "right" });
+    await ctxMenu.waitFor({ state: "visible" });
+    await page.locator("#label-printing-function .lp-footer").click();
+    await ctxMenu.waitFor({ state: "hidden" });
+
+    // 4. Closing the tab via open tabs panel "×" must clear items and localStorage draft so next open is empty
+    await page.locator('.dw-open-tab[data-dw-tab-key="label-printing"] .dw-open-tab__close').click();
+    await page.locator("#label-printing-function").waitFor({ state: "hidden" });
+    const draftAfterTabClose = await page.evaluate(() => {
+      const keys = Object.keys(localStorage).filter((k) => k.includes("label-printing.v1"));
+      return keys.map((k) => ({ k, v: localStorage.getItem(k) }));
+    });
+    assert.equal(draftAfterTabClose.length, 0, "Closing the tab must remove persisted draft from localStorage");
+
+    // Reopen from Склад -> Печать этикеток и ценников -> must be empty
+    await page.locator("#dw-sections-nav .dw-section-btn", { hasText: "Склад" }).click();
+    await page.waitForSelector("#dw-section-flyout:not([hidden])");
+    await page.locator("#dw-section-flyout button", { hasText: "Печать этикеток и ценников" }).click();
+    await page.waitForSelector("#label-printing-function:not([hidden])");
+    assert.equal(
+      await page.locator("#label-printing-function .lp-table tbody tr[data-row-uid]").count(),
+      0,
+      "Reopening form after tab close must start with 0 items",
+    );
+
+    // 5. Add a product by barcode, then close via inner form "×" (#lp-close-btn) + confirm -> reopen -> must be empty
+    await page.click("#lp-barcode-btn");
+    const bcDialog = page.locator("dialog.lp-barcode-dialog[open]");
+    await bcDialog.waitFor({ state: "visible" });
+    await bcDialog.locator("input").fill("2000077811033");
+    await bcDialog.locator('button[type="submit"]').click();
+    await page.waitForSelector("#label-printing-function .lp-table tbody tr[data-row-uid]");
+    assert.equal(await page.locator("#label-printing-function .lp-table tbody tr[data-row-uid]").count(), 1);
+
+    await page.click("#lp-close-btn");
+    const closeConfirm = page.locator("dialog.dg-confirm-dialog[open]");
+    await closeConfirm.waitFor({ state: "visible" });
+    await closeConfirm.locator("button", { hasText: "Закрыть" }).click();
+    await page.locator("#label-printing-function").waitFor({ state: "hidden" });
+
+    await page.locator("#dw-sections-nav .dw-section-btn", { hasText: "Склад" }).click();
+    await page.waitForSelector("#dw-section-flyout:not([hidden])");
+    await page.locator("#dw-section-flyout button", { hasText: "Печать этикеток и ценников" }).click();
+    await page.waitForSelector("#label-printing-function:not([hidden])");
+    assert.equal(
+      await page.locator("#label-printing-function .lp-table tbody tr[data-row-uid]").count(),
+      0,
+      "Reopening form after inner form close must start with 0 items",
+    );
+
     assert.deepEqual(jsErrors, [], `Unexpected JS errors: ${jsErrors.join("; ")}`);
 
     stopWorker = true;

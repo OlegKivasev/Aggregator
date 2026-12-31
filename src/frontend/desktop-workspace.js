@@ -3015,6 +3015,12 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     });
   }
 
+  function emitFunctionTabClosed(functionKey) {
+    if (functionKey === "cart") document.dispatchEvent(new CustomEvent("aggregator-cart-tab-closed"));
+    if (functionKey === "history") document.dispatchEvent(new CustomEvent("aggregator-history-tab-closed"));
+    document.dispatchEvent(new CustomEvent("aggregator-dw-function-closed", { detail: { functionKey } }));
+  }
+
   function closeFunctionTab(functionKey) {
     hideGroupPopover();
     const matchingGroup = findSplitGroupForFunction(functionKey);
@@ -3064,6 +3070,8 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
         }
         const idx = openFunctions.indexOf(functionKey);
         if (idx >= 0) openFunctions.splice(idx, 1);
+        scrollByFunction.delete(functionKey);
+        emitFunctionTabClosed(functionKey);
         persistState();
         if (!wasActive) {
           renderOpenTabs();
@@ -3129,8 +3137,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     const idx = openFunctions.indexOf(functionKey);
     if (idx >= 0) openFunctions.splice(idx, 1);
     scrollByFunction.delete(functionKey);
-    if (functionKey === "cart") document.dispatchEvent(new CustomEvent("aggregator-cart-tab-closed"));
-    if (functionKey === "history") document.dispatchEvent(new CustomEvent("aggregator-history-tab-closed"));
+    emitFunctionTabClosed(functionKey);
     persistState();
 
     if (
@@ -3191,10 +3198,12 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
     const keepFn = target.kind === "function" ? target.key : null;
     const keepCard = target.kind === "card" ? target.key : null;
     const keepOrder = target.kind === "order" ? target.key : null;
+    const closedFns = openFunctions.filter((k) => k !== keepFn);
     openFunctions = keepFn ? openFunctions.filter((k) => k === keepFn) : [];
     for (const key of [...scrollByFunction.keys()]) {
       if (key !== keepFn) scrollByFunction.delete(key);
     }
+    for (const key of closedFns) emitFunctionTabClosed(key);
     for (const card of [...productCards]) {
       if (card.key !== keepCard) closeDesktopProductCard(card.key);
     }
@@ -3214,8 +3223,10 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       activeSplitId = null;
       clearSplitPaneAttributes();
     }
+    const closedFns = [...openFunctions];
     openFunctions = [];
     scrollByFunction.clear();
+    for (const key of closedFns) emitFunctionTabClosed(key);
     for (const card of [...productCards]) {
       closeDesktopProductCard(card.key);
     }
