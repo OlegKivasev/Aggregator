@@ -1625,6 +1625,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
       if (view.mode === "archive") {
         view.feedback.textContent = "";
         delete view.feedback.dataset.tone;
+        pcJournal?.setFeedback("", "");
         renderArchiveRows();
       }
     } catch (error) {
@@ -1632,10 +1633,12 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
       if (append) archiveAutoLoadPaused = true;
       if (view.mode === "archive") {
         if (view.archiveLoading) view.archiveLoading.hidden = true;
-        view.feedback.dataset.tone = "error";
-        view.feedback.textContent = error?.name === "TimeoutError"
+        const errMsg = error?.name === "TimeoutError"
           ? "1С не ответила вовремя при загрузке архива."
           : (error?.message || "Не удалось загрузить архив заказов.");
+        view.feedback.dataset.tone = "error";
+        view.feedback.textContent = errMsg;
+        pcJournal?.setFeedback(errMsg, "error");
       }
     } finally {
       if (controller !== archiveController) return;
