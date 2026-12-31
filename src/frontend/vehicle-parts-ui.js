@@ -320,18 +320,22 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
   const thead = document.createElement("thead");
   const tbody = document.createElement("tbody");
   table.append(thead, tbody);
-  scrollWrap.append(table);
+  const scrollSentinel = node("div", undefined, "vp-sentinel");
+  scrollSentinel.setAttribute("aria-hidden", "true");
+  scrollWrap.append(table, scrollSentinel);
 
   const footerWrap = node("div", undefined, "vp-footer");
+  const loadMoreStatus = node("span", "", "vp-load-more-status");
+  loadMoreStatus.hidden = true;
   const loadMoreBtn = document.createElement("button");
   loadMoreBtn.type = "button";
   loadMoreBtn.className = "btn btn-light vp-load-more";
-  loadMoreBtn.textContent = "Показать ещё";
+  loadMoreBtn.textContent = "Повторить подгрузку";
   loadMoreBtn.hidden = true;
   loadMoreBtn.addEventListener("click", () => {
     if (!loading && hasMore && selectedBrandId) void runSearch({ reset: false });
   });
-  footerWrap.append(loadMoreBtn);
+  footerWrap.append(loadMoreStatus, loadMoreBtn);
 
   shell.append(header, filterBar, statusBar, scrollWrap, footerWrap);
   section.replaceChildren(shell);
@@ -534,14 +538,36 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
       frag.append(tr);
     });
     tbody.replaceChildren(frag);
-    loadMoreBtn.hidden = !hasMore;
-    loadMoreBtn.disabled = loading;
+    loadMoreBtn.hidden = true;
+    loadMoreStatus.hidden = true;
 
     attachManualTableColumnResizers(table, {
       storageKey: "autoservice.vehiclePartsColWidths.v1",
       defaultWidths: Object.fromEntries(ALL_COLUMNS.map((c) => [c.key, c.defaultWidth])),
     });
+    maybeTriggerAutoLoadMore();
   };
+
+  const maybeTriggerAutoLoadMore = () => {
+    if (!active || section.hidden || loading || !hasMore || !selectedBrandId) return;
+    if (scrollWrap.scrollHeight <= scrollWrap.clientHeight + 220
+      || scrollWrap.scrollTop + scrollWrap.clientHeight >= scrollWrap.scrollHeight - 220) {
+      void runSearch({ reset: false });
+    }
+  };
+
+  if (typeof IntersectionObserver === "function") {
+    const sentinelObserver = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          maybeTriggerAutoLoadMore();
+        }
+      },
+      { root: scrollWrap, rootMargin: "220px 0px" },
+    );
+    sentinelObserver.observe(scrollSentinel);
+  }
+  scrollWrap.addEventListener("scroll", maybeTriggerAutoLoadMore, { passive: true });
 
   tbody.addEventListener("click", (event) => {
     if (event.target.closest("button, a, .stock-details-trigger")) return;
@@ -773,9 +799,15 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
       rows = [];
       selectedKeys.clear();
       anchorKey = null;
+      loadMoreBtn.hidden = true;
+      loadMoreStatus.hidden = true;
       renderTable();
+      setStatus("Ищем проданные запчасти в 1С…", "loading");
+    } else {
+      loadMoreBtn.hidden = true;
+      loadMoreStatus.textContent = "Подгружаем ещё записи…";
+      loadMoreStatus.hidden = false;
     }
-    setStatus("Ищем проданные запчасти в 1С…", "loading");
     try {
       const params = new URLSearchParams();
       params.set("brandId", selectedBrandId);
@@ -801,18 +833,22 @@ export function bootstrapVehicleParts(section, { productPricing, onActivate } = 
       hideArticles = Boolean(payload?.hideArticles);
       canOpenProductCards = payload?.canOpenProductCards !== false;
       if (payload?.priceTypeName) selectedPriceTypeName = payload.priceTypeName;
+      loading = false;
       setStatus("");
       renderTable();
     } catch (err) {
       if (ctrl.signal.aborted) return;
       loading = false;
+      loadMoreStatus.hidden = true;
+      if (!reset && hasMore) loadMoreBtn.hidden = false;
       setStatus(err instanceof Error ? err.message : "Не удалось выполнить поиск по авто.", "error");
-      renderTable();
+      if (reset) renderTable();
     } finally {
       if (activeController === ctrl) {
         loading = false;
         searchBtn.disabled = false;
         loadMoreBtn.disabled = false;
+        loadMoreStatus.hidden = true;
       }
     }
   };
