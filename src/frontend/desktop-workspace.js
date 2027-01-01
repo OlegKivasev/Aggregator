@@ -590,10 +590,6 @@ const UNIFIED_SECTIONS = [
         title: "Зарплата и аналитика",
         items: ["fn:salary", "fn:personnel"],
       },
-      {
-        title: "Администрирование",
-        items: ["act:settings"],
-      },
     ],
   },
 ];

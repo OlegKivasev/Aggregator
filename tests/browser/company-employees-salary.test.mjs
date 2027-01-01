@@ -354,10 +354,11 @@ test("Company tab: Employees 1C tree & Mechanic Salary (60%/40%) with hover brea
     assert.match(await companySection.innerText(), /Компания/);
     await companySection.click();
 
-    // Verify all 3 Company forms exist in flyout
+    // Verify all 3 Company forms exist in flyout and Admin settings is removed
     await page.locator('#dw-flyout-grid [data-dw-catalog-id="fn:employees"]').waitFor({ state: "visible" });
     await page.locator('#dw-flyout-grid [data-dw-catalog-id="fn:salary"]').waitFor({ state: "visible" });
     await page.locator('#dw-flyout-grid [data-dw-catalog-id="fn:personnel"]').waitFor({ state: "visible" });
+    assert.equal(await page.locator('#dw-flyout-grid [data-dw-catalog-id="act:settings"]').count(), 0);
 
     await page.locator('#dw-flyout-grid [data-dw-catalog-id="fn:employees"]').click();
 
