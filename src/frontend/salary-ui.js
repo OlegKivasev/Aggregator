@@ -1,0 +1,1346 @@
+const endpoint = "/api/personnel/salary";
+
+const moneyFormatter = new Intl.NumberFormat("ru-RU", {
+  style: "currency",
+  currency: "RUB",
+  maximumFractionDigits: 0,
+});
+const exactMoneyFormatter = new Intl.NumberFormat("ru-RU", {
+  style: "currency",
+  currency: "RUB",
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+const quantityFormatter = new Intl.NumberFormat("ru-RU", {
+  maximumFractionDigits: 3,
+});
+const integerFormatter = new Intl.NumberFormat("ru-RU", {
+  maximumFractionDigits: 0,
+});
+
+function formatMoney(value, exact = false) {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+  const formatter = exact || Math.abs(value % 1) > 0.004 ? exactMoneyFormatter : moneyFormatter;
+  return formatter.format(value);
+}
+
+function formatDateInput(date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function formatDisplayDate(iso) {
+  if (!iso || iso.length < 10) return "—";
+  return `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}`;
+}
+
+function currentMonthRange(now = new Date()) {
+  const from = new Date(now.getFullYear(), now.getMonth(), 1);
+  const to = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+  return { from: formatDateInput(from), to: formatDateInput(to) };
+}
+
+function firstHalfMonthRange(now = new Date()) {
+  const from = new Date(now.getFullYear(), now.getMonth(), 1);
+  const to = new Date(now.getFullYear(), now.getMonth(), 15);
+  return { from: formatDateInput(from), to: formatDateInput(to) };
+}
+
+function secondHalfMonthRange(now = new Date()) {
+  const from = new Date(now.getFullYear(), now.getMonth(), 16);
+  const to = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+  return { from: formatDateInput(from), to: formatDateInput(to) };
+}
+
+function previousMonthRange(now = new Date()) {
+  const from = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  const to = new Date(now.getFullYear(), now.getMonth(), 0);
+  return { from: formatDateInput(from), to: formatDateInput(to) };
+}
+
+function currentQuarterRange(now = new Date()) {
+  const startMonth = Math.floor(now.getMonth() / 3) * 3;
+  const from = new Date(now.getFullYear(), startMonth, 1);
+  const to = new Date(now.getFullYear(), startMonth + 3, 0);
+  return { from: formatDateInput(from), to: formatDateInput(to) };
+}
+
+function clientTypeLabel(type) {
+  if (type === "individual") return "Физ. лица";
+  if (type === "legal") return "Юр. лица";
+  return "Все клиенты";
+}
+
+function pluralMechanics(count) {
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  if (mod10 === 1 && mod100 !== 11) return `${count} автомеханик`;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${count} автомеханика`;
+  return `${count} автомехаников`;
+}
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function parseCarFromClientName(name) {
+  const clean = typeof name === "string" ? name.trim() : "";
+  if (!clean || !clean.includes("|")) {
+    return { brand: "", model: "", plate: "" };
+  }
+  const [leftRaw, ...rightParts] = clean.split("|");
+  const plate = rightParts.join("|").trim();
+  const left = leftRaw.trim();
+  if (!left) {
+    return { brand: "", model: "", plate };
+  }
+  const spaceIdx = left.indexOf(" ");
+  if (spaceIdx === -1) {
+    return { brand: left, model: "", plate };
+  }
+  return {
+    brand: left.slice(0, spaceIdx).trim(),
+    model: left.slice(spaceIdx + 1).trim(),
+    plate,
+  };
+}
+
+function normalizePhoneHref(phone) {
+  if (!phone) return "";
+  const cleaned = phone.replace(/[^\d+]/g, "");
+  const digits = cleaned.replace(/\D/g, "");
+  if (digits.length < 5) return "";
+  return cleaned.startsWith("+") ? `tel:${cleaned}` : `tel:${digits}`;
+}
+
+function prepareClientRow(raw) {
+  const name = (raw.name || "").trim();
+  let brand = (raw.brand || "").trim();
+  let model = (raw.model || "").trim();
+  let plate = (raw.plate || "").trim();
+  const phone = (raw.phone || "").trim();
+
+  if (!brand && !model && !plate && name.includes("|")) {
+    const parsed = parseCarFromClientName(name);
+    brand = parsed.brand;
+    model = parsed.model;
+    plate = parsed.plate;
+  }
+
+  const fallbackName = !brand && !model ? name : "";
+  const phoneDigits = phone.replace(/\D+/g, "");
+  const haystack = `${brand} ${model} ${plate} ${phone} ${name}`.toLocaleLowerCase("ru-RU");
+
+  return {
+    id: raw.id || name,
+    name,
+    clientType: raw.clientType === "legal" ? "legal" : "individual",
+    brand,
+    model,
+    plate,
+    phone,
+    phoneDigits,
+    fallbackName,
+    haystack,
+  };
+}
+
+function buildSalaryWorkOrders(payload) {
+  const grouped = new Map();
+  for (const item of payload.items || []) {
+    const key = (item.documentId || item.documentName || "").trim() || `${item.date}|${item.clientName}`;
+    let entry = grouped.get(key);
+    if (!entry) {
+      entry = {
+        date: item.date,
+        documentId: item.documentId || "",
+        documentName: item.documentName || "Заказ-наряд",
+        clientName: item.clientName || "Розничный покупатель",
+        clientType: item.clientType === "legal" ? "legal" : "individual",
+        paymentMode: item.paymentMode || "cash",
+        works: [],
+        worksCount: 0,
+        documentAmount: 0,
+        workAmount: 0,
+        salaryAmount: 0,
+        companyAmount: 0,
+      };
+      grouped.set(key, entry);
+    }
+    if (item.date > entry.date) entry.date = item.date;
+    if (item.paymentMode === "card") entry.paymentMode = "card";
+    entry.works.push({
+      workName: item.workName || "Работа",
+      quantity: item.quantity,
+      workAmount: item.workAmount,
+      salaryAmount: item.salaryAmount,
+      companyAmount: item.companyAmount,
+    });
+    entry.worksCount += 1;
+    entry.documentAmount += item.documentAmount;
+    entry.workAmount += item.workAmount;
+  }
+
+  return [...grouped.values()]
+    .map((entry) => {
+      const workAmount = Math.round(entry.workAmount * 100) / 100;
+      const salaryAmount = Math.round(workAmount * 60) / 100;
+      const companyAmount = Math.round((workAmount - salaryAmount) * 100) / 100;
+      const documentAmount = Math.round(entry.documentAmount * 100) / 100;
+      const paymentText = entry.paymentMode === "card" ? "карта" : "наличные";
+      const worksText = entry.works.map((w) => w.workName).join(" ");
+      const haystack = `${entry.documentName} ${entry.clientName} ${formatDisplayDate(entry.date)} ${paymentText} ${worksText}`
+        .toLocaleLowerCase("ru-RU");
+      return {
+        ...entry,
+        documentAmount,
+        workAmount,
+        salaryAmount,
+        companyAmount,
+        haystack,
+      };
+    })
+    .sort((a, b) => b.date.localeCompare(a.date) || a.documentName.localeCompare(b.documentName, "ru-RU"));
+}
+
+function buildUniqueClients(payload) {
+  if (Array.isArray(payload.clients)) {
+    return payload.clients.map((entry) => prepareClientRow(entry));
+  }
+  const grouped = new Map();
+  for (const item of payload.items || []) {
+    const name = (item.clientName || "").trim();
+    if (!name || name === "Розничный покупатель") continue;
+    if (!grouped.has(name)) {
+      grouped.set(name, { id: name, name, clientType: item.clientType, brand: "", model: "", plate: "", phone: "" });
+    }
+  }
+  return [...grouped.values()]
+    .sort((a, b) => a.name.localeCompare(b.name, "ru-RU"))
+    .map(prepareClientRow);
+}
+
+function chevronSvg() {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 20 20");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.9");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", "m7.5 4.5 5.5 5.5-5.5 5.5");
+  path.setAttribute("stroke-linecap", "round");
+  path.setAttribute("stroke-linejoin", "round");
+  svg.append(path);
+  return svg;
+}
+
+export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
+  if (!section) return { setActive() {} };
+
+  const byId = (id) => document.getElementById(id);
+  const companyTabButtons = [...section.querySelectorAll("[data-company-tab]")];
+  const dateFromInput = byId("salary-date-from");
+  const dateToInput = byId("salary-date-to");
+  const presetButtons = [...section.querySelectorAll("[data-salary-preset]")];
+  const clientTypeButtons = [...section.querySelectorAll("[data-salary-client-type]")];
+  const refreshButton = byId("salary-refresh");
+  const ledger = byId("salary-ledger");
+  const ledgerSalary = byId("salary-total-payout");
+  const ledgerPercent = byId("salary-total-percent");
+  const ledgerWorksTotal = byId("salary-total-works");
+  const ledgerCompany = byId("salary-total-company");
+  const ledgerOrders = byId("salary-total-orders");
+  const ledgerOrdersSub = byId("salary-total-orders-sub");
+  const ledgerEmployees = byId("salary-total-employees");
+  const ledgerEmployeesSub = byId("salary-total-employees-sub");
+  const feedback = byId("salary-feedback");
+  const rankingFrame = byId("salary-ranking-frame");
+  const rankingBody = byId("salary-ranking-body");
+  const sortButtons = [...section.querySelectorAll("[data-salary-sort]")];
+  const popover = byId("salary-breakdown-popover");
+
+  // Drill-down dialog
+  const dialog = byId("salary-employee-dialog");
+  const dialogTitle = byId("salary-dialog-title");
+  const dialogMeta = byId("salary-dialog-meta");
+  const dialogClose = byId("salary-dialog-close");
+  const dialogSummary = byId("salary-dialog-summary");
+  const dialogDateFrom = byId("salary-detail-date-from");
+  const dialogDateTo = byId("salary-detail-date-to");
+  const dialogPresetButtons = [...dialog.querySelectorAll("[data-salary-detail-preset]")];
+  const dialogClientTypeButtons = [...dialog.querySelectorAll("[data-salary-detail-client-type]")];
+  const dialogRefresh = byId("salary-detail-refresh");
+  const dialogTabButtons = [...dialog.querySelectorAll("[data-salary-detail-tab]")];
+  const dialogSearch = byId("salary-detail-search");
+  const dialogCount = byId("salary-detail-count");
+  const dialogStatus = byId("salary-dialog-status");
+  const dialogTableWrap = byId("salary-detail-table-wrap");
+  const dialogRows = byId("salary-detail-rows");
+  const dialogWorkOrdersWrap = byId("salary-detail-work-orders-wrap");
+  const dialogWorkOrdersRows = byId("salary-detail-work-orders-rows");
+  const dialogClientsWrap = byId("salary-detail-clients-wrap");
+  const dialogClientsRows = byId("salary-detail-clients-rows");
+  const dialogFooter = byId("salary-dialog-footer");
+
+  let active = false;
+  let clientType = "all";
+  let sortKey = "salaryAmount";
+  let sortDir = "desc";
+  let rankingData = null;
+  let rankingController = null;
+  let detailController = null;
+  let detailData = null;
+  let detailWorkOrders = [];
+  let detailClients = [];
+  let detailEmployee = null;
+  let detailClientType = "all";
+  let detailTab = "works";
+  let popoverAnchor = null;
+
+  const initialPeriod = currentMonthRange();
+  dateFromInput.value = initialPeriod.from;
+  dateToInput.value = initialPeriod.to;
+
+  function presetRange(preset) {
+    if (preset === "first-half") return firstHalfMonthRange();
+    if (preset === "second-half") return secondHalfMonthRange();
+    if (preset === "prev-month") return previousMonthRange();
+    if (preset === "quarter") return currentQuarterRange();
+    return currentMonthRange();
+  }
+
+  function syncPresetState() {
+    const from = dateFromInput.value;
+    const to = dateToInput.value;
+    for (const button of presetButtons) {
+      const range = presetRange(button.dataset.salaryPreset);
+      button.classList.toggle("is-active", Boolean(range && range.from === from && range.to === to));
+    }
+  }
+
+  function hidePopover() {
+    popoverAnchor = null;
+    popover.hidden = true;
+  }
+
+  function showPopover(anchor, employee) {
+    popoverAnchor = anchor;
+    popover.replaceChildren();
+    popover.append(el("p", "personnel-profit-popover__title", employee.name));
+
+    const dl = el("dl", "personnel-profit-popover__rows");
+    const addRow = (label, value, modifier) => {
+      const row = el("div", "personnel-profit-popover__row" + (modifier ? ` ${modifier}` : ""));
+      row.append(el("dt", "", label), el("dd", "", value));
+      dl.append(row);
+    };
+    addRow("Всего заработал (100%)", formatMoney(employee.worksTotal));
+    addRow(
+      `Зарплата сотрудника (${employee.salaryPercent}%)`,
+      formatMoney(employee.salaryAmount),
+      "personnel-profit-popover__row--total" + (employee.salaryAmount < 0 ? " personnel-profit-popover__row--loss" : ""),
+    );
+    addRow(`Идёт компании (${employee.companyPercent}%)`, formatMoney(employee.companyAmount));
+    addRow(
+      "Заказы / работы",
+      `${integerFormatter.format(employee.workOrdersCount)} з/н · ${integerFormatter.format(employee.worksCount)} раб.`,
+    );
+    popover.append(dl);
+
+    popover.hidden = false;
+    const rect = anchor.getBoundingClientRect();
+    const popRect = popover.getBoundingClientRect();
+    const margin = 10;
+    let left = rect.right - popRect.width;
+    if (left < margin) left = margin;
+    if (left + popRect.width > window.innerWidth - margin) {
+      left = Math.max(margin, window.innerWidth - popRect.width - margin);
+    }
+    let top = rect.bottom + 8;
+    if (top + popRect.height > window.innerHeight - margin) {
+      top = Math.max(margin, rect.top - popRect.height - 8);
+    }
+    popover.style.left = `${Math.round(left)}px`;
+    popover.style.top = `${Math.round(top)}px`;
+  }
+
+  function setFeedback(message, tone = "info", retryAction = null) {
+    feedback.replaceChildren();
+    if (!message) {
+      feedback.hidden = true;
+      delete feedback.dataset.tone;
+      return;
+    }
+    feedback.hidden = false;
+    feedback.dataset.tone = tone;
+    feedback.append(el("span", "", message));
+    if (retryAction) {
+      const retry = el("button", "personnel-feedback__retry", "Повторить");
+      retry.type = "button";
+      retry.addEventListener("click", retryAction);
+      feedback.append(retry);
+    }
+  }
+
+  function renderLoadingSkeleton() {
+    rankingBody.replaceChildren();
+    rankingFrame.hidden = false;
+    for (let i = 0; i < 4; i += 1) {
+      const tr = el("tr", "personnel-skeleton-row");
+      const widths = ["24px", "170px", "42px", "64px", "140px", "16px"];
+      for (const width of widths) {
+        const td = document.createElement("td");
+        const bar = el("div", "personnel-skeleton-bar");
+        bar.style.width = width;
+        if (width === "42px" || width === "64px" || width === "140px") {
+          bar.style.marginLeft = "auto";
+        }
+        td.append(bar);
+        tr.append(td);
+      }
+      rankingBody.append(tr);
+    }
+  }
+
+  function updateSortIndicators() {
+    for (const button of sortButtons) {
+      const key = button.dataset.salarySort;
+      const isActive = key === sortKey;
+      button.classList.toggle("is-active", isActive);
+      const th = button.closest("th");
+      if (th) {
+        th.setAttribute("aria-sort", isActive ? (sortDir === "asc" ? "ascending" : "descending") : "none");
+      }
+      const dir = button.querySelector(".personnel-sort-btn__dir");
+      if (dir) {
+        dir.textContent = isActive ? (sortDir === "asc" ? "▲" : "▼") : "";
+      }
+    }
+  }
+
+  function sortedEmployees(employees) {
+    const dir = sortDir === "asc" ? 1 : -1;
+    return [...employees].sort((a, b) => {
+      if (sortKey === "name") {
+        return a.name.localeCompare(b.name, "ru-RU") * dir;
+      }
+      const diff = (a[sortKey] - b[sortKey]) * dir;
+      if (diff !== 0) return diff;
+      return (b.salaryAmount - a.salaryAmount) || a.name.localeCompare(b.name, "ru-RU");
+    });
+  }
+
+  function renderLedger(summary) {
+    ledger.hidden = false;
+    ledgerSalary.textContent = formatMoney(summary.salaryAmount);
+    ledgerSalary.classList.toggle("personnel-ledger__value--profit", summary.salaryAmount > 0);
+    ledgerSalary.classList.toggle("personnel-ledger__value--loss", summary.salaryAmount < 0);
+
+    ledgerPercent.textContent = `${summary.salaryPercent}%`;
+    ledgerWorksTotal.textContent = formatMoney(summary.worksTotal);
+    ledgerCompany.textContent = formatMoney(summary.companyAmount);
+    ledgerOrders.textContent = integerFormatter.format(summary.workOrdersCount);
+    ledgerOrdersSub.textContent = `${integerFormatter.format(summary.liveClients)} кл. · ${integerFormatter.format(summary.worksCount)} работ`;
+    ledgerEmployees.textContent = pluralMechanics(summary.employeesCount);
+    ledgerEmployeesSub.textContent = `с начислением: ${integerFormatter.format(summary.activeEmployeesCount)}`;
+  }
+
+  function renderRanking() {
+    hidePopover();
+    if (!rankingData) return;
+    renderLedger(rankingData.summary);
+    updateSortIndicators();
+    rankingBody.replaceChildren();
+
+    const list = sortedEmployees(rankingData.employees);
+    if (!list.length) {
+      rankingFrame.hidden = false;
+      const tr = document.createElement("tr");
+      const td = document.createElement("td");
+      td.colSpan = 6;
+      const empty = el("div", "personnel-empty");
+      empty.append(
+        el("strong", "", "В группе «Автомеханики» нет активных сотрудников"),
+        el("p", "", "Проверьте состав группы «Автомеханики» в справочнике «Сотрудники» в 1С."),
+      );
+      td.append(empty);
+      tr.append(td);
+      rankingBody.append(tr);
+      return;
+    }
+
+    const maxPositiveSalary = Math.max(
+      ...list.map((item) => Math.max(0, item.salaryAmount)),
+      1,
+    );
+
+    list.forEach((employee, index) => {
+      const displayRank = index + 1;
+      const isZero = employee.salaryAmount === 0;
+      const tr = document.createElement("tr");
+      tr.tabIndex = 0;
+      tr.dataset.employeeId = employee.id;
+      if (isZero) tr.classList.add("salary-row--zero");
+      tr.setAttribute(
+        "aria-label",
+        `${employee.name}: заработная плата ${formatMoney(employee.salaryAmount)} из ${formatMoney(employee.worksTotal)}. Нажмите, чтобы открыть выполненные работы.`,
+      );
+
+      // Rank
+      const rankTd = el("td", "personnel-rank-cell");
+      const badgeClass = !isZero && displayRank <= 3
+        ? `personnel-rank-badge personnel-rank-badge--${displayRank}`
+        : "personnel-rank-badge";
+      rankTd.append(el("span", badgeClass, String(displayRank)));
+
+      // Employee Name
+      const empTd = el("td", "personnel-employee-cell");
+      empTd.append(el("span", "personnel-employee-name", employee.name));
+
+      // Live Clients
+      const clientsTd = el("td", "personnel-col-num personnel-clients-cell");
+      clientsTd.append(
+        el("span", "personnel-mobile-label", "Живые клиенты"),
+        el("span", "personnel-clients-count", integerFormatter.format(employee.liveClients)),
+      );
+
+      // Work orders & works count
+      const ordersTd = el("td", "personnel-col-num personnel-qty-cell");
+      ordersTd.append(el("span", "personnel-mobile-label", "Заказ-наряды"));
+      const ordersWrap = el("span", "personnel-qty-value", `${integerFormatter.format(employee.workOrdersCount)} `);
+      ordersWrap.append(el("span", "personnel-qty-unit", "з/н"));
+      ordersTd.append(ordersWrap);
+
+      // Salary (60%) + hover/focus breakdown (100% total / 60% mechanic / 40% company)
+      const salaryTd = el("td", "personnel-col-num personnel-profit-cell");
+      salaryTd.append(el("span", "personnel-mobile-label", "Заработная плата (нажмите для детализации)"));
+      const trigger = el("button", "personnel-profit-trigger");
+      trigger.type = "button";
+      trigger.setAttribute(
+        "aria-label",
+        `Заработная плата ${formatMoney(employee.salaryAmount)}. Всего заработал ${formatMoney(employee.worksTotal)}, компании ${formatMoney(employee.companyAmount)}.`,
+      );
+      const mainRow = el("span", "personnel-profit-main");
+      const amountNode = el(
+        "span",
+        "personnel-profit-amount"
+          + (isZero ? " salary-amount--zero" : "")
+          + (employee.salaryAmount < 0 ? " personnel-profit-amount--loss" : ""),
+        formatMoney(employee.salaryAmount),
+      );
+      const pctNode = el("span", "personnel-profit-margin", `${employee.salaryPercent}%`);
+      mainRow.append(amountNode, pctNode);
+
+      const track = el("span", "personnel-share-track");
+      track.setAttribute("aria-hidden", "true");
+      const fill = el("span", "personnel-share-fill" + (employee.salaryAmount < 0 ? " personnel-share-fill--loss" : ""));
+      const share = employee.salaryAmount > 0
+        ? Math.max(4, Math.min(100, Math.round((employee.salaryAmount / maxPositiveSalary) * 100)))
+        : employee.salaryAmount < 0 ? 12 : 0;
+      fill.style.width = `${share}%`;
+      track.append(fill);
+
+      trigger.append(mainRow, track);
+      trigger.addEventListener("mouseenter", () => showPopover(trigger, employee));
+      trigger.addEventListener("mouseleave", hidePopover);
+      trigger.addEventListener("focus", () => showPopover(trigger, employee));
+      trigger.addEventListener("blur", hidePopover);
+      trigger.addEventListener("click", (event) => {
+        event.stopPropagation();
+        if (popoverAnchor === trigger && !popover.hidden) {
+          hidePopover();
+        } else {
+          showPopover(trigger, employee);
+        }
+      });
+      salaryTd.append(trigger);
+
+      // Row arrow cue
+      const arrowTd = el("td", "personnel-arrow-cell");
+      const chevron = el("span", "personnel-row-chevron");
+      chevron.append(chevronSvg());
+      arrowTd.append(chevron);
+
+      tr.append(rankTd, empTd, clientsTd, ordersTd, salaryTd, arrowTd);
+      tr.addEventListener("click", () => openEmployeeDetails(employee));
+      tr.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          openEmployeeDetails(employee);
+        }
+      });
+
+      rankingBody.append(tr);
+    });
+  }
+
+  let lastRankingLoadAt = 0;
+  async function loadRanking() {
+    lastRankingLoadAt = Date.now();
+    const from = dateFromInput.value;
+    const to = dateToInput.value;
+    if (!from || !to) {
+      setFeedback("Укажите даты начала и окончания периода.", "error");
+      return;
+    }
+    if (from > to) {
+      setFeedback("Дата начала периода не может быть больше даты окончания.", "error");
+      return;
+    }
+
+    syncPresetState();
+    hidePopover();
+    rankingController?.abort();
+    const controller = new AbortController();
+    rankingController = controller;
+    refreshButton.disabled = true;
+    setFeedback("");
+    renderLoadingSkeleton();
+
+    try {
+      const params = new URLSearchParams({ from, to, clientType });
+      const response = await fetch(`${endpoint}?${params.toString()}`, {
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      const payload = await response.json().catch(() => null);
+      if (rankingController !== controller) return;
+      if (!response.ok || !payload || payload.view !== "salaryRanking") {
+        throw new Error(payload?.message || "Не удалось загрузить заработную плату автомехаников из 1С.");
+      }
+      rankingData = payload;
+      renderRanking();
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      rankingBody.replaceChildren();
+      rankingFrame.hidden = true;
+      setFeedback(
+        error instanceof Error ? error.message : "Не удалось загрузить данные по заработной плате.",
+        "error",
+        () => loadRanking(),
+      );
+    } finally {
+      if (rankingController === controller) {
+        refreshButton.disabled = false;
+      }
+    }
+  }
+
+  function renderDetailSummary(employee) {
+    dialogSummary.replaceChildren();
+    const stats = [
+      {
+        label: `Зарплата (${employee.salaryPercent}%)`,
+        value: formatMoney(employee.salaryAmount),
+        cls: employee.salaryAmount > 0 ? "is-profit" : employee.salaryAmount < 0 ? "is-loss" : "",
+      },
+      { label: "Всего заработал (100%)", value: formatMoney(employee.worksTotal), cls: "" },
+      { label: `Доля компании (${employee.companyPercent}%)`, value: formatMoney(employee.companyAmount), cls: "" },
+      {
+        label: "Клиенты и заказы",
+        value: `${integerFormatter.format(employee.liveClients)} кл. · ${integerFormatter.format(employee.workOrdersCount)} з/н`,
+        cls: "",
+      },
+    ];
+    for (const stat of stats) {
+      const box = el("div", "personnel-dialog__stat");
+      box.append(el("span", "", stat.label), el("strong", stat.cls, stat.value));
+      dialogSummary.append(box);
+    }
+  }
+
+  function setDialogStatus(message, retryAction = null) {
+    dialogStatus.replaceChildren();
+    if (!message) {
+      dialogStatus.hidden = true;
+      return;
+    }
+    dialogStatus.hidden = false;
+    dialogStatus.append(el("p", "", message));
+    if (retryAction) {
+      const retry = el("button", "personnel-dialog__retry", "Повторить");
+      retry.type = "button";
+      retry.addEventListener("click", retryAction);
+      dialogStatus.append(retry);
+    }
+  }
+
+  function syncDialogFilterState() {
+    const from = dialogDateFrom.value;
+    const to = dialogDateTo.value;
+    for (const button of dialogPresetButtons) {
+      const range = presetRange(button.dataset.salaryDetailPreset);
+      button.classList.toggle("is-active", Boolean(range && range.from === from && range.to === to));
+    }
+    for (const button of dialogClientTypeButtons) {
+      button.setAttribute("aria-pressed", String(button.dataset.salaryDetailClientType === detailClientType));
+    }
+  }
+
+  function syncDialogTabState() {
+    for (const button of dialogTabButtons) {
+      const tab = button.dataset.salaryDetailTab;
+      button.setAttribute("aria-selected", String(tab === detailTab));
+      if (tab === "works") {
+        button.textContent = detailData
+          ? `Работы (${integerFormatter.format(detailData.items.length)})`
+          : "Работы";
+      } else if (tab === "workOrders") {
+        button.textContent = detailData
+          ? `Заказ-наряды (${integerFormatter.format(detailWorkOrders.length)})`
+          : "Заказ-наряды";
+      } else if (tab === "clients") {
+        button.textContent = detailData
+          ? `Уникальные клиенты (${integerFormatter.format(detailClients.length)})`
+          : "Уникальные клиенты";
+      }
+    }
+    if (detailTab === "clients") {
+      dialogSearch.placeholder = "Поиск по марке, модели, госномеру или телефону";
+      dialogSearch.setAttribute("aria-label", "Поиск уникальных клиентов");
+    } else if (detailTab === "workOrders") {
+      dialogSearch.placeholder = "Поиск по заказ-наряду, работе, клиенту или дате";
+      dialogSearch.setAttribute("aria-label", "Поиск заказ-нарядов");
+    } else {
+      dialogSearch.placeholder = "Поиск по работе, клиенту или заказ-наряду";
+      dialogSearch.setAttribute("aria-label", "Поиск выполненных работ");
+    }
+  }
+
+  function renderDetailWorks() {
+    if (!detailData) return;
+    dialogWorkOrdersWrap.hidden = true;
+    dialogClientsWrap.hidden = true;
+    const query = dialogSearch.value.trim().toLocaleLowerCase("ru-RU");
+    const terms = query ? query.split(/\s+/).filter(Boolean) : [];
+
+    const allItems = detailData.items;
+    const filtered = allItems.filter((item) => {
+      if (!terms.length) return true;
+      const paymentText = item.paymentMode === "card" ? "карта" : "наличные";
+      const haystack = `${item.workName} ${item.clientName} ${item.documentName} ${formatDisplayDate(item.date)} ${paymentText}`
+        .toLocaleLowerCase("ru-RU");
+      return terms.every((term) => haystack.includes(term));
+    });
+
+    dialogCount.textContent = filtered.length === allItems.length
+      ? `Работ: ${integerFormatter.format(allItems.length)}`
+      : `Найдено ${integerFormatter.format(filtered.length)} из ${integerFormatter.format(allItems.length)}`;
+
+    dialogRows.replaceChildren();
+    if (!filtered.length) {
+      dialogTableWrap.hidden = true;
+      setDialogStatus(
+        allItems.length
+          ? "По вашему запросу работы не найдены. Попробуйте изменить строку поиска."
+          : "За выбранный период нет выполненных работ по завершённым заказ-нарядам.",
+      );
+      dialogFooter.hidden = true;
+      return;
+    }
+
+    setDialogStatus("");
+    dialogTableWrap.hidden = false;
+    let visibleWorkAmount = 0;
+    let visibleSalary = 0;
+    let visibleCompany = 0;
+
+    const fragment = document.createDocumentFragment();
+    for (const item of filtered) {
+      visibleWorkAmount += item.workAmount;
+      visibleSalary += item.salaryAmount;
+      visibleCompany += item.companyAmount;
+
+      const tr = document.createElement("tr");
+
+      // Date & document
+      const docTd = document.createElement("td");
+      docTd.dataset.col = "document";
+      docTd.append(
+        el("span", "personnel-doc-date", formatDisplayDate(item.date)),
+        el("span", "personnel-doc-name", item.documentName || "Заказ-наряд"),
+      );
+      const badges = el("div", "personnel-doc-badges");
+      if (item.paymentMode === "card") {
+        badges.append(el("span", "personnel-payment-badge personnel-payment-badge--card", "Карта (без +5%)"));
+      } else {
+        badges.append(el("span", "personnel-payment-badge", "Наличные"));
+      }
+      docTd.append(badges);
+
+      // Client
+      const clientTd = document.createElement("td");
+      clientTd.dataset.col = "client";
+      clientTd.append(el("span", "personnel-client-name", item.clientName || "Розничный покупатель"));
+      if (detailData.clientType === "all") {
+        clientTd.append(el("span", "personnel-client-tag", item.clientType === "legal" ? "Юр. лицо" : "Физ. лицо"));
+      }
+
+      // Work name
+      const workTd = document.createElement("td");
+      workTd.dataset.col = "work";
+      workTd.append(
+        el("span", "personnel-mobile-label", "Работа"),
+        el("span", "salary-work-name", item.workName || "Работа"),
+      );
+
+      // Quantity
+      const qtyTd = el("td", "personnel-col-num");
+      qtyTd.append(
+        el("span", "personnel-mobile-label", "Кол-во"),
+        el("span", "", quantityFormatter.format(item.quantity)),
+      );
+
+      // Base work amount (100%)
+      const baseTd = el("td", "personnel-col-num");
+      baseTd.append(
+        el("span", "personnel-mobile-label", "Всего (100%)"),
+        el("span", "personnel-price-main", formatMoney(item.workAmount)),
+      );
+      if (Math.abs(item.documentAmount - item.workAmount) > 0.01) {
+        baseTd.append(el("span", "personnel-price-cost", `в ЗН ${formatMoney(item.documentAmount)}`));
+      }
+
+      // Mechanic salary (60%) & company share (40%)
+      const payTd = el("td", "personnel-col-num");
+      payTd.append(
+        el("span", "personnel-mobile-label", "Зарплата (60%) и компании (40%)"),
+        el(
+          "span",
+          "personnel-sum-profit" + (item.salaryAmount < 0 ? " personnel-sum-profit--loss" : ""),
+          formatMoney(item.salaryAmount),
+        ),
+        el("span", "personnel-price-cost", `комп. ${formatMoney(item.companyAmount)}`),
+      );
+
+      tr.append(docTd, clientTd, workTd, qtyTd, baseTd, payTd);
+      fragment.append(tr);
+    }
+    dialogRows.append(fragment);
+
+    const roundedTotal = Math.round(visibleWorkAmount * 100) / 100;
+    const roundedSalary = Math.round(visibleSalary * 100) / 100;
+    const roundedCompany = Math.round(visibleCompany * 100) / 100;
+
+    dialogFooter.hidden = false;
+    dialogFooter.replaceChildren();
+    const totals = el("div", "personnel-dialog__footer-totals");
+    const addTotal = (label, value, cls = "") => {
+      const span = el("span", "", `${label}: `);
+      span.append(el("strong", cls, value));
+      totals.append(span);
+    };
+    addTotal("Работ", integerFormatter.format(filtered.length));
+    addTotal("Всего (100%)", formatMoney(roundedTotal));
+    addTotal("Компании (40%)", formatMoney(roundedCompany));
+    addTotal("Зарплата (60%)", formatMoney(roundedSalary), roundedSalary < 0 ? "is-loss" : "is-profit");
+    dialogFooter.append(totals);
+  }
+
+  function renderDetailWorkOrders() {
+    if (!detailData) return;
+    dialogTableWrap.hidden = true;
+    dialogClientsWrap.hidden = true;
+    const query = dialogSearch.value.trim().toLocaleLowerCase("ru-RU");
+    const terms = query ? query.split(/\s+/).filter(Boolean) : [];
+
+    const filtered = detailWorkOrders.filter((wo) => {
+      if (!terms.length) return true;
+      return terms.every((term) => wo.haystack.includes(term));
+    });
+
+    dialogCount.textContent = filtered.length === detailWorkOrders.length
+      ? `Заказ-нарядов: ${integerFormatter.format(detailWorkOrders.length)}`
+      : `Найдено ${integerFormatter.format(filtered.length)} из ${integerFormatter.format(detailWorkOrders.length)}`;
+
+    dialogWorkOrdersRows.replaceChildren();
+    if (!filtered.length) {
+      dialogWorkOrdersWrap.hidden = true;
+      setDialogStatus(
+        detailWorkOrders.length
+          ? "По вашему запросу заказ-наряды не найдены. Попробуйте изменить строку поиска."
+          : "За выбранный период нет завершённых заказ-нарядов.",
+      );
+      dialogFooter.hidden = true;
+      return;
+    }
+
+    setDialogStatus("");
+    dialogWorkOrdersWrap.hidden = false;
+    let visibleWorkAmount = 0;
+    let visibleCompany = 0;
+    let visibleSalary = 0;
+
+    const fragment = document.createDocumentFragment();
+    for (const wo of filtered) {
+      visibleWorkAmount += wo.workAmount;
+      visibleCompany += wo.companyAmount;
+      visibleSalary += wo.salaryAmount;
+
+      const tr = document.createElement("tr");
+
+      // Date & document
+      const docTd = document.createElement("td");
+      docTd.dataset.col = "document";
+      docTd.append(
+        el("span", "personnel-doc-date", formatDisplayDate(wo.date)),
+        el("span", "personnel-doc-name", wo.documentName),
+      );
+      const badges = el("div", "personnel-doc-badges");
+      if (wo.paymentMode === "card") {
+        badges.append(el("span", "personnel-payment-badge personnel-payment-badge--card", "Карта (без +5%)"));
+      } else {
+        badges.append(el("span", "personnel-payment-badge", "Наличные"));
+      }
+      docTd.append(badges);
+
+      // Client
+      const clientTd = document.createElement("td");
+      clientTd.dataset.col = "client";
+      clientTd.append(el("span", "personnel-client-name", wo.clientName));
+      if (detailData.clientType === "all") {
+        clientTd.append(el("span", "personnel-client-tag", wo.clientType === "legal" ? "Юр. лицо" : "Физ. лицо"));
+      }
+
+      // Executed works list
+      const worksTd = el("td", "personnel-wo-goods-cell");
+      worksTd.dataset.col = "goods";
+      worksTd.append(el("span", "personnel-mobile-label", "Выполненные работы"));
+      const worksList = el("ul", "personnel-wo-items");
+      for (const work of wo.works) {
+        const li = el("li", "personnel-wo-item");
+        li.append(
+          el("span", "salary-wo-work-title", work.workName),
+          el("span", "personnel-wo-item__qty", formatMoney(work.workAmount)),
+        );
+        worksList.append(li);
+      }
+      worksTd.append(
+        worksList,
+        el("div", "personnel-wo-items-meta", `работ: ${integerFormatter.format(wo.worksCount)}`),
+      );
+
+      // Total base (100%)
+      const totalTd = el("td", "personnel-col-num");
+      totalTd.append(
+        el("span", "personnel-mobile-label", "Всего (100%)"),
+        el("span", "personnel-sum-retail", formatMoney(wo.workAmount)),
+      );
+
+      // Company share (40%)
+      const companyTd = el("td", "personnel-col-num");
+      companyTd.append(
+        el("span", "personnel-mobile-label", "Компании (40%)"),
+        el("span", "personnel-price-main", formatMoney(wo.companyAmount)),
+      );
+
+      // Mechanic salary (60%)
+      const salaryTd = el("td", "personnel-col-num");
+      salaryTd.append(
+        el("span", "personnel-mobile-label", "Зарплата (60%)"),
+        el(
+          "span",
+          "personnel-wo-profit" + (wo.salaryAmount < 0 ? " personnel-wo-profit--loss" : ""),
+          formatMoney(wo.salaryAmount),
+        ),
+        el("span", "personnel-wo-margin", "60%"),
+      );
+
+      tr.append(docTd, clientTd, worksTd, totalTd, companyTd, salaryTd);
+      fragment.append(tr);
+    }
+    dialogWorkOrdersRows.append(fragment);
+
+    dialogFooter.hidden = false;
+    dialogFooter.replaceChildren();
+    const totals = el("div", "personnel-dialog__footer-totals");
+    const addTotal = (label, value, cls = "") => {
+      const span = el("span", "", `${label}: `);
+      span.append(el("strong", cls, value));
+      totals.append(span);
+    };
+    addTotal("Заказ-нарядов", integerFormatter.format(filtered.length));
+    addTotal("Всего (100%)", formatMoney(Math.round(visibleWorkAmount * 100) / 100));
+    addTotal("Компании (40%)", formatMoney(Math.round(visibleCompany * 100) / 100));
+    addTotal("Зарплата (60%)", formatMoney(Math.round(visibleSalary * 100) / 100), visibleSalary < 0 ? "is-loss" : "is-profit");
+    dialogFooter.append(totals);
+  }
+
+  function renderDetailClients() {
+    if (!detailData) return;
+    dialogTableWrap.hidden = true;
+    dialogWorkOrdersWrap.hidden = true;
+    const query = dialogSearch.value.trim().toLocaleLowerCase("ru-RU");
+    const terms = query ? query.split(/\s+/).filter(Boolean) : [];
+
+    const filtered = detailClients.filter((client) => {
+      if (!terms.length) return true;
+      return terms.every((term) => {
+        if (client.haystack.includes(term)) return true;
+        const termDigits = term.replace(/\D+/g, "");
+        return termDigits.length >= 3 && client.phoneDigits.includes(termDigits);
+      });
+    });
+
+    dialogCount.textContent = filtered.length === detailClients.length
+      ? `Клиентов: ${integerFormatter.format(detailClients.length)}`
+      : `Найдено ${integerFormatter.format(filtered.length)} из ${integerFormatter.format(detailClients.length)}`;
+
+    dialogClientsRows.replaceChildren();
+    if (!filtered.length) {
+      dialogClientsWrap.hidden = true;
+      setDialogStatus(
+        detailClients.length
+          ? "По вашему запросу клиенты не найдены. Попробуйте изменить строку поиска."
+          : "За выбранный период нет уникальных клиентов.",
+      );
+      dialogFooter.hidden = true;
+      return;
+    }
+
+    setDialogStatus("");
+    dialogClientsWrap.hidden = false;
+    let withPhone = 0;
+
+    const fragment = document.createDocumentFragment();
+    filtered.forEach((client, index) => {
+      if (client.phone) withPhone += 1;
+      const tr = document.createElement("tr");
+
+      const idxTd = el("td", "personnel-clients-table__col-num");
+      idxTd.dataset.col = "index";
+      idxTd.append(el("span", "personnel-client-index", String(index + 1)));
+
+      const brandTd = document.createElement("td");
+      brandTd.dataset.col = "brand";
+      brandTd.append(el("span", "personnel-mobile-label", "Марка"));
+      const brandText = client.brand || client.fallbackName;
+      brandTd.append(
+        brandText
+          ? el("span", "personnel-client-brand", brandText)
+          : el("span", "personnel-client-empty", "—"),
+      );
+      if (detailData.clientType === "all" && client.clientType === "legal") {
+        brandTd.append(el("span", "personnel-client-tag", "Юр. лицо"));
+      }
+
+      const modelTd = document.createElement("td");
+      modelTd.dataset.col = "model";
+      modelTd.append(el("span", "personnel-mobile-label", "Модель"));
+      modelTd.append(
+        client.model
+          ? el("span", "personnel-client-model", client.model)
+          : el("span", "personnel-client-empty", "—"),
+      );
+
+      const plateTd = document.createElement("td");
+      plateTd.dataset.col = "plate";
+      plateTd.append(el("span", "personnel-mobile-label", "Госномер"));
+      plateTd.append(
+        client.plate
+          ? el("span", "personnel-client-plate", client.plate)
+          : el("span", "personnel-client-empty", "—"),
+      );
+
+      const phoneTd = document.createElement("td");
+      phoneTd.dataset.col = "phone";
+      phoneTd.append(el("span", "personnel-mobile-label", "Телефон клиента"));
+      if (client.phone) {
+        const href = normalizePhoneHref(client.phone);
+        if (href) {
+          const link = el("a", "personnel-client-phone", client.phone);
+          link.href = href;
+          phoneTd.append(link);
+        } else {
+          phoneTd.append(el("span", "personnel-client-phone", client.phone));
+        }
+      } else {
+        phoneTd.append(el("span", "personnel-client-empty", "—"));
+      }
+
+      tr.append(idxTd, brandTd, modelTd, plateTd, phoneTd);
+      fragment.append(tr);
+    });
+    dialogClientsRows.append(fragment);
+
+    dialogFooter.hidden = false;
+    dialogFooter.replaceChildren();
+    const totals = el("div", "personnel-dialog__footer-totals");
+    const addTotal = (label, value) => {
+      const span = el("span", "", `${label}: `);
+      span.append(el("strong", "", value));
+      totals.append(span);
+    };
+    addTotal("Уникальных клиентов", integerFormatter.format(filtered.length));
+    addTotal("С телефоном", integerFormatter.format(withPhone));
+    dialogFooter.append(totals);
+  }
+
+  function renderDetailView() {
+    syncDialogTabState();
+    if (!detailData) return;
+    if (detailTab === "clients") {
+      renderDetailClients();
+    } else if (detailTab === "workOrders") {
+      renderDetailWorkOrders();
+    } else {
+      renderDetailWorks();
+    }
+  }
+
+  async function loadEmployeeDetails(focusSearch = false) {
+    if (!detailEmployee) return;
+    const from = dialogDateFrom.value;
+    const to = dialogDateTo.value;
+    syncDialogFilterState();
+    if (!from || !to) {
+      setDialogStatus("Укажите даты начала и окончания периода.");
+      dialogTableWrap.hidden = true;
+      dialogWorkOrdersWrap.hidden = true;
+      dialogClientsWrap.hidden = true;
+      dialogFooter.hidden = true;
+      return;
+    }
+    if (from > to) {
+      setDialogStatus("Дата начала периода не может быть больше даты окончания.");
+      dialogTableWrap.hidden = true;
+      dialogWorkOrdersWrap.hidden = true;
+      dialogClientsWrap.hidden = true;
+      dialogFooter.hidden = true;
+      return;
+    }
+
+    detailController?.abort();
+    const controller = new AbortController();
+    detailController = controller;
+    detailData = null;
+    detailWorkOrders = [];
+    detailClients = [];
+    syncDialogTabState();
+
+    dialogRefresh.disabled = true;
+    dialogMeta.textContent = `${formatDisplayDate(from)} — ${formatDisplayDate(to)}, ${clientTypeLabel(detailClientType)}`;
+    dialogCount.textContent = "";
+    dialogRows.replaceChildren();
+    dialogWorkOrdersRows.replaceChildren();
+    dialogClientsRows.replaceChildren();
+    dialogTableWrap.hidden = true;
+    dialogWorkOrdersWrap.hidden = true;
+    dialogClientsWrap.hidden = true;
+    dialogFooter.hidden = true;
+    setDialogStatus(
+      detailTab === "clients"
+        ? "Загружаем клиентов сотрудника из 1С…"
+        : detailTab === "workOrders"
+          ? "Загружаем заказ-наряды сотрудника из 1С…"
+          : "Загружаем выполненные работы из 1С…",
+    );
+
+    try {
+      const params = new URLSearchParams({ from, to, clientType: detailClientType });
+      const response = await fetch(
+        `${endpoint}/employees/${encodeURIComponent(detailEmployee.id)}?${params.toString()}`,
+        { cache: "no-store", signal: controller.signal },
+      );
+      const payload = await response.json().catch(() => null);
+      if (detailController !== controller || !dialog.open) return;
+      if (!response.ok || !payload || payload.view !== "salaryDetails") {
+        throw new Error(payload?.message || "Не удалось загрузить детализацию зарплаты сотрудника.");
+      }
+      detailData = payload;
+      detailWorkOrders = buildSalaryWorkOrders(payload);
+      detailClients = buildUniqueClients(payload);
+      dialogTitle.textContent = payload.employee.name || detailEmployee.name;
+      renderDetailSummary(payload.employee);
+      renderDetailView();
+      if (focusSearch) dialogSearch.focus();
+    } catch (error) {
+      if (controller.signal.aborted || !dialog.open) return;
+      dialogTableWrap.hidden = true;
+      dialogWorkOrdersWrap.hidden = true;
+      dialogClientsWrap.hidden = true;
+      dialogFooter.hidden = true;
+      setDialogStatus(
+        error instanceof Error ? error.message : "Не удалось загрузить работы сотрудника.",
+        () => loadEmployeeDetails(false),
+      );
+    } finally {
+      if (detailController === controller) {
+        dialogRefresh.disabled = false;
+      }
+    }
+  }
+
+  async function openEmployeeDetails(employee) {
+    hidePopover();
+    detailEmployee = employee;
+    detailClientType = rankingData?.clientType ?? clientType;
+    detailTab = "works";
+    detailWorkOrders = [];
+    detailClients = [];
+
+    const from = rankingData?.from ?? dateFromInput.value;
+    const to = rankingData?.to ?? dateToInput.value;
+    dialogDateFrom.value = from;
+    dialogDateTo.value = to;
+
+    dialogTitle.textContent = employee.name;
+    renderDetailSummary(employee);
+    dialogSearch.value = "";
+    syncDialogTabState();
+
+    if (!dialog.open) dialog.showModal();
+    await loadEmployeeDetails(true);
+  }
+
+  // Company sub-tabs (mobile/tablet switcher)
+  for (const button of companyTabButtons) {
+    button.addEventListener("click", () => {
+      onSwitchCompanySection?.(button.dataset.companyTab);
+    });
+  }
+
+  for (const button of presetButtons) {
+    button.addEventListener("click", () => {
+      const range = presetRange(button.dataset.salaryPreset);
+      dateFromInput.value = range.from;
+      dateToInput.value = range.to;
+      loadRanking();
+    });
+  }
+
+  dateFromInput.addEventListener("change", () => {
+    if (dateFromInput.value && dateToInput.value && dateFromInput.value <= dateToInput.value) {
+      loadRanking();
+    } else {
+      syncPresetState();
+    }
+  });
+
+  dateToInput.addEventListener("change", () => {
+    if (dateFromInput.value && dateToInput.value && dateFromInput.value <= dateToInput.value) {
+      loadRanking();
+    } else {
+      syncPresetState();
+    }
+  });
+
+  for (const button of clientTypeButtons) {
+    button.addEventListener("click", () => {
+      const nextType = button.dataset.salaryClientType;
+      if (nextType === clientType) return;
+      clientType = nextType;
+      for (const item of clientTypeButtons) {
+        item.setAttribute("aria-pressed", String(item.dataset.salaryClientType === clientType));
+      }
+      loadRanking();
+    });
+  }
+
+  refreshButton.addEventListener("click", () => loadRanking());
+
+  for (const button of sortButtons) {
+    button.addEventListener("click", () => {
+      const key = button.dataset.salarySort;
+      if (sortKey === key) {
+        sortDir = sortDir === "desc" ? "asc" : "desc";
+      } else {
+        sortKey = key;
+        sortDir = key === "name" ? "asc" : "desc";
+      }
+      renderRanking();
+    });
+  }
+
+  dialogClose.addEventListener("click", () => dialog.close());
+  dialog.addEventListener("click", (event) => {
+    if (event.target === dialog) dialog.close();
+  });
+  dialog.addEventListener("close", () => {
+    detailController?.abort();
+    detailController = null;
+    detailData = null;
+    detailWorkOrders = [];
+    detailClients = [];
+    detailEmployee = null;
+    detailTab = "works";
+  });
+
+  for (const button of dialogPresetButtons) {
+    button.addEventListener("click", () => {
+      const range = presetRange(button.dataset.salaryDetailPreset);
+      dialogDateFrom.value = range.from;
+      dialogDateTo.value = range.to;
+      loadEmployeeDetails(false);
+    });
+  }
+
+  dialogDateFrom.addEventListener("change", () => {
+    if (dialogDateFrom.value && dialogDateTo.value && dialogDateFrom.value <= dialogDateTo.value) {
+      loadEmployeeDetails(false);
+    } else {
+      syncDialogFilterState();
+    }
+  });
+
+  dialogDateTo.addEventListener("change", () => {
+    if (dialogDateFrom.value && dialogDateTo.value && dialogDateFrom.value <= dialogDateTo.value) {
+      loadEmployeeDetails(false);
+    } else {
+      syncDialogFilterState();
+    }
+  });
+
+  for (const button of dialogClientTypeButtons) {
+    button.addEventListener("click", () => {
+      const nextType = button.dataset.salaryDetailClientType;
+      if (nextType === detailClientType) return;
+      detailClientType = nextType;
+      syncDialogFilterState();
+      loadEmployeeDetails(false);
+    });
+  }
+
+  for (const button of dialogTabButtons) {
+    button.addEventListener("click", () => {
+      const nextTab = button.dataset.salaryDetailTab;
+      if (nextTab === detailTab) return;
+      detailTab = nextTab;
+      dialogSearch.value = "";
+      renderDetailView();
+    });
+  }
+
+  dialogRefresh.addEventListener("click", () => loadEmployeeDetails(false));
+  dialogSearch.addEventListener("input", () => renderDetailView());
+
+  document.addEventListener("click", (event) => {
+    if (popoverAnchor && !popover.hidden && !popoverAnchor.contains(event.target)) {
+      hidePopover();
+    }
+  });
+  window.addEventListener("scroll", hidePopover, { passive: true });
+  window.addEventListener("resize", hidePopover, { passive: true });
+
+  syncPresetState();
+
+  return {
+    setActive(name, options = {}) {
+      const next = name === "salary";
+      active = next;
+      if (!active) {
+        hidePopover();
+        return;
+      }
+      if (!options?.skipSectionRefresh && !refreshButton.disabled && Date.now() - lastRankingLoadAt >= 250) {
+        loadRanking();
+      }
+    },
+  };
+}

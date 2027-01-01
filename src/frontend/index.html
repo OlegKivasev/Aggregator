@@ -22,12 +22,12 @@
     <link rel="stylesheet" href="/nomenclature-brand-flow.css?v=flow-scan-3" />
     <link rel="stylesheet" href="/repair-order.css?v=mobile-uikit-12" />
     <link rel="stylesheet" href="/supplier-orders.css?v=dg-supplier-1" />
-    <link rel="stylesheet" href="/personnel.css?v=personnel-2" />
+    <link rel="stylesheet" href="/personnel.css?v=company-1" />
     <link rel="stylesheet" href="/sales-certificates.css?v=certs-1" />
     <link rel="stylesheet" href="/rmk.css?v=rmk-2" />
     <link rel="stylesheet" href="/customers.css?v=order-edit-1" />
     <link rel="stylesheet" href="/label-printing.css?v=label-print-5" />
-    <link rel="stylesheet" href="/desktop-workspace.css?v=dw-label-print-1" />
+    <link rel="stylesheet" href="/desktop-workspace.css?v=dw-company-1" />
     <link rel="stylesheet" href="/ny-theme.css?v=cart-actions-1" />
     <script src="/workspace-boot.js?v=2"></script>
   </head>
@@ -132,7 +132,9 @@
         <button type="button" class="function-tab" id="history-function-tab" aria-controls="history-function" aria-selected="false" hidden>История заказов</button>
         <button type="button" class="function-tab" id="customers-function-tab" aria-controls="customers-function" aria-selected="false" hidden>Покупатели</button>
         <button type="button" class="function-tab" id="vehicle-parts-function-tab" aria-controls="vehicle-parts-function" aria-selected="false" hidden>Запчасти по авто</button>
-        <button type="button" class="function-tab" id="personnel-function-tab" aria-controls="personnel-function" aria-selected="false" hidden>Персонал</button>
+        <button type="button" class="function-tab" id="personnel-function-tab" aria-controls="personnel-function" aria-selected="false" hidden>Компания</button>
+        <button type="button" class="function-tab" id="employees-function-tab" aria-controls="employees-function" aria-selected="false" hidden>Сотрудники</button>
+        <button type="button" class="function-tab" id="salary-function-tab" aria-controls="salary-function" aria-selected="false" hidden>Заработная плата</button>
         <button type="button" class="function-tab" id="repairs-function-tab" aria-controls="repairs-function" aria-selected="false" hidden>Заказ-наряды</button>
       </nav>
       <div class="function-content">
@@ -692,12 +694,237 @@
         </div>
       </section>
       <section id="purchasing-function" class="business-document dg-ledger-section" aria-labelledby="supplier-orders-title" hidden></section>
+      <section id="employees-function" class="business-document dg-ledger-section" aria-labelledby="employees-title" hidden></section>
+      <section id="salary-function" class="card border-0 shadow-sm" aria-labelledby="salary-title" hidden>
+        <header class="personnel-header">
+          <div class="personnel-header__brand">
+            <h2 id="salary-title">Заработная плата</h2>
+            <nav class="personnel-menu company-mobile-tabs" role="tablist" aria-label="Разделы компании">
+              <button type="button" role="tab" class="personnel-menu__item" data-company-tab="employees" aria-selected="false">
+                <span>Сотрудники</span>
+              </button>
+              <button type="button" role="tab" class="personnel-menu__item" data-company-tab="salary" aria-selected="true">
+                <span>Заработная плата</span>
+              </button>
+              <button type="button" role="tab" class="personnel-menu__item" data-company-tab="personnel" aria-selected="false">
+                <span>Валовая прибыль</span>
+              </button>
+            </nav>
+          </div>
+        </header>
+
+        <div id="salary-panel-main">
+          <div class="personnel-controls">
+            <div class="personnel-controls__group">
+              <div class="personnel-period">
+                <label class="personnel-date-field" for="salary-date-from">
+                  <span>С</span>
+                  <input id="salary-date-from" type="date" aria-label="Начало периода зарплаты">
+                </label>
+                <label class="personnel-date-field" for="salary-date-to">
+                  <span>По</span>
+                  <input id="salary-date-to" type="date" aria-label="Конец периода зарплаты">
+                </label>
+              </div>
+              <div class="personnel-presets" role="group" aria-label="Быстрый выбор периода зарплаты">
+                <button type="button" class="personnel-preset" data-salary-preset="current-month">Текущий месяц</button>
+                <button type="button" class="personnel-preset" data-salary-preset="first-half">1–15</button>
+                <button type="button" class="personnel-preset" data-salary-preset="second-half">16–конец</button>
+                <button type="button" class="personnel-preset" data-salary-preset="prev-month">Прошлый месяц</button>
+                <button type="button" class="personnel-preset" data-salary-preset="quarter">Квартал</button>
+              </div>
+            </div>
+            <div class="personnel-controls__right">
+              <div class="personnel-segmented" role="group" aria-label="Тип клиентов">
+                <button type="button" class="personnel-segmented__btn" data-salary-client-type="all" aria-pressed="true">Все</button>
+                <button type="button" class="personnel-segmented__btn" data-salary-client-type="individual" aria-pressed="false">Физ. лица</button>
+                <button type="button" class="personnel-segmented__btn" data-salary-client-type="legal" aria-pressed="false">Юр. лица</button>
+              </div>
+              <button type="button" class="personnel-refresh" id="salary-refresh" aria-label="Обновить заработную плату" title="Обновить заработную плату">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                  <path d="M20 7v5h-5M4 17v-5h5"/>
+                  <path d="M6 7a7 7 0 0 1 11.5-1L20 9M4 15l2.5 3A7 7 0 0 0 18 17"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="personnel-ledger" id="salary-ledger" hidden>
+            <div class="personnel-ledger__cell">
+              <span class="personnel-ledger__label">Заработная плата к отчислению</span>
+              <div class="personnel-ledger__value-row">
+                <strong class="personnel-ledger__value personnel-ledger__value--profit" id="salary-total-payout">0 ₽</strong>
+                <span class="personnel-margin-pill" id="salary-total-percent">60%</span>
+              </div>
+              <div class="personnel-ledger__sub">
+                <span>Всего работы (100%) <strong id="salary-total-works">0 ₽</strong></span>
+                <span>Компании (40%) <strong id="salary-total-company">0 ₽</strong></span>
+              </div>
+            </div>
+            <div class="personnel-ledger__cell">
+              <span class="personnel-ledger__label">Заказ-наряды</span>
+              <div class="personnel-ledger__value-row">
+                <strong class="personnel-ledger__value" id="salary-total-orders">0</strong>
+              </div>
+              <div class="personnel-ledger__sub"><span id="salary-total-orders-sub">0 кл. · 0 работ</span></div>
+            </div>
+            <div class="personnel-ledger__cell">
+              <span class="personnel-ledger__label">Автомеханики</span>
+              <div class="personnel-ledger__value-row">
+                <strong class="personnel-ledger__value" id="salary-total-employees">0 автомехаников</strong>
+              </div>
+              <div class="personnel-ledger__sub"><span id="salary-total-employees-sub">с начислением: 0</span></div>
+            </div>
+          </div>
+
+          <div class="personnel-feedback" id="salary-feedback" role="status" aria-live="polite" hidden></div>
+
+          <div class="personnel-ranking-frame" id="salary-ranking-frame">
+            <table class="personnel-ranking-table" aria-labelledby="salary-title">
+              <thead>
+                <tr>
+                  <th scope="col" class="personnel-col-rank">№</th>
+                  <th scope="col" aria-sort="none">
+                    <button type="button" class="personnel-sort-btn" data-salary-sort="name"><span>Сотрудник</span><span class="personnel-sort-btn__dir" aria-hidden="true"></span></button>
+                  </th>
+                  <th scope="col" class="personnel-col-num" aria-sort="none">
+                    <button type="button" class="personnel-sort-btn" data-salary-sort="liveClients"><span>Живые клиенты</span><span class="personnel-sort-btn__dir" aria-hidden="true"></span></button>
+                  </th>
+                  <th scope="col" class="personnel-col-num" aria-sort="none">
+                    <button type="button" class="personnel-sort-btn" data-salary-sort="workOrdersCount"><span>Заказ-наряды</span><span class="personnel-sort-btn__dir" aria-hidden="true"></span></button>
+                  </th>
+                  <th scope="col" class="personnel-col-profit" aria-sort="descending">
+                    <button type="button" class="personnel-sort-btn is-active" data-salary-sort="salaryAmount"><span>Заработная плата</span><span class="personnel-sort-btn__dir" aria-hidden="true">▼</span></button>
+                  </th>
+                  <th scope="col" class="personnel-col-arrow" aria-label="Подробнее"></th>
+                </tr>
+              </thead>
+              <tbody id="salary-ranking-body"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="personnel-profit-popover" id="salary-breakdown-popover" role="tooltip" hidden></div>
+
+        <dialog class="personnel-dialog" id="salary-employee-dialog" aria-labelledby="salary-dialog-title">
+          <header class="personnel-dialog__header">
+            <div class="personnel-dialog__heading">
+              <h2 id="salary-dialog-title">Сотрудник</h2>
+              <p class="personnel-dialog__meta" id="salary-dialog-meta"></p>
+            </div>
+            <button type="button" class="personnel-dialog__close" id="salary-dialog-close" aria-label="Закрыть детализацию зарплаты">×</button>
+          </header>
+          <div class="personnel-dialog__summary" id="salary-dialog-summary"></div>
+          <div class="personnel-dialog__toolbar">
+            <div class="personnel-dialog__filters">
+              <div class="personnel-period">
+                <label class="personnel-date-field">
+                  <span class="personnel-date-field__label">с</span>
+                  <input id="salary-detail-date-from" type="date" aria-label="Дата начала периода по сотруднику">
+                </label>
+                <label class="personnel-date-field">
+                  <span class="personnel-date-field__label">по</span>
+                  <input id="salary-detail-date-to" type="date" aria-label="Дата окончания периода по сотруднику">
+                </label>
+              </div>
+              <div class="personnel-presets" role="group" aria-label="Быстрый выбор периода сотрудника">
+                <button type="button" class="personnel-preset" data-salary-detail-preset="current-month">Текущий месяц</button>
+                <button type="button" class="personnel-preset" data-salary-detail-preset="first-half">1–15</button>
+                <button type="button" class="personnel-preset" data-salary-detail-preset="second-half">16–конец</button>
+                <button type="button" class="personnel-preset" data-salary-detail-preset="prev-month">Прошлый</button>
+              </div>
+              <div class="personnel-dialog__filters-right">
+                <div class="personnel-segmented" role="group" aria-label="Тип клиентов сотрудника">
+                  <button type="button" class="personnel-segmented__btn" data-salary-detail-client-type="all" aria-pressed="true">Все</button>
+                  <button type="button" class="personnel-segmented__btn" data-salary-detail-client-type="individual" aria-pressed="false">Физлица</button>
+                  <button type="button" class="personnel-segmented__btn" data-salary-detail-client-type="legal" aria-pressed="false">Юрлица</button>
+                </div>
+                <button type="button" class="personnel-refresh" id="salary-detail-refresh" aria-label="Обновить работы сотрудника" title="Обновить данные сотрудника из 1С">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <path d="M20 12a8 8 0 1 1-2.34-5.66L20 8.5" stroke-linecap="round" stroke-linejoin="round"/>
+                    <path d="M20 4v4.5h-4.5" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                </button>
+              </div>
+            </div>
+            <div class="personnel-dialog__search-row">
+              <div class="personnel-segmented personnel-dialog__view-switch" role="tablist" aria-label="Режим просмотра детализации зарплаты">
+                <button type="button" class="personnel-segmented__btn" role="tab" data-salary-detail-tab="works" aria-selected="true">Работы</button>
+                <button type="button" class="personnel-segmented__btn" role="tab" data-salary-detail-tab="workOrders" aria-selected="false">Заказ-наряды</button>
+                <button type="button" class="personnel-segmented__btn" role="tab" data-salary-detail-tab="clients" aria-selected="false">Уникальные клиенты</button>
+              </div>
+              <div class="personnel-dialog__search-wrap">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+                  <circle cx="10.5" cy="10.5" r="6"/>
+                  <path d="m15.5 15.5 4.5 4.5" stroke-linecap="round"/>
+                </svg>
+                <input id="salary-detail-search" class="personnel-dialog__search" type="search" placeholder="Поиск по работе, клиенту или заказ-наряду" aria-label="Поиск выполненных работ" autocomplete="off">
+              </div>
+              <span class="personnel-dialog__count" id="salary-detail-count"></span>
+            </div>
+          </div>
+          <div class="personnel-dialog__body">
+            <div class="personnel-empty" id="salary-dialog-status" role="status" aria-live="polite" hidden></div>
+            <div id="salary-detail-table-wrap" hidden>
+              <table class="personnel-detail-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Дата и документ</th>
+                    <th scope="col">Клиент</th>
+                    <th scope="col">Работа</th>
+                    <th scope="col" class="personnel-col-num">Кол-во</th>
+                    <th scope="col" class="personnel-col-num">Всего (100%)</th>
+                    <th scope="col" class="personnel-col-num">Зарплата (60%)</th>
+                  </tr>
+                </thead>
+                <tbody id="salary-detail-rows"></tbody>
+              </table>
+            </div>
+            <div id="salary-detail-work-orders-wrap" hidden>
+              <table class="personnel-detail-table personnel-work-orders-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Дата и заказ</th>
+                    <th scope="col">Клиент</th>
+                    <th scope="col">Выполненные работы</th>
+                    <th scope="col" class="personnel-col-num">Всего (100%)</th>
+                    <th scope="col" class="personnel-col-num">Компании (40%)</th>
+                    <th scope="col" class="personnel-col-num">Зарплата (60%)</th>
+                  </tr>
+                </thead>
+                <tbody id="salary-detail-work-orders-rows"></tbody>
+              </table>
+            </div>
+            <div id="salary-detail-clients-wrap" hidden>
+              <table class="personnel-detail-table personnel-clients-table">
+                <thead>
+                  <tr>
+                    <th scope="col" class="personnel-clients-table__col-num">№</th>
+                    <th scope="col">Марка</th>
+                    <th scope="col">Модель</th>
+                    <th scope="col">Госномер</th>
+                    <th scope="col">Телефон клиента</th>
+                  </tr>
+                </thead>
+                <tbody id="salary-detail-clients-rows"></tbody>
+              </table>
+            </div>
+          </div>
+          <footer class="personnel-dialog__footer" id="salary-dialog-footer" hidden></footer>
+        </dialog>
+      </section>
       <section id="personnel-function" class="card border-0 shadow-sm" aria-labelledby="personnel-title" hidden>
         <header class="personnel-header">
           <div class="personnel-header__brand">
-            <h2 id="personnel-title">Персонал</h2>
-            <nav class="personnel-menu" role="tablist" aria-label="Разделы персонала">
-              <button type="button" role="tab" class="personnel-menu__item" data-personnel-section="gross-profit" aria-selected="true" aria-controls="personnel-panel-gross-profit">
+            <h2 id="personnel-title">Валовая прибыль</h2>
+            <nav class="personnel-menu company-mobile-tabs" role="tablist" aria-label="Разделы компании">
+              <button type="button" role="tab" class="personnel-menu__item" data-company-tab="employees" aria-selected="false">
+                <span>Сотрудники</span>
+              </button>
+              <button type="button" role="tab" class="personnel-menu__item" data-company-tab="salary" aria-selected="false">
+                <span>Заработная плата</span>
+              </button>
+              <button type="button" role="tab" class="personnel-menu__item" data-personnel-section="gross-profit" data-company-tab="personnel" aria-selected="true" aria-controls="personnel-panel-gross-profit">
                 <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                   <path d="M3 15.5h14" stroke-linecap="round"/>
                   <path d="M5.5 12.5v-3.5M10 12.5V5.5M14.5 12.5V8" stroke-linecap="round"/>
@@ -2608,7 +2835,7 @@
           <label><input type="checkbox" value="purchasing"><span>Закупки</span></label>
           <label><input type="checkbox" value="sales"><span>Продажи / РМК (Касса)</span></label>
           <label><input type="checkbox" value="customers"><span>Покупатели</span></label>
-          <label><input type="checkbox" value="personnel"><span>Персонал</span></label>
+          <label><input type="checkbox" value="personnel"><span>Компания</span></label>
           <label><input type="checkbox" value="repairs"><span>Заказ-наряды</span></label>
         </fieldset>
         <label class="users-ip-access-box__toggle users-auto-rmk-shift-toggle">

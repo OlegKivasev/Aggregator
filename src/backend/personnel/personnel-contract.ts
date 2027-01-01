@@ -6,7 +6,85 @@ export type PersonnelDocumentKind = "order" | "workOrder" | "retail";
 
 export type PersonnelRequest =
   | { view: "grossProfitRanking"; from: string; to: string; clientType: PersonnelClientType }
-  | { view: "grossProfitDetails"; employeeId: string; from: string; to: string; clientType: PersonnelClientType };
+  | { view: "grossProfitDetails"; employeeId: string; from: string; to: string; clientType: PersonnelClientType }
+  | { view: "employees" }
+  | { view: "salaryRanking"; from: string; to: string; clientType: PersonnelClientType }
+  | { view: "salaryDetails"; employeeId: string; from: string; to: string; clientType: PersonnelClientType };
+
+export interface PersonnelEmployeeRecord {
+  id: string;
+  parentId: string;
+  isGroup: boolean;
+  code: string;
+  name: string;
+  deletionMark: boolean;
+  invalid: boolean;
+  inArchive: boolean;
+  isMainResponsible: boolean;
+  salary: number | null;
+  salaryCurrency: string;
+  position: string;
+  hireDate: string;
+  dismissDate: string;
+  department: string;
+  organization: string;
+}
+
+export interface PersonnelSalarySummary {
+  employeesCount: number;
+  activeEmployeesCount: number;
+  liveClients: number;
+  workOrdersCount: number;
+  worksCount: number;
+  worksTotal: number;
+  salaryAmount: number;
+  companyAmount: number;
+  salaryPercent: number;
+  companyPercent: number;
+}
+
+export interface PersonnelSalaryEmployee {
+  id: string;
+  name: string;
+  rank: number;
+  liveClients: number;
+  workOrdersCount: number;
+  worksCount: number;
+  worksTotal: number;
+  salaryAmount: number;
+  companyAmount: number;
+  salaryPercent: number;
+  companyPercent: number;
+}
+
+export interface PersonnelSalaryEmployeeSummary {
+  id: string;
+  name: string;
+  liveClients: number;
+  workOrdersCount: number;
+  worksCount: number;
+  worksTotal: number;
+  salaryAmount: number;
+  companyAmount: number;
+  salaryPercent: number;
+  companyPercent: number;
+}
+
+export interface PersonnelSalaryWorkItem {
+  date: string;
+  documentId: string;
+  documentName: string;
+  paymentMode: PersonnelPaymentMode;
+  clientName: string;
+  clientType: "individual" | "legal";
+  workId: string;
+  workName: string;
+  quantity: number;
+  documentAmount: number;
+  workAmount: number;
+  salaryAmount: number;
+  companyAmount: number;
+}
 
 export interface PersonnelGrossProfitSummary {
   employeesCount: number;
@@ -90,9 +168,31 @@ export type PersonnelResult =
       employee: PersonnelEmployeeSummary;
       items: PersonnelGrossProfitItem[];
       clients?: PersonnelGrossProfitClient[];
+    }
+  | {
+      view: "employees";
+      items: PersonnelEmployeeRecord[];
+    }
+  | {
+      view: "salaryRanking";
+      from: string;
+      to: string;
+      clientType: PersonnelClientType;
+      summary: PersonnelSalarySummary;
+      employees: PersonnelSalaryEmployee[];
+    }
+  | {
+      view: "salaryDetails";
+      from: string;
+      to: string;
+      clientType: PersonnelClientType;
+      employee: PersonnelSalaryEmployeeSummary;
+      items: PersonnelSalaryWorkItem[];
+      clients?: PersonnelGrossProfitClient[];
     };
 
 const detailsRoute = /^\/api\/personnel\/gross-profit\/employees\/([^/]+)$/;
+const salaryDetailsRoute = /^\/api\/personnel\/salary\/employees\/([^/]+)$/;
 
 function parseEmployeeId(value: unknown): string {
   if (value === "unassigned") return "unassigned";
@@ -115,6 +215,12 @@ function parsePeriod(params: URLSearchParams): { from: string; to: string } {
 }
 
 export function parsePersonnelRequest(pathname: string, searchParams: URLSearchParams): PersonnelRequest {
+  if (pathname === "/api/personnel/employees") {
+    for (const _key of searchParams.keys()) {
+      throw new NomenclatureError(400, "invalid_personnel_query", "Неизвестные параметры запроса списка сотрудников.");
+    }
+    return { view: "employees" };
+  }
   const allowedKeys = new Set(["from", "to", "clientType"]);
   for (const key of searchParams.keys()) {
     if (!allowedKeys.has(key) || searchParams.getAll(key).length > 1) {
@@ -126,6 +232,9 @@ export function parsePersonnelRequest(pathname: string, searchParams: URLSearchP
   if (pathname === "/api/personnel/gross-profit") {
     return { view: "grossProfitRanking", from, to, clientType };
   }
+  if (pathname === "/api/personnel/salary") {
+    return { view: "salaryRanking", from, to, clientType };
+  }
   const match = detailsRoute.exec(pathname);
   if (match) {
     let rawId: string;
@@ -136,6 +245,17 @@ export function parsePersonnelRequest(pathname: string, searchParams: URLSearchP
     }
     const employeeId = parseEmployeeId(rawId);
     return { view: "grossProfitDetails", employeeId, from, to, clientType };
+  }
+  const salaryMatch = salaryDetailsRoute.exec(pathname);
+  if (salaryMatch) {
+    let rawId: string;
+    try {
+      rawId = decodeURIComponent(salaryMatch[1]);
+    } catch {
+      throw new NomenclatureError(400, "invalid_personnel_query", "Некорректный идентификатор сотрудника.");
+    }
+    const employeeId = parseUuid(rawId);
+    return { view: "salaryDetails", employeeId, from, to, clientType };
   }
   throw new NomenclatureError(404, "not_found", "Маршрут персонала не найден.");
 }
@@ -311,17 +431,222 @@ export function parsePersonnelResult(value: unknown): PersonnelResult {
       : { view: "grossProfitDetails", from: data.from, to: data.to, clientType, employee, items, clients };
   }
 
+  if (view === "employees") {
+    const data = objectFields(value, ["view", "items"]);
+    if (!Array.isArray(data.items) || data.items.length > 10_000) {
+      throw new NomenclatureError(400, "invalid_personnel", "Некорректный список сотрудников 1С.");
+    }
+    const seenIds = new Set<string>();
+    const items: PersonnelEmployeeRecord[] = data.items.map((entry) => {
+      const row = objectFields(entry, [
+        "id", "parentId", "isGroup", "code", "name", "deletionMark", "invalid", "inArchive",
+        "isMainResponsible", "salary", "salaryCurrency", "position", "hireDate", "dismissDate",
+        "department", "organization",
+      ]);
+      const id = parseUuid(row.id);
+      if (seenIds.has(id)) {
+        throw new NomenclatureError(400, "invalid_personnel", "Повторяющийся сотрудник в справочнике.");
+      }
+      seenIds.add(id);
+      const parentId = row.parentId === "" || row.parentId === null || row.parentId === undefined
+        ? ""
+        : parseUuid(row.parentId);
+      for (const flagKey of ["isGroup", "deletionMark", "invalid", "inArchive", "isMainResponsible"] as const) {
+        if (typeof row[flagKey] !== "boolean") {
+          throw new NomenclatureError(400, "invalid_personnel", `Некорректное логическое поле ${flagKey}.`);
+        }
+      }
+      let salary: number | null = null;
+      if (row.salary !== null && row.salary !== undefined) {
+        salary = finiteNumber(row.salary, "salary", 0, 1e12);
+      }
+      const hireDate = cleanString(row.hireDate ?? "", "hireDate", 16);
+      if (hireDate && !validCalendarDate(hireDate)) {
+        throw new NomenclatureError(400, "invalid_personnel", "Некорректная дата приема сотрудника.");
+      }
+      const dismissDate = cleanString(row.dismissDate ?? "", "dismissDate", 16);
+      if (dismissDate && !validCalendarDate(dismissDate)) {
+        throw new NomenclatureError(400, "invalid_personnel", "Некорректная дата увольнения сотрудника.");
+      }
+      return {
+        id,
+        parentId,
+        isGroup: row.isGroup as boolean,
+        code: cleanString(row.code ?? "", "code", 50),
+        name: cleanString(row.name, "name", 250, false),
+        deletionMark: row.deletionMark as boolean,
+        invalid: row.invalid as boolean,
+        inArchive: row.inArchive as boolean,
+        isMainResponsible: row.isMainResponsible as boolean,
+        salary,
+        salaryCurrency: cleanString(row.salaryCurrency ?? "", "salaryCurrency", 30),
+        position: cleanString(row.position ?? "", "position", 200),
+        hireDate,
+        dismissDate,
+        department: cleanString(row.department ?? "", "department", 200),
+        organization: cleanString(row.organization ?? "", "organization", 200),
+      };
+    });
+    return { view: "employees", items };
+  }
+
+  if (view === "salaryRanking") {
+    const data = objectFields(value, ["view", "from", "to", "clientType", "summary", "employees"]);
+    if (!validCalendarDate(data.from) || !validCalendarDate(data.to) || data.from > data.to) {
+      throw new NomenclatureError(400, "invalid_personnel", "Некорректный период в ответе 1С по зарплате.");
+    }
+    const clientType = parseClientType(data.clientType);
+    const summaryRaw = objectFields(data.summary, [
+      "employeesCount", "activeEmployeesCount", "liveClients", "workOrdersCount",
+      "worksCount", "worksTotal", "salaryAmount", "companyAmount", "salaryPercent", "companyPercent",
+    ]);
+    const summary: PersonnelSalarySummary = {
+      employeesCount: finiteNumber(summaryRaw.employeesCount, "employeesCount", 0, 100_000),
+      activeEmployeesCount: finiteNumber(summaryRaw.activeEmployeesCount, "activeEmployeesCount", 0, 100_000),
+      liveClients: finiteNumber(summaryRaw.liveClients, "liveClients", 0, 1e9),
+      workOrdersCount: finiteNumber(summaryRaw.workOrdersCount, "workOrdersCount", 0, 1e9),
+      worksCount: finiteNumber(summaryRaw.worksCount, "worksCount", 0, 1e9),
+      worksTotal: finiteNumber(summaryRaw.worksTotal, "worksTotal"),
+      salaryAmount: finiteNumber(summaryRaw.salaryAmount, "salaryAmount"),
+      companyAmount: finiteNumber(summaryRaw.companyAmount, "companyAmount"),
+      salaryPercent: finiteNumber(summaryRaw.salaryPercent, "salaryPercent", 0, 100),
+      companyPercent: finiteNumber(summaryRaw.companyPercent, "companyPercent", 0, 100),
+    };
+    if (!Array.isArray(data.employees) || data.employees.length > 5_000) {
+      throw new NomenclatureError(400, "invalid_personnel", "Некорректный список сотрудников по зарплате.");
+    }
+    const seenIds = new Set<string>();
+    const employees: PersonnelSalaryEmployee[] = data.employees.map((entry) => {
+      const row = objectFields(entry, [
+        "id", "name", "rank", "liveClients", "workOrdersCount", "worksCount",
+        "worksTotal", "salaryAmount", "companyAmount", "salaryPercent", "companyPercent",
+      ]);
+      const id = parseUuid(row.id);
+      if (seenIds.has(id)) {
+        throw new NomenclatureError(400, "invalid_personnel", "Повторяющийся сотрудник в списке зарплат.");
+      }
+      seenIds.add(id);
+      return {
+        id,
+        name: cleanString(row.name, "name", 250, false),
+        rank: finiteNumber(row.rank, "rank", 1, 100_000),
+        liveClients: finiteNumber(row.liveClients, "liveClients", 0, 1e9),
+        workOrdersCount: finiteNumber(row.workOrdersCount, "workOrdersCount", 0, 1e9),
+        worksCount: finiteNumber(row.worksCount, "worksCount", 0, 1e9),
+        worksTotal: finiteNumber(row.worksTotal, "worksTotal"),
+        salaryAmount: finiteNumber(row.salaryAmount, "salaryAmount"),
+        companyAmount: finiteNumber(row.companyAmount, "companyAmount"),
+        salaryPercent: finiteNumber(row.salaryPercent, "salaryPercent", 0, 100),
+        companyPercent: finiteNumber(row.companyPercent, "companyPercent", 0, 100),
+      };
+    });
+    return { view: "salaryRanking", from: data.from, to: data.to, clientType, summary, employees };
+  }
+
+  if (view === "salaryDetails") {
+    const data = objectFields(value, ["view", "from", "to", "clientType", "employee", "items", "clients"]);
+    if (!validCalendarDate(data.from) || !validCalendarDate(data.to) || data.from > data.to) {
+      throw new NomenclatureError(400, "invalid_personnel", "Некорректный период детализации зарплаты.");
+    }
+    const clientType = parseClientType(data.clientType);
+    const empRaw = objectFields(data.employee, [
+      "id", "name", "liveClients", "workOrdersCount", "worksCount",
+      "worksTotal", "salaryAmount", "companyAmount", "salaryPercent", "companyPercent",
+    ]);
+    const employee: PersonnelSalaryEmployeeSummary = {
+      id: parseUuid(empRaw.id),
+      name: cleanString(empRaw.name, "employee.name", 250, false),
+      liveClients: finiteNumber(empRaw.liveClients, "employee.liveClients", 0, 1e9),
+      workOrdersCount: finiteNumber(empRaw.workOrdersCount, "employee.workOrdersCount", 0, 1e9),
+      worksCount: finiteNumber(empRaw.worksCount, "employee.worksCount", 0, 1e9),
+      worksTotal: finiteNumber(empRaw.worksTotal, "employee.worksTotal"),
+      salaryAmount: finiteNumber(empRaw.salaryAmount, "employee.salaryAmount"),
+      companyAmount: finiteNumber(empRaw.companyAmount, "employee.companyAmount"),
+      salaryPercent: finiteNumber(empRaw.salaryPercent, "employee.salaryPercent", 0, 100),
+      companyPercent: finiteNumber(empRaw.companyPercent, "employee.companyPercent", 0, 100),
+    };
+    if (!Array.isArray(data.items) || data.items.length > 50_000) {
+      throw new NomenclatureError(400, "invalid_personnel", "Некорректный список выполненных работ.");
+    }
+    const items: PersonnelSalaryWorkItem[] = data.items.map((entry) => {
+      const row = objectFields(entry, [
+        "date", "documentId", "documentName", "paymentMode", "clientName", "clientType",
+        "workId", "workName", "quantity", "documentAmount", "workAmount", "salaryAmount", "companyAmount",
+      ]);
+      const date = cleanString(row.date, "date", 32, false);
+      if (!/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2})?$/.test(date)) {
+        throw new NomenclatureError(400, "invalid_personnel", "Некорректная дата работы.");
+      }
+      if (row.paymentMode !== "cash" && row.paymentMode !== "card") {
+        throw new NomenclatureError(400, "invalid_personnel", "Некорректный способ оплаты работы.");
+      }
+      if (row.clientType !== "individual" && row.clientType !== "legal") {
+        throw new NomenclatureError(400, "invalid_personnel", "Некорректный тип клиента работы.");
+      }
+      return {
+        date,
+        documentId: row.documentId === "" ? "" : parseUuid(row.documentId),
+        documentName: cleanString(row.documentName, "documentName", 300),
+        paymentMode: row.paymentMode,
+        clientName: cleanString(row.clientName, "clientName", 300),
+        clientType: row.clientType,
+        workId: row.workId === "" ? "" : parseUuid(row.workId),
+        workName: cleanString(row.workName, "workName", 500),
+        quantity: finiteNumber(row.quantity, "quantity"),
+        documentAmount: finiteNumber(row.documentAmount, "documentAmount"),
+        workAmount: finiteNumber(row.workAmount, "workAmount"),
+        salaryAmount: finiteNumber(row.salaryAmount, "salaryAmount"),
+        companyAmount: finiteNumber(row.companyAmount, "companyAmount"),
+      };
+    });
+    let clients: PersonnelGrossProfitClient[] | undefined;
+    if (data.clients !== undefined) {
+      if (!Array.isArray(data.clients) || data.clients.length > 20_000) {
+        throw new NomenclatureError(400, "invalid_personnel", "Некорректный список уникальных клиентов.");
+      }
+      const seenClients = new Set<string>();
+      clients = data.clients.map((entry) => {
+        const row = objectFields(entry, ["id", "name", "clientType", "brand", "model", "plate", "phone"]);
+        const id = parseUuid(row.id);
+        if (seenClients.has(id)) {
+          throw new NomenclatureError(400, "invalid_personnel", "Повторяющийся клиент в списке.");
+        }
+        seenClients.add(id);
+        if (row.clientType !== "individual" && row.clientType !== "legal") {
+          throw new NomenclatureError(400, "invalid_personnel", "Некорректный тип уникального клиента.");
+        }
+        return {
+          id,
+          name: cleanString(row.name, "client.name", 300),
+          clientType: row.clientType,
+          brand: cleanString(row.brand, "client.brand", 120),
+          model: cleanString(row.model, "client.model", 120),
+          plate: cleanString(row.plate, "client.plate", 50),
+          phone: cleanString(row.phone, "client.phone", 60),
+        };
+      });
+    }
+    return clients === undefined
+      ? { view: "salaryDetails", from: data.from, to: data.to, clientType, employee, items }
+      : { view: "salaryDetails", from: data.from, to: data.to, clientType, employee, items, clients };
+  }
+
   throw new NomenclatureError(400, "invalid_personnel", "Неизвестный вид ответа 1С по персоналу.");
 }
 
 export function validatePersonnelResponse(expected: PersonnelRequest, actual: PersonnelResult): void {
-  if (actual.view !== expected.view
+  if (actual.view !== expected.view) {
+    throw new NomenclatureError(400, "invalid_personnel", "Ответ 1С не соответствует виду запроса персонала.");
+  }
+  if (expected.view === "employees") return;
+  if (actual.view === "employees"
     || actual.from !== expected.from
     || actual.to !== expected.to
     || actual.clientType !== expected.clientType) {
     throw new NomenclatureError(400, "invalid_personnel", "Ответ 1С не соответствует параметрам запроса персонала.");
   }
-  if (expected.view === "grossProfitDetails" && actual.view === "grossProfitDetails"
+  if ((expected.view === "grossProfitDetails" && actual.view === "grossProfitDetails"
+    || expected.view === "salaryDetails" && actual.view === "salaryDetails")
     && actual.employee.id !== expected.employeeId) {
     throw new NomenclatureError(400, "invalid_personnel", "Ответ 1С относится к другому сотруднику.");
   }

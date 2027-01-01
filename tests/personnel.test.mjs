@@ -217,6 +217,178 @@ test("personnel contracts validate requests, versions, and 1C responses strictly
     { view: "grossProfitDetails", employeeId: randomUUID(), from: "2026-12-01", to: "2026-12-31", clientType: "all" },
     details,
   ));
+
+  // New Company views: employees, salaryRanking, salaryDetails (worker v50)
+  const groupId = randomUUID();
+  const docId = randomUUID();
+  assert.deepEqual(parsePersonnelRequest("/api/personnel/employees", new URLSearchParams()), { view: "employees" });
+  assert.throws(() => parsePersonnelRequest("/api/personnel/employees", new URLSearchParams({ extra: "1" })));
+  assert.deepEqual(
+    parsePersonnelRequest("/api/personnel/salary", new URLSearchParams({ from: "2026-12-01", to: "2026-12-31" })),
+    { view: "salaryRanking", from: "2026-12-01", to: "2026-12-31", clientType: "all" },
+  );
+  assert.deepEqual(
+    parsePersonnelRequest(`/api/personnel/salary/employees/${empId}`, new URLSearchParams({ from: "2026-12-01", to: "2026-12-31", clientType: "legal" })),
+    { view: "salaryDetails", employeeId: empId, from: "2026-12-01", to: "2026-12-31", clientType: "legal" },
+  );
+  assert.equal(
+    stockRequiredVersion("", { field: "id", direction: "asc" }, { availability: "all", priceType: null, personnel: { view: "employees" } }),
+    50,
+  );
+  assert.equal(
+    stockRequiredVersion("", { field: "id", direction: "asc" }, {
+      availability: "all",
+      priceType: null,
+      personnel: { view: "salaryRanking", from: "2026-12-01", to: "2026-12-31", clientType: "all" },
+    }),
+    50,
+  );
+
+  const employeesRes = parsePersonnelResult({
+    view: "employees",
+    items: [
+      {
+        id: groupId,
+        parentId: "",
+        isGroup: true,
+        code: "00001",
+        name: "Автомеханики",
+        deletionMark: false,
+        invalid: false,
+        inArchive: false,
+        isMainResponsible: false,
+        salary: null,
+        salaryCurrency: "",
+        position: "",
+        hireDate: "",
+        dismissDate: "",
+        department: "",
+        organization: "",
+      },
+      {
+        id: empId,
+        parentId: groupId,
+        isGroup: false,
+        code: "00002",
+        name: "Иванов Алексей",
+        deletionMark: false,
+        invalid: false,
+        inArchive: false,
+        isMainResponsible: true,
+        salary: 45000,
+        salaryCurrency: "руб.",
+        position: "Автомеханик",
+        hireDate: "2025-05-01",
+        dismissDate: "",
+        department: "Сервис",
+        organization: "ООО Автосервис",
+      },
+    ],
+  });
+  validatePersonnelResponse({ view: "employees" }, employeesRes);
+
+  const salaryRanking = parsePersonnelResult({
+    view: "salaryRanking",
+    from: "2026-12-01",
+    to: "2026-12-31",
+    clientType: "all",
+    summary: {
+      employeesCount: 2,
+      activeEmployeesCount: 1,
+      liveClients: 5,
+      workOrdersCount: 6,
+      worksCount: 12,
+      worksTotal: 100000,
+      salaryAmount: 60000,
+      companyAmount: 40000,
+      salaryPercent: 60,
+      companyPercent: 40,
+    },
+    employees: [
+      {
+        id: empId,
+        name: "Иванов Алексей",
+        rank: 1,
+        liveClients: 5,
+        workOrdersCount: 6,
+        worksCount: 12,
+        worksTotal: 100000,
+        salaryAmount: 60000,
+        companyAmount: 40000,
+        salaryPercent: 60,
+        companyPercent: 40,
+      },
+      {
+        id: randomUUID(),
+        name: "Новичок Петр",
+        rank: 2,
+        liveClients: 0,
+        workOrdersCount: 0,
+        worksCount: 0,
+        worksTotal: 0,
+        salaryAmount: 0,
+        companyAmount: 0,
+        salaryPercent: 60,
+        companyPercent: 40,
+      },
+    ],
+  });
+  validatePersonnelResponse({ view: "salaryRanking", from: "2026-12-01", to: "2026-12-31", clientType: "all" }, salaryRanking);
+
+  const salaryDetails = parsePersonnelResult({
+    view: "salaryDetails",
+    from: "2026-12-01",
+    to: "2026-12-31",
+    clientType: "all",
+    employee: {
+      id: empId,
+      name: "Иванов Алексей",
+      liveClients: 1,
+      workOrdersCount: 1,
+      worksCount: 1,
+      worksTotal: 5000,
+      salaryAmount: 3000,
+      companyAmount: 2000,
+      salaryPercent: 60,
+      companyPercent: 40,
+    },
+    items: [
+      {
+        date: "2026-12-10T15:00:00",
+        documentId: docId,
+        documentName: "Заказ-наряд 000210 от 10.12.2026",
+        paymentMode: "card",
+        clientName: "Toyota Camry | А123ВС163",
+        clientType: "individual",
+        workId: productId,
+        workName: "Замена ремня ГРМ",
+        quantity: 1,
+        documentAmount: 5250,
+        workAmount: 5000,
+        salaryAmount: 3000,
+        companyAmount: 2000,
+      },
+    ],
+    clients: [
+      {
+        id: clientId1,
+        name: "Toyota Camry | А123ВС163",
+        clientType: "individual",
+        brand: "Toyota",
+        model: "Camry",
+        plate: "А123ВС163",
+        phone: "+7 (927) 111-22-33",
+      },
+    ],
+  });
+  validatePersonnelResponse(
+    { view: "salaryDetails", employeeId: empId, from: "2026-12-01", to: "2026-12-31", clientType: "all" },
+    salaryDetails,
+  );
+  assert.throws(() => validatePersonnelResponse(
+    { view: "salaryDetails", employeeId: randomUUID(), from: "2026-12-01", to: "2026-12-31", clientType: "all" },
+    salaryDetails,
+  ));
 });
 
 test("personnel HTTP API enforces auth, v26 worker gating, deduplication and Server-Timing", async () => {

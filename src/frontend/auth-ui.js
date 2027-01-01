@@ -72,7 +72,7 @@ const deviceAccessUi = setupDeviceAccessUi(messageFor);
 void reportClientDeviceHintOnce();
 
 const accessLabel = (user) => user.isAdmin ? "Администратор" : user.permissions.map((permission) => ({
-  markup: "Проценка", applicability: "Применимость", repairs: "Заказ-наряды", nomenclature: "Номенклатура", purchasing: "Закупки", sales: "Продажи / РМК (Касса)", customers: "Покупатели", personnel: "Персонал",
+  markup: "Проценка", applicability: "Применимость", repairs: "Заказ-наряды", nomenclature: "Номенклатура", purchasing: "Закупки", sales: "Продажи / РМК (Касса)", customers: "Покупатели", personnel: "Компания",
 }[permission] ?? permission)).join(", ") || "Нет доступа";
 
 const SHORT_MONTHS_RU = ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
@@ -140,7 +140,7 @@ const PERMISSION_LABELS = {
   purchasing: "Закупки",
   sales: "Продажи / РМК (Касса)",
   customers: "Покупатели",
-  personnel: "Персонал",
+  personnel: "Компания",
 };
 const DEFAULT_REMOTE_IP_PERMISSIONS = ["markup", "nomenclature"];
 let currentAdminRequestIp = "";
@@ -311,6 +311,8 @@ const applyAccess = (user, options = {}) => {
   const customersTab = document.querySelector("#customers-function-tab");
   const vehiclePartsTab = document.querySelector("#vehicle-parts-function-tab");
   const personnelTab = document.querySelector("#personnel-function-tab");
+  const employeesTab = document.querySelector("#employees-function-tab");
+  const salaryTab = document.querySelector("#salary-function-tab");
   const markupSection = document.querySelector("#markup-function");
   const applicabilitySection = document.querySelector("#applicability-function");
   const repairsSection = document.querySelector("#repairs-function");
@@ -321,6 +323,8 @@ const applyAccess = (user, options = {}) => {
   const batteriesSection = document.querySelector("#batteries-function");
   const customersSection = document.querySelector("#customers-function");
   const personnelSection = document.querySelector("#personnel-function");
+  const employeesSection = document.querySelector("#employees-function");
+  const salarySection = document.querySelector("#salary-function");
   if (markupTab) markupTab.hidden = !canMarkup;
   if (applicabilityTab) applicabilityTab.hidden = !canApplicability;
   if (repairsTab) repairsTab.hidden = !canRepairs;
@@ -345,6 +349,8 @@ const applyAccess = (user, options = {}) => {
   const canVehicleParts = Boolean(canCustomers || canRepairs || canNomenclature);
   if (vehiclePartsTab) vehiclePartsTab.hidden = !canVehicleParts;
   if (personnelTab) personnelTab.hidden = !canPersonnel;
+  if (employeesTab) employeesTab.hidden = true;
+  if (salaryTab) salaryTab.hidden = true;
   if (markupSection) markupSection.hidden = !canMarkup;
   if (applicabilitySection) applicabilitySection.hidden = !canApplicability;
   if (repairsSection) repairsSection.hidden = !canRepairs;
@@ -361,6 +367,8 @@ const applyAccess = (user, options = {}) => {
   const vehiclePartsSection = document.querySelector("#vehicle-parts-function");
   if (vehiclePartsSection && !canVehicleParts) vehiclePartsSection.hidden = true;
   if (personnelSection) personnelSection.hidden = !canPersonnel;
+  if (employeesSection && !canPersonnel) employeesSection.hidden = true;
+  if (salarySection && !canPersonnel) salarySection.hidden = true;
   document.querySelectorAll("[data-admin-only]").forEach((element) => { element.hidden = !user?.isAdmin; });
   const pricingAccess = getPricingAccess(user);
   if (cartSection && !pricingAccess.canUseCart) cartSection.hidden = true;

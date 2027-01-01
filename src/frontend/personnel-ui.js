@@ -268,10 +268,11 @@ function chevronSvg() {
   return svg;
 }
 
-export function bootstrapPersonnel(section) {
+export function bootstrapPersonnel(section, { onSwitchCompanySection } = {}) {
   if (!section) return { setActive() {} };
 
   const byId = (id) => document.getElementById(id);
+  const companyTabButtons = [...section.querySelectorAll("[data-company-tab]")];
   const menuButtons = [...section.querySelectorAll("[data-personnel-section]")];
   const panels = [...section.querySelectorAll("[data-personnel-panel]")];
   const dateFromInput = byId("personnel-date-from");
@@ -1252,6 +1253,16 @@ export function bootstrapPersonnel(section) {
 
     if (!dialog.open) dialog.showModal();
     await loadEmployeeDetails(true);
+  }
+
+  // Company sub-tabs (mobile/tablet switcher)
+  for (const button of companyTabButtons) {
+    button.addEventListener("click", () => {
+      const target = button.dataset.companyTab;
+      if (target && target !== "personnel") {
+        onSwitchCompanySection?.(target);
+      }
+    });
   }
 
   // Event bindings

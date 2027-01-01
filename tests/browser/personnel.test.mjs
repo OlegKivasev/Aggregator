@@ -304,8 +304,8 @@ test("personnel ranking, hover breakdown, client filter, drill-down search and r
     await page.fill("#auth-password", password);
     await page.click("#auth-login-button");
 
-    // Open Personnel tab (via Desktop Workspace navigation at 1440px)
-    const dwSection = page.locator('#dw-sections-nav [data-dw-section-id="personnel"]');
+    // Open Gross Profit tab inside "Компания" (via Desktop Workspace navigation at 1440px)
+    const dwSection = page.locator('#dw-sections-nav [data-dw-section-id="company"]');
     await dwSection.waitFor({ state: "visible" });
     await dwSection.click();
     await page.locator('#dw-flyout-grid [data-dw-catalog-id="fn:personnel"]').click();

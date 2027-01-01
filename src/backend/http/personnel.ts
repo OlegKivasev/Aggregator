@@ -28,7 +28,7 @@ export async function servePersonnel(
     const result = await service.loadPersonnel(read, controller.signal);
     if (response.destroyed) return;
     if (!recheckAccess()) {
-      throw new NomenclatureError(403, "forbidden", "Нет доступа к разделу «Персонал».");
+      throw new NomenclatureError(403, "forbidden", "Нет доступа к разделу «Компания».");
     }
     response.setHeader(
       "Server-Timing",

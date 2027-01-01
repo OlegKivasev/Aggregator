@@ -121,6 +121,16 @@ const ICONS = {
     "M10 13.5V5.5",
     "M14.5 13.5v-5.5",
   ],
+  company: [
+    "M5 3.2v13.6",
+    "M5 4.2h9.8l-2.1 3.4 2.1 3.4H5",
+  ],
+  salary: [
+    "M6.5 4.2h4.6a3 3 0 1 1 0 6H6.5V4.2Z",
+    "M6.5 10.2v6",
+    "M4.5 10.2h5.2",
+    "M4.5 13h5.2",
+  ],
   oil: [
     "M10 3.2S5.4 8.6 5.4 12a4.6 4.6 0 0 0 9.2 0c0-3.4-4.6-8.8-4.6-8.8Z",
   ],
@@ -274,6 +284,22 @@ const FUNCTION_META = {
     isAllowed: () => getPricingAccess().canViewOrderHistory,
   },
   sales: { key: "sales", title: "Подарочные сертификаты", tabButtonId: "sales-function-tab", sectionId: "sales-function", icon: "sales" },
+  employees: {
+    key: "employees",
+    title: "Сотрудники",
+    tabButtonId: "employees-function-tab",
+    permissionTabButtonId: "personnel-function-tab",
+    sectionId: "employees-function",
+    icon: "customers",
+  },
+  salary: {
+    key: "salary",
+    title: "Заработная плата",
+    tabButtonId: "salary-function-tab",
+    permissionTabButtonId: "personnel-function-tab",
+    sectionId: "salary-function",
+    icon: "salary",
+  },
   personnel: { key: "personnel", title: "Валовая прибыль", tabButtonId: "personnel-function-tab", sectionId: "personnel-function", icon: "personnel" },
 };
 
@@ -436,13 +462,29 @@ const FORM_ITEMS = {
     icon: "sales",
     keywords: "продажи подарочные сертификаты печать",
   },
+  "fn:employees": {
+    id: "fn:employees",
+    functionKey: "employees",
+    title: "Сотрудники",
+    description: "Справочник сотрудников, должности, оклады и даты приёма из 1С",
+    icon: "customers",
+    keywords: "компания сотрудники штат оклад должность прием увольнение автомеханики",
+  },
+  "fn:salary": {
+    id: "fn:salary",
+    functionKey: "salary",
+    title: "Заработная плата",
+    description: "Расчёт зарплаты автомехаников (60% от работ, 40% компании) и детализация",
+    icon: "salary",
+    keywords: "компания заработная плата зарплата зп автомеханики 60 процентов работы начисления",
+  },
   "fn:personnel": {
     id: "fn:personnel",
     functionKey: "personnel",
     title: "Валовая прибыль",
-    description: "Показатели и отчёты по сотрудникам",
+    description: "Показатели продаж и валовой прибыли по сотрудникам",
     icon: "personnel",
-    keywords: "персонал валовая прибыль отчёты сотрудники",
+    keywords: "компания персонал валовая прибыль отчёты сотрудники",
   },
   "act:settings": {
     id: "act:settings",
@@ -536,13 +578,17 @@ const UNIFIED_SECTIONS = [
     ],
   },
   {
-    id: "personnel",
-    title: "Персонал",
-    icon: "personnel",
+    id: "company",
+    title: "Компания",
+    icon: "company",
     columns: [
       {
-        title: "Аналитика",
-        items: ["fn:personnel"],
+        title: "Компания",
+        items: ["fn:employees"],
+      },
+      {
+        title: "Зарплата и аналитика",
+        items: ["fn:salary", "fn:personnel"],
       },
       {
         title: "Администрирование",

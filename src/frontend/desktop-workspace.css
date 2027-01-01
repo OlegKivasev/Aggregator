@@ -1065,6 +1065,8 @@ html:not(.desktop-workspace) .repairs-pc-filters-toggle {
   html.desktop-workspace #vehicle-parts-function,
   html.desktop-workspace #repairs-function,
   html.desktop-workspace #sales-function,
+  html.desktop-workspace #employees-function,
+  html.desktop-workspace #salary-function,
   html.desktop-workspace #personnel-function,
   html.desktop-workspace #cart-function,
   html.desktop-workspace #history-function {
@@ -1088,6 +1090,8 @@ html:not(.desktop-workspace) .repairs-pc-filters-toggle {
   html.desktop-workspace #customers-title,
   html.desktop-workspace #supplier-orders-title,
   html.desktop-workspace #sales-title,
+  html.desktop-workspace #employees-title,
+  html.desktop-workspace #salary-title,
   html.desktop-workspace #personnel-title,
   html.desktop-workspace dialog.product-card.product-card--workspace-tab #product-card-title,
   html.desktop-workspace .dw-home__title {
@@ -1108,13 +1112,28 @@ html:not(.desktop-workspace) .repairs-pc-filters-toggle {
   html.desktop-workspace #customers-function,
   html.desktop-workspace #purchasing-function,
   html.desktop-workspace #sales-function,
+  html.desktop-workspace #salary-function,
   html.desktop-workspace #personnel-function {
     padding: 10px 16px 14px;
   }
 
-  html.desktop-workspace #customers-function .customers-header,
-  html.desktop-workspace #sales-function .sales-header,
+  html.desktop-workspace #employees-function {
+    padding: 0;
+  }
+
+  html.desktop-workspace .company-mobile-header,
+  html.desktop-workspace #salary-function .personnel-header,
   html.desktop-workspace #personnel-function .personnel-header {
+    display: none !important;
+  }
+
+  html.desktop-workspace #salary-function .personnel-controls,
+  html.desktop-workspace #personnel-function .personnel-controls {
+    margin-top: 0;
+  }
+
+  html.desktop-workspace #customers-function .customers-header,
+  html.desktop-workspace #sales-function .sales-header {
     padding-bottom: 8px;
   }
 

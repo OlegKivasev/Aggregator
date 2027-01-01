@@ -8,12 +8,14 @@ import { setupSearchHistory } from "./search-history-ui.js";
 import { bootstrapRepairs } from "./repairs-ui.js?v=partial-import-17";
 import { bootstrapNomenclature } from "./nomenclature-ui.js?v=row-sel-2";
 import { bootstrapSupplierOrders } from "./supplier-orders-ui.js?v=partial-import-6";
-import { bootstrapPersonnel } from "./personnel-ui.js?v=personnel-3";
+import { bootstrapPersonnel } from "./personnel-ui.js?v=company-1";
+import { bootstrapEmployees } from "./employees-ui.js?v=company-1";
+import { bootstrapSalary } from "./salary-ui.js?v=company-1";
 import { bootstrapSales } from "./sales-certificates-ui.js?v=certs-2";
 import { bootstrapCustomers } from "./customers-ui.js?v=customers-11";
 import { bootstrapVehicleParts } from "./vehicle-parts-ui.js";
 import { bootstrapLabelPrinting } from "./label-printing-ui.js?v=label-print-11";
-import { bootstrapDesktopWorkspace } from "./desktop-workspace.js?v=dw-label-print-2";
+import { bootstrapDesktopWorkspace } from "./desktop-workspace.js?v=dw-company-1";
 import { moveApplicabilityGroupRelative, moveApplicabilityTabIntoGroup, moveApplicabilityTabOutOfGroup, moveApplicabilityTabRelative, nextApplicabilityGroupNumber, normalizeApplicabilityGroupName, restoreApplicabilityGroups } from "./applicability-tab-groups.js";
 
 const markupFunction = document.querySelector("#markup-function");
@@ -122,7 +124,18 @@ const purchasingTab = document.querySelector("#purchasing-function-tab");
 const supplierOrdersUi = bootstrapSupplierOrders(purchasingFunction, productPricing);
 const personnelFunction = document.querySelector("#personnel-function");
 const personnelTab = document.querySelector("#personnel-function-tab");
-const personnelUi = bootstrapPersonnel(personnelFunction);
+const employeesFunction = document.querySelector("#employees-function");
+const employeesTab = document.querySelector("#employees-function-tab");
+const salaryFunction = document.querySelector("#salary-function");
+const salaryTab = document.querySelector("#salary-function-tab");
+const onSwitchCompanySection = (target) => {
+  if (target === "employees" || target === "salary" || target === "personnel") {
+    setActiveFunction(target);
+  }
+};
+const personnelUi = bootstrapPersonnel(personnelFunction, { onSwitchCompanySection });
+const employeesUi = bootstrapEmployees(employeesFunction, { onSwitchCompanySection });
+const salaryUi = bootstrapSalary(salaryFunction, { onSwitchCompanySection });
 const salesFunction = document.querySelector("#sales-function");
 const salesTab = document.querySelector("#sales-function-tab");
 const salesUi = bootstrapSales(salesFunction);
@@ -295,7 +308,7 @@ let desktopWorkspace = null;
 
 const setActiveFunction = (name, options = {}) => {
   const user = window.aggregatorAuthState?.user;
-  const permissionFor = { markup: "markup", applicability: "applicability", repairs: "repairs", nomenclature: "nomenclature", purchasing: "purchasing", receipts: "purchasing", inventory: "admin", "label-printing": ["nomenclature", "purchasing"], brands: "admin", sales: "sales", rmk: "sales", batteries: "nomenclature", cart: "markup", history: "markup", customers: "customers", "vehicle-parts": ["customers", "repairs", "nomenclature"], personnel: "personnel" };
+  const permissionFor = { markup: "markup", applicability: "applicability", repairs: "repairs", nomenclature: "nomenclature", purchasing: "purchasing", receipts: "purchasing", inventory: "admin", "label-printing": ["nomenclature", "purchasing"], brands: "admin", sales: "sales", rmk: "sales", batteries: "nomenclature", cart: "markup", history: "markup", customers: "customers", "vehicle-parts": ["customers", "repairs", "nomenclature"], employees: "personnel", salary: "personnel", personnel: "personnel" };
   const hasFnPerm = (key) => {
     const req = permissionFor[key];
     if (!req) return false;
@@ -317,11 +330,14 @@ const setActiveFunction = (name, options = {}) => {
     ["sales", salesFunction, salesTab],
     ["customers", customersFunction, customersTab],
     ["vehicle-parts", vehiclePartsFunction, vehiclePartsTab],
+    ["employees", employeesFunction, employeesTab],
+    ["salary", salaryFunction, salaryTab],
     ["personnel", personnelFunction, personnelTab],
   ]) {
     section.hidden = name !== key;
-    button.classList.toggle("active", name === key);
-    button.setAttribute("aria-selected", String(name === key));
+    const isActiveTab = name === key || (key === "personnel" && (name === "employees" || name === "salary"));
+    button.classList.toggle("active", isActiveTab);
+    button.setAttribute("aria-selected", String(isActiveTab));
   }
   try {
     if (name !== "batteries") {
@@ -344,6 +360,8 @@ const setActiveFunction = (name, options = {}) => {
   batteriesUi.setActive(name, options);
   if (name === "brands" && !options?.skipSectionRefresh) brandsDirectory.open();
   personnelUi.setActive(name, options);
+  employeesUi.setActive(name, options);
+  salaryUi.setActive(name, options);
   salesUi.setActive(name, options);
   customersUi?.setActive(name === "customers", options);
   vehiclePartsUi?.setActive(name === "vehicle-parts", options);
@@ -1660,6 +1678,8 @@ repairsTab.addEventListener("click", () => setActiveFunction("repairs"));
 nomenclatureTab.addEventListener("click", () => setActiveFunction("nomenclature"));
 purchasingTab.addEventListener("click", () => setActiveFunction("purchasing"));
 personnelTab.addEventListener("click", () => setActiveFunction("personnel"));
+employeesTab?.addEventListener("click", () => setActiveFunction("employees"));
+salaryTab?.addEventListener("click", () => setActiveFunction("salary"));
 salesTab.addEventListener("click", () => setActiveFunction("sales"));
 customersTab.addEventListener("click", () => setActiveFunction("customers"));
 vehiclePartsTab?.addEventListener("click", () => setActiveFunction("vehicle-parts"));
@@ -2217,7 +2237,7 @@ const makesReady = loadMakes();
 const apiKeyReady = loadApiKeyState();
 try {
   const savedFunction = localStorage.getItem(activeFunctionStorageKey);
-  setActiveFunction(["applicability", "repairs", "nomenclature", "purchasing", "receipts", "label-printing", "brands", "sales", "rmk", "cart", "history", "customers", "personnel"].includes(savedFunction) ? savedFunction : "markup");
+  setActiveFunction(["applicability", "repairs", "nomenclature", "purchasing", "receipts", "label-printing", "brands", "sales", "rmk", "cart", "history", "customers", "employees", "salary", "personnel"].includes(savedFunction) ? savedFunction : "markup");
 } catch {
   // The selected function is a convenience preference.
 }
@@ -2236,6 +2256,8 @@ const syncVisibleFunctions = (names) => {
   batteriesUi.setActive(visible.has("batteries") ? "batteries" : null);
   if (visible.has("brands")) brandsDirectory.open();
   personnelUi.setActive(visible.has("personnel") ? "personnel" : null);
+  employeesUi.setActive(visible.has("employees") ? "employees" : null);
+  salaryUi.setActive(visible.has("salary") ? "salary" : null);
   salesUi.setActive(visible.has("sales") ? "sales" : null);
   customersUi?.setActive(visible.has("customers"));
   vehiclePartsUi?.setActive(visible.has("vehicle-parts"));
