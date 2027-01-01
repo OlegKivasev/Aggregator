@@ -10,7 +10,7 @@ import {
   svgIcon,
   syncTableEmptyState,
 } from "./onec-ui-kit.js?v=dg-kit-29";
-import { openEmployeeWorkSheetPreview } from "./salary-work-sheet-print.js?v=worksheet-2";
+import { openEmployeeWorkSheetPreview } from "./salary-work-sheet-print.js?v=worksheet-3";
 
 const EMPLOYEES_ENDPOINT = "/api/personnel/employees";
 const EMPLOYEES_COLS_STORAGE_KEY = "autoservice.companyEmployees.columns.v1";

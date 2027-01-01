@@ -9,7 +9,7 @@ import {
   formatMonthLabelRu,
   openSalaryReceiptPreview,
 } from "./salary-receipt-print.js?v=company-payout-7";
-import { openEmployeeWorkSheetPreview } from "./salary-work-sheet-print.js?v=worksheet-2";
+import { openEmployeeWorkSheetPreview } from "./salary-work-sheet-print.js?v=worksheet-3";
 
 const MONTH_NAMES_FULL_RU = [
   "Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",

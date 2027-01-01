@@ -839,7 +839,7 @@ test("Company tab: Employees 1C tree & Mechanic Salary (60%/40%) with hover brea
     assert.match(wsText, /Выполненные работы/);
     assert.match(wsText, /Сумма/);
     assert.match(wsText, /Подпись старшего механика/);
-    assert.match(wsText, /Подпись сотрудника \(внёс в базу\)/);
+    assert.match(wsText, /Подпись продавца/);
     await page.locator("#employee-worksheet-close-btn").click();
     await wsDialog.waitFor({ state: "hidden" });
     await page.locator("#employees-search").fill("");

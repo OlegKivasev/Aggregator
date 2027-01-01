@@ -1065,7 +1065,7 @@ test("salary receipt formatting: amountToWordsRu declensions, month labels, and 
   assert.match(wsHtml, /<th class="col-works">Выполненные работы<\/th>/);
   assert.match(wsHtml, /<th class="col-amount">Сумма<\/th>/);
   assert.match(wsHtml, /<th class="col-sig-senior">Подпись старшего механика<\/th>/);
-  assert.match(wsHtml, /<th class="col-sig-shop">Подпись сотрудника \(внёс в базу\)<\/th>/);
+  assert.match(wsHtml, /<th class="col-sig-shop">Подпись продавца<\/th>/);
   assert.equal((wsHtml.match(/class="sheet-page"/g) || []).length, 1);
 
   const wsDouble = buildEmployeeWorkSheetHtml({ name: "Петров Дмитрий" }, { doubleSided: true });

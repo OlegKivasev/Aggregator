@@ -45,7 +45,7 @@ function renderSheetPage(empName, rowsCount) {
             <th class="col-works">Выполненные работы</th>
             <th class="col-amount">Сумма</th>
             <th class="col-sig-senior">Подпись старшего механика</th>
-            <th class="col-sig-shop">Подпись сотрудника (внёс в базу)</th>
+            <th class="col-sig-shop">Подпись продавца</th>
           </tr>
         </thead>
         <tbody>
@@ -148,32 +148,33 @@ export function buildEmployeeWorkSheetHtml(employee, { doubleSided = false, rows
     }
     .work-table thead th {
       background: #f2f2f2;
-      font-size: 8.8pt;
+      font-size: 8.5pt;
       font-weight: 700;
       text-align: center;
       color: #000000;
-      line-height: 1.2;
+      line-height: 1.18;
+      padding: 1.6mm 1.4mm;
     }
     .work-table tbody td {
       height: 13.2mm;
     }
     .col-date {
-      width: 9%;
+      width: 8.5%;
     }
     .col-car {
-      width: 17%;
+      width: 16.5%;
     }
     .col-works {
-      width: 41%;
+      width: 49%;
     }
     .col-amount {
       width: 9%;
     }
     .col-sig-senior {
-      width: 12%;
+      width: 8.5%;
     }
     .col-sig-shop {
-      width: 12%;
+      width: 8.5%;
     }
   </style>
 </head>
