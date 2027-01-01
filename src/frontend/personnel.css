@@ -1580,6 +1580,37 @@
     display: block;
     margin-bottom: 2px;
   }
+  .salary-ranking-table tbody tr {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  }
+  .salary-ranking-table td.personnel-employee-cell {
+    grid-column: 1 / 3;
+    grid-row: 1;
+  }
+  .salary-ranking-table td.personnel-arrow-cell {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .salary-ranking-table td.personnel-clients-cell {
+    grid-column: 1;
+    grid-row: 2;
+    text-align: left;
+  }
+  .salary-ranking-table td.personnel-qty-cell {
+    grid-column: 2;
+    grid-row: 2;
+    text-align: left;
+  }
+  .salary-ranking-table td.salary-paid-cell {
+    grid-column: 3;
+    grid-row: 2;
+    text-align: right;
+    width: auto;
+  }
+  .salary-ranking-table td.personnel-profit-cell {
+    grid-column: 1 / -1;
+    grid-row: 3;
+  }
   .personnel-dialog {
     width: calc(100vw - 12px);
     max-height: calc(100dvh - 12px);
@@ -1790,6 +1821,56 @@
   width: 16px;
   height: 16px;
   flex: 0 0 auto;
+}
+
+.salary-col-paid,
+.salary-paid-cell {
+  width: 150px;
+  white-space: nowrap;
+}
+
+.salary-paid-wrap {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.salary-paid-value {
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.salary-paid-value--has {
+  color: #1d4ed8;
+}
+
+.salary-paid-value--zero {
+  color: #94a3b8;
+  font-weight: 600;
+}
+
+.salary-paid-prev {
+  font-size: 11px;
+  font-weight: 600;
+  color: #9a5b13;
+  font-variant-numeric: tabular-nums;
+}
+
+.salary-accrued-note {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--p-subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+.salary-margin--paid {
+  color: #0f766e;
+}
+
+.salary-margin--advance {
+  color: #b42318;
 }
 
 .salary-payout-status {

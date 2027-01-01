@@ -22,7 +22,7 @@
     <link rel="stylesheet" href="/nomenclature-brand-flow.css?v=flow-scan-3" />
     <link rel="stylesheet" href="/repair-order.css?v=mobile-uikit-12" />
     <link rel="stylesheet" href="/supplier-orders.css?v=dg-supplier-1" />
-    <link rel="stylesheet" href="/personnel.css?v=company-payout-3" />
+    <link rel="stylesheet" href="/personnel.css?v=company-payout-4" />
     <link rel="stylesheet" href="/money.css?v=money-2" />
     <link rel="stylesheet" href="/sales-certificates.css?v=certs-1" />
     <link rel="stylesheet" href="/rmk.css?v=rmk-2" />
@@ -759,15 +759,16 @@
 
           <div class="personnel-ledger" id="salary-ledger" hidden>
             <div class="personnel-ledger__cell">
-              <span class="personnel-ledger__label">Заработная плата к отчислению</span>
+              <span class="personnel-ledger__label">Осталось к выдаче</span>
               <div class="personnel-ledger__value-row">
                 <strong class="personnel-ledger__value personnel-ledger__value--profit" id="salary-total-payout">0 ₽</strong>
                 <span class="personnel-margin-pill" id="salary-total-percent">60%</span>
               </div>
               <div class="personnel-ledger__sub">
+                <span>Начислено (60%) <strong id="salary-total-accrued">0 ₽</strong></span>
+                <span id="salary-total-paid-wrap" hidden>Выдано <strong id="salary-total-paid">0 ₽</strong></span>
                 <span>Всего работы (100%) <strong id="salary-total-works">0 ₽</strong></span>
                 <span>Компании (40%) <strong id="salary-total-company">0 ₽</strong></span>
-                <span id="salary-total-paid-wrap" hidden>Выдано <strong id="salary-total-paid">0 ₽</strong> · К выдаче <strong id="salary-total-available">0 ₽</strong></span>
               </div>
             </div>
             <div class="personnel-ledger__cell">
@@ -789,10 +790,9 @@
           <div class="personnel-feedback" id="salary-feedback" role="status" aria-live="polite" hidden></div>
 
           <div class="personnel-ranking-frame" id="salary-ranking-frame">
-            <table class="personnel-ranking-table" aria-labelledby="salary-title">
+            <table class="personnel-ranking-table salary-ranking-table" aria-labelledby="salary-title">
               <thead>
                 <tr>
-                  <th scope="col" class="personnel-col-rank">№</th>
                   <th scope="col" aria-sort="none">
                     <button type="button" class="personnel-sort-btn" data-salary-sort="name"><span>Сотрудник</span><span class="personnel-sort-btn__dir" aria-hidden="true"></span></button>
                   </th>
@@ -802,8 +802,11 @@
                   <th scope="col" class="personnel-col-num" aria-sort="none">
                     <button type="button" class="personnel-sort-btn" data-salary-sort="workOrdersCount"><span>Заказ-наряды</span><span class="personnel-sort-btn__dir" aria-hidden="true"></span></button>
                   </th>
+                  <th scope="col" class="personnel-col-num salary-col-paid" aria-sort="none">
+                    <button type="button" class="personnel-sort-btn" data-salary-sort="paidAmount"><span>Выдано</span><span class="personnel-sort-btn__dir" aria-hidden="true"></span></button>
+                  </th>
                   <th scope="col" class="personnel-col-profit" aria-sort="descending">
-                    <button type="button" class="personnel-sort-btn is-active" data-salary-sort="salaryAmount"><span>Заработная плата</span><span class="personnel-sort-btn__dir" aria-hidden="true">▼</span></button>
+                    <button type="button" class="personnel-sort-btn is-active" data-salary-sort="availableAmount"><span>К выдаче</span><span class="personnel-sort-btn__dir" aria-hidden="true">▼</span></button>
                   </th>
                   <th scope="col" class="personnel-col-arrow" aria-label="Подробнее"></th>
                 </tr>
@@ -3950,7 +3953,7 @@ OEM-артикул: 09117557 | Chevrolet</pre></div>
 
     <script type="module" src="/theme-ui.js?v=ny-3"></script>
     <script type="module" src="/app.js?v=partial-import-3"></script>
-    <script type="module" src="/applicability.js?v=money-3"></script>
+    <script type="module" src="/applicability.js?v=salary-paid-1"></script>
     <script type="module" src="/applicability-proxy-settings.js"></script>
     <script type="module" src="/vk-notifications-settings.js"></script>
     <script type="module" src="/order-notifications-ui.js?v=positions-sections-1"></script>

@@ -742,13 +742,26 @@ test("Company tab: Employees 1C tree & Mechanic Salary (60%/40%) with hover brea
     await page.locator("#salary-receipt-close-btn").click();
     await receiptDialog.waitFor({ state: "hidden" });
 
-    // Close modal & verify main ranking refreshed with "к выдаче 62 000 ₽" status pill (72 000 - 10 000)
+    // Close modal & verify main list refreshed: no rank column, separate Выдано (10 000 ₽) and green К выдаче (62 000 ₽)
     await page.locator("#salary-dialog-close").click();
     await salDialog.waitFor({ state: "hidden" });
+    assert.equal(await page.locator("#salary-ranking-frame th.personnel-col-rank").count(), 0, "No rank column in Salary table");
+    assert.equal(await page.locator("#salary-ranking-body td.personnel-rank-cell").count(), 0, "No rank badges in Salary table");
     await page.waitForFunction(() => {
-      const pill = document.querySelector("#salary-ranking-body .salary-payout-status");
-      return Boolean(pill && pill.textContent && pill.textContent.includes("62"));
+      const firstRow = document.querySelector("#salary-ranking-body tr");
+      const paid = firstRow?.querySelector(".salary-paid-value")?.textContent || "";
+      const remaining = firstRow?.querySelector(".personnel-profit-amount")?.textContent || "";
+      return paid.includes("10") && remaining.includes("62");
     });
+    // Green progress bar width shrank proportionally after 10 000 payout (62 000 / 72 000 = 86% instead of 100%)
+    const barWidthAfterPayout = await page.evaluate(() => {
+      const fill = document.querySelector("#salary-ranking-body tr .personnel-share-fill");
+      return fill ? parseFloat(fill.style.width) : 0;
+    });
+    assert.ok(barWidthAfterPayout < 95 && barWidthAfterPayout >= 80, `Expected green bar to shrink to ~86%, got ${barWidthAfterPayout}%`);
+    if (process.env.COMPANY_SCREENSHOT_DIR) {
+      await page.screenshot({ path: join(process.env.COMPANY_SCREENSHOT_DIR, "salary-desktop-after-payout.png") });
+    }
 
     // 5. Switch to "История выплат" tab -> verify general payout history, filters (0 extra requests), and receipt reprint
     await page.locator('[data-salary-view="history"]').click();

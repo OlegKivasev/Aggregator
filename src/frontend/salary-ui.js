@@ -272,11 +272,11 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
   const ledger = byId("salary-ledger");
   const ledgerSalary = byId("salary-total-payout");
   const ledgerPercent = byId("salary-total-percent");
+  const ledgerAccrued = byId("salary-total-accrued");
   const ledgerWorksTotal = byId("salary-total-works");
   const ledgerCompany = byId("salary-total-company");
   const ledgerPaidWrap = byId("salary-total-paid-wrap");
   const ledgerPaid = byId("salary-total-paid");
-  const ledgerAvailable = byId("salary-total-available");
   const ledgerOrders = byId("salary-total-orders");
   const ledgerOrdersSub = byId("salary-total-orders-sub");
   const ledgerEmployees = byId("salary-total-employees");
@@ -351,7 +351,7 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
   let active = false;
   let salaryView = "accruals";
   let clientType = "all";
-  let sortKey = "salaryAmount";
+  let sortKey = "availableAmount";
   let sortDir = "desc";
   let rankingData = null;
   let rankingController = null;
@@ -481,12 +481,12 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
     rankingFrame.hidden = false;
     for (let i = 0; i < 4; i += 1) {
       const tr = el("tr", "personnel-skeleton-row");
-      const widths = ["24px", "170px", "42px", "64px", "140px", "16px"];
+      const widths = ["180px", "42px", "64px", "88px", "140px", "16px"];
       for (const width of widths) {
         const td = document.createElement("td");
         const bar = el("div", "personnel-skeleton-bar");
         bar.style.width = width;
-        if (width === "42px" || width === "64px" || width === "140px") {
+        if (width === "42px" || width === "64px" || width === "88px" || width === "140px") {
           bar.style.marginLeft = "auto";
         }
         td.append(bar);
@@ -512,13 +512,22 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
     }
   }
 
+  function employeeSortValue(emp, key) {
+    if (key === "availableAmount") {
+      if ((emp.overpaymentAmount || 0) > 0) return -(emp.overpaymentAmount || 0);
+      return emp.availableAmount ?? emp.salaryAmount ?? 0;
+    }
+    if (key === "paidAmount") return emp.paidAmount || 0;
+    return emp[key] ?? 0;
+  }
+
   function sortedEmployees(employees) {
     const dir = sortDir === "asc" ? 1 : -1;
     return [...employees].sort((a, b) => {
       if (sortKey === "name") {
         return a.name.localeCompare(b.name, "ru-RU") * dir;
       }
-      const diff = (a[sortKey] - b[sortKey]) * dir;
+      const diff = (employeeSortValue(a, sortKey) - employeeSortValue(b, sortKey)) * dir;
       if (diff !== 0) return diff;
       return (b.salaryAmount - a.salaryAmount) || a.name.localeCompare(b.name, "ru-RU");
     });
@@ -526,19 +535,24 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
 
   function renderLedger(summary) {
     ledger.hidden = false;
-    ledgerSalary.textContent = formatMoney(summary.salaryAmount);
-    ledgerSalary.classList.toggle("personnel-ledger__value--profit", summary.salaryAmount > 0);
-    ledgerSalary.classList.toggle("personnel-ledger__value--loss", summary.salaryAmount < 0);
+    const totalAvailable = summary.availableAmount ?? summary.salaryAmount;
+    const totalPaid = summary.paidAmount || 0;
+    const totalOverpayment = summary.overpaymentAmount || 0;
+    ledgerSalary.textContent = totalOverpayment > 0 && totalAvailable <= 0
+      ? `−${formatMoney(totalOverpayment)}`
+      : formatMoney(totalAvailable);
+    ledgerSalary.classList.toggle("personnel-ledger__value--profit", totalAvailable > 0);
+    ledgerSalary.classList.toggle("personnel-ledger__value--loss", totalOverpayment > 0 && totalAvailable <= 0);
 
     ledgerPercent.textContent = `${summary.salaryPercent}%`;
+    if (ledgerAccrued) ledgerAccrued.textContent = formatMoney(summary.salaryAmount);
     ledgerWorksTotal.textContent = formatMoney(summary.worksTotal);
     ledgerCompany.textContent = formatMoney(summary.companyAmount);
-    const hasPayoutStats = (summary.paidAmount || 0) > 0 || (summary.previousOverpayment || 0) > 0 || (summary.overpaymentAmount || 0) > 0;
+    const hasPayoutStats = totalPaid > 0 || (summary.previousOverpayment || 0) > 0 || totalOverpayment > 0;
     if (ledgerPaidWrap) {
       ledgerPaidWrap.hidden = !hasPayoutStats;
       if (hasPayoutStats) {
-        ledgerPaid.textContent = formatMoney(summary.paidAmount || 0);
-        ledgerAvailable.textContent = formatMoney(summary.availableAmount ?? summary.salaryAmount);
+        ledgerPaid.textContent = formatMoney(totalPaid);
       }
     }
     ledgerOrders.textContent = integerFormatter.format(summary.workOrdersCount);
@@ -571,31 +585,27 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
       return;
     }
 
-    const maxPositiveSalary = Math.max(
-      ...list.map((item) => Math.max(0, item.salaryAmount)),
+    const maxPositiveScale = Math.max(
+      ...list.map((item) => Math.max(0, item.salaryAmount || 0, item.availableAmount ?? item.salaryAmount ?? 0)),
       1,
     );
 
-    list.forEach((employee, index) => {
-      const displayRank = index + 1;
-      const isZero = employee.salaryAmount === 0;
+    list.forEach((employee) => {
+      const paidAmt = employee.paidAmount || 0;
+      const prevOver = employee.previousOverpayment || 0;
+      const availAmt = employee.availableAmount ?? employee.salaryAmount;
+      const overAmt = employee.overpaymentAmount || 0;
+      const isZeroAll = employee.salaryAmount === 0 && paidAmt === 0 && prevOver === 0;
       const tr = document.createElement("tr");
       tr.tabIndex = 0;
       tr.dataset.employeeId = employee.id;
-      if (isZero) tr.classList.add("salary-row--zero");
+      if (isZeroAll) tr.classList.add("salary-row--zero");
       tr.setAttribute(
         "aria-label",
-        `${employee.name}: заработная плата ${formatMoney(employee.salaryAmount)} из ${formatMoney(employee.worksTotal)}. Нажмите, чтобы открыть выполненные работы.`,
+        `${employee.name}: выдано ${formatMoney(paidAmt)}, к выдаче ${overAmt > 0 ? `переплата ${formatMoney(overAmt)}` : formatMoney(availAmt)}. Нажмите, чтобы открыть выполненные работы.`,
       );
 
-      // Rank
-      const rankTd = el("td", "personnel-rank-cell");
-      const badgeClass = !isZero && displayRank <= 3
-        ? `personnel-rank-badge personnel-rank-badge--${displayRank}`
-        : "personnel-rank-badge";
-      rankTd.append(el("span", badgeClass, String(displayRank)));
-
-      // Employee Name
+      // Employee Name (no competitive rank column)
       const empTd = el("td", "personnel-employee-cell");
       empTd.append(el("span", "personnel-employee-name", employee.name));
 
@@ -613,51 +623,67 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
       ordersWrap.append(el("span", "personnel-qty-unit", "з/н"));
       ordersTd.append(ordersWrap);
 
-      // Salary (60%) + hover/focus breakdown (100% total / 60% mechanic / 40% company)
+      // Paid amount (separate column)
+      const paidTd = el("td", "personnel-col-num salary-paid-cell");
+      paidTd.append(el("span", "personnel-mobile-label", "Выдано"));
+      const paidWrap = el("div", "salary-paid-wrap");
+      const paidVal = el(
+        "span",
+        "salary-paid-value" + (paidAmt > 0 ? " salary-paid-value--has" : " salary-paid-value--zero"),
+        formatMoney(paidAmt),
+      );
+      paidWrap.append(paidVal);
+      if (prevOver > 0) {
+        paidWrap.append(el("span", "salary-paid-prev", `аванс ${formatMoney(prevOver)}`));
+      }
+      paidTd.append(paidWrap);
+
+      // Remaining to pay (green live indicator + hover/focus breakdown)
       const salaryTd = el("td", "personnel-col-num personnel-profit-cell");
-      salaryTd.append(el("span", "personnel-mobile-label", "Заработная плата (нажмите для детализации)"));
+      salaryTd.append(el("span", "personnel-mobile-label", "К выдаче (нажмите для детализации)"));
       const trigger = el("button", "personnel-profit-trigger");
       trigger.type = "button";
       trigger.setAttribute(
         "aria-label",
-        `Заработная плата ${formatMoney(employee.salaryAmount)}. Всего заработал ${formatMoney(employee.worksTotal)}, компании ${formatMoney(employee.companyAmount)}.`,
+        `К выдаче ${overAmt > 0 ? `переплата ${formatMoney(overAmt)}` : formatMoney(availAmt)}. Начислено ${formatMoney(employee.salaryAmount)}, выдано ${formatMoney(paidAmt)}, всего работы ${formatMoney(employee.worksTotal)}.`,
       );
       const mainRow = el("span", "personnel-profit-main");
-      const amountNode = el(
+      const isFullyPaid = overAmt === 0 && availAmt <= 0.004 && (paidAmt > 0 || prevOver > 0);
+      const displayMainText = overAmt > 0
+        ? `−${formatMoney(overAmt)}`
+        : formatMoney(availAmt);
+      const amountClass = "personnel-profit-amount"
+        + (overAmt > 0
+          ? " personnel-profit-amount--loss"
+          : (availAmt <= 0.004 ? " salary-amount--zero" : ""));
+      const amountNode = el("span", amountClass, displayMainText);
+      const suffixText = overAmt > 0
+        ? "аванс"
+        : isFullyPaid
+          ? "выдано"
+          : `${employee.salaryPercent}%`;
+      const pctNode = el(
         "span",
-        "personnel-profit-amount"
-          + (isZero ? " salary-amount--zero" : "")
-          + (employee.salaryAmount < 0 ? " personnel-profit-amount--loss" : ""),
-        formatMoney(employee.salaryAmount),
+        "personnel-profit-margin" + (overAmt > 0 ? " salary-margin--advance" : isFullyPaid ? " salary-margin--paid" : ""),
+        suffixText,
       );
-      const pctNode = el("span", "personnel-profit-margin", `${employee.salaryPercent}%`);
       mainRow.append(amountNode, pctNode);
-
-      const paidAmt = employee.paidAmount || 0;
-      const prevOver = employee.previousOverpayment || 0;
-      const availAmt = employee.availableAmount ?? employee.salaryAmount;
-      const overAmt = employee.overpaymentAmount || 0;
-
-      let statusPill = null;
-      if (overAmt > 0) {
-        statusPill = el("span", "salary-payout-status salary-payout-status--advance", `переплата ${formatMoney(overAmt)}`);
-      } else if (paidAmt > 0 && availAmt <= 0.004) {
-        statusPill = el("span", "salary-payout-status salary-payout-status--paid", "выдано");
-      } else if (paidAmt > 0 || prevOver > 0) {
-        statusPill = el("span", "salary-payout-status salary-payout-status--partial", `к выдаче ${formatMoney(availAmt)}`);
-      }
 
       const track = el("span", "personnel-share-track");
       track.setAttribute("aria-hidden", "true");
-      const fill = el("span", "personnel-share-fill" + (employee.salaryAmount < 0 ? " personnel-share-fill--loss" : ""));
-      const share = employee.salaryAmount > 0
-        ? Math.max(4, Math.min(100, Math.round((employee.salaryAmount / maxPositiveSalary) * 100)))
-        : employee.salaryAmount < 0 ? 12 : 0;
+      const fill = el("span", "personnel-share-fill" + (overAmt > 0 ? " personnel-share-fill--loss" : ""));
+      const share = overAmt > 0
+        ? Math.max(8, Math.min(100, Math.round((overAmt / maxPositiveScale) * 100)))
+        : availAmt > 0.004
+          ? Math.max(4, Math.min(100, Math.round((availAmt / maxPositiveScale) * 100)))
+          : 0;
       fill.style.width = `${share}%`;
       track.append(fill);
 
       trigger.append(mainRow, track);
-      if (statusPill) trigger.append(statusPill);
+      if (paidAmt > 0 || prevOver > 0 || overAmt > 0) {
+        trigger.append(el("span", "salary-accrued-note", `из ${formatMoney(employee.salaryAmount)}`));
+      }
       trigger.addEventListener("mouseenter", () => showPopover(trigger, employee));
       trigger.addEventListener("mouseleave", hidePopover);
       trigger.addEventListener("focus", () => showPopover(trigger, employee));
@@ -678,7 +704,7 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
       chevron.append(chevronSvg());
       arrowTd.append(chevron);
 
-      tr.append(rankTd, empTd, clientsTd, ordersTd, salaryTd, arrowTd);
+      tr.append(empTd, clientsTd, ordersTd, paidTd, salaryTd, arrowTd);
       tr.addEventListener("click", () => openEmployeeDetails(employee));
       tr.addEventListener("keydown", (event) => {
         if (event.key === "Enter" || event.key === " ") {
