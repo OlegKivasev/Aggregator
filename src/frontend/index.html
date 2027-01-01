@@ -22,7 +22,7 @@
     <link rel="stylesheet" href="/nomenclature-brand-flow.css?v=flow-scan-3" />
     <link rel="stylesheet" href="/repair-order.css?v=mobile-uikit-12" />
     <link rel="stylesheet" href="/supplier-orders.css?v=dg-supplier-1" />
-    <link rel="stylesheet" href="/personnel.css?v=company-1" />
+    <link rel="stylesheet" href="/personnel.css?v=company-payout-1" />
     <link rel="stylesheet" href="/sales-certificates.css?v=certs-1" />
     <link rel="stylesheet" href="/rmk.css?v=rmk-2" />
     <link rel="stylesheet" href="/customers.css?v=order-edit-1" />
@@ -759,6 +759,7 @@
               <div class="personnel-ledger__sub">
                 <span>Всего работы (100%) <strong id="salary-total-works">0 ₽</strong></span>
                 <span>Компании (40%) <strong id="salary-total-company">0 ₽</strong></span>
+                <span id="salary-total-paid-wrap" hidden>Выдано <strong id="salary-total-paid">0 ₽</strong> · К выдаче <strong id="salary-total-available">0 ₽</strong></span>
               </div>
             </div>
             <div class="personnel-ledger__cell">
@@ -812,7 +813,17 @@
               <h2 id="salary-dialog-title">Сотрудник</h2>
               <p class="personnel-dialog__meta" id="salary-dialog-meta"></p>
             </div>
-            <button type="button" class="personnel-dialog__close" id="salary-dialog-close" aria-label="Закрыть детализацию зарплаты">×</button>
+            <div class="salary-dialog__header-actions">
+              <button type="button" class="dg-btn dg-btn--primary salary-payout-open-btn" id="salary-payout-open-btn">
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                  <rect x="2.5" y="5" width="15" height="10" rx="2"/>
+                  <circle cx="10" cy="10" r="2.2"/>
+                  <path d="M5.5 8v4M14.5 8v4" stroke-linecap="round"/>
+                </svg>
+                <span>Выдать зарплату</span>
+              </button>
+              <button type="button" class="personnel-dialog__close" id="salary-dialog-close" aria-label="Закрыть детализацию зарплаты">×</button>
+            </div>
           </header>
           <div class="personnel-dialog__summary" id="salary-dialog-summary"></div>
           <div class="personnel-dialog__toolbar">
@@ -852,6 +863,7 @@
                 <button type="button" class="personnel-segmented__btn" role="tab" data-salary-detail-tab="works" aria-selected="true">Работы</button>
                 <button type="button" class="personnel-segmented__btn" role="tab" data-salary-detail-tab="workOrders" aria-selected="false">Заказ-наряды</button>
                 <button type="button" class="personnel-segmented__btn" role="tab" data-salary-detail-tab="clients" aria-selected="false">Уникальные клиенты</button>
+                <button type="button" class="personnel-segmented__btn" role="tab" data-salary-detail-tab="payouts" aria-selected="false">Выплаты</button>
               </div>
               <div class="personnel-dialog__search-wrap">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
@@ -909,8 +921,97 @@
                 <tbody id="salary-detail-clients-rows"></tbody>
               </table>
             </div>
+            <div id="salary-detail-payouts-wrap" hidden>
+              <table class="personnel-detail-table salary-payouts-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Дата и документ</th>
+                    <th scope="col">Касса</th>
+                    <th scope="col">Месяц</th>
+                    <th scope="col">Основание / комментарий</th>
+                    <th scope="col" class="personnel-col-num">Сумма</th>
+                    <th scope="col" class="salary-payout-action-col">Квитанция</th>
+                  </tr>
+                </thead>
+                <tbody id="salary-detail-payouts-rows"></tbody>
+              </table>
+            </div>
           </div>
           <footer class="personnel-dialog__footer" id="salary-dialog-footer" hidden></footer>
+        </dialog>
+
+        <dialog class="personnel-dialog salary-payout-dialog" id="salary-payout-dialog" aria-labelledby="salary-payout-title">
+          <header class="personnel-dialog__header">
+            <div class="personnel-dialog__heading">
+              <h2 id="salary-payout-title">Выдача заработной платы</h2>
+              <p class="personnel-dialog__meta" id="salary-payout-meta"></p>
+            </div>
+            <button type="button" class="personnel-dialog__close" id="salary-payout-close" aria-label="Закрыть окно выдачи зарплаты">×</button>
+          </header>
+          <form class="salary-payout-form" id="salary-payout-form" novalidate>
+            <div class="salary-payout-body">
+              <div class="personnel-feedback" id="salary-payout-feedback" role="status" aria-live="polite" hidden></div>
+
+              <div class="salary-payout-summary" id="salary-payout-summary"></div>
+
+              <div class="salary-payout-fields">
+                <div class="dg-field">
+                  <div class="dg-field__head">
+                    <span class="dg-field__label">Касса списания</span>
+                    <span class="salary-payout-cashdesk-balance" id="salary-payout-cashdesk-balance"></span>
+                  </div>
+                  <div id="salary-payout-cashdesk-host"></div>
+                </div>
+
+                <div class="dg-field">
+                  <div class="dg-field__head">
+                    <label class="dg-field__label" for="salary-payout-amount">Сумма к выдаче, ₽</label>
+                    <button type="button" class="salary-payout-fill-btn" id="salary-payout-fill-available">Подставить доступную</button>
+                  </div>
+                  <input id="salary-payout-amount" class="dg-input salary-payout-amount-input" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="0.00" required>
+                  <div class="salary-payout-notice salary-payout-notice--advance" id="salary-payout-advance-notice" hidden></div>
+                  <div class="salary-payout-notice salary-payout-notice--cash" id="salary-payout-cash-notice" hidden></div>
+                </div>
+
+                <div class="salary-payout-row-2">
+                  <div class="dg-field">
+                    <label class="dg-field__label" for="salary-payout-month">Месяц начисления</label>
+                    <input id="salary-payout-month" class="dg-input" type="month" required>
+                  </div>
+                  <div class="dg-field">
+                    <label class="dg-field__label" for="salary-payout-comment">Комментарий / основание</label>
+                    <input id="salary-payout-comment" class="dg-input" type="text" maxlength="400" placeholder="Выплата заработной платы" autocomplete="off">
+                  </div>
+                </div>
+
+                <label class="salary-payout-checkbox">
+                  <input type="checkbox" id="salary-payout-print-after" checked>
+                  <span>Сразу открыть квитанцию на печать для подписи сотрудника</span>
+                </label>
+              </div>
+            </div>
+
+            <footer class="salary-payout-footer">
+              <button type="button" class="dg-btn dg-btn--outline" id="salary-payout-cancel">Отмена</button>
+              <button type="submit" class="dg-btn dg-btn--primary" id="salary-payout-submit">Выдать и провести в 1С</button>
+            </footer>
+          </form>
+        </dialog>
+
+        <dialog class="personnel-dialog salary-receipt-dialog" id="salary-receipt-dialog" aria-labelledby="salary-receipt-title">
+          <header class="personnel-dialog__header">
+            <div class="personnel-dialog__heading">
+              <h2 id="salary-receipt-title">Квитанция о выдаче заработной платы</h2>
+              <p class="personnel-dialog__meta" id="salary-receipt-subtitle"></p>
+            </div>
+            <div class="salary-dialog__header-actions">
+              <button type="button" class="dg-btn dg-btn--primary" id="salary-receipt-print-btn">Печать / Сохранить PDF</button>
+              <button type="button" class="personnel-dialog__close" id="salary-receipt-close-btn" aria-label="Закрыть предпросмотр квитанции">×</button>
+            </div>
+          </header>
+          <div class="salary-receipt-preview-body">
+            <iframe id="salary-receipt-preview-frame" class="salary-receipt-preview-frame" title="Предпросмотр квитанции о выдаче заработной платы"></iframe>
+          </div>
         </dialog>
       </section>
       <section id="personnel-function" class="card border-0 shadow-sm" aria-labelledby="personnel-title" hidden>

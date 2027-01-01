@@ -7,10 +7,16 @@ import { test } from "node:test";
 import { createAggregatorServer } from "../src/backend/http/create-server.ts";
 import { UserAuthService } from "../src/backend/auth/user-auth-service.ts";
 import {
+  parseCreateSalaryPayoutRequest,
   parsePersonnelRequest,
   parsePersonnelResult,
   validatePersonnelResponse,
 } from "../src/backend/personnel/personnel-contract.ts";
+import {
+  amountToWordsRu,
+  buildSalaryReceiptHtml,
+  formatMonthLabelRu,
+} from "../src/frontend/salary-receipt-print.js";
 import { stockRequiredVersion } from "../src/backend/nomenclature/stock-requests.ts";
 
 const integration = "/api/integration/1c/nomenclature";
@@ -389,6 +395,176 @@ test("personnel contracts validate requests, versions, and 1C responses strictly
     { view: "salaryDetails", employeeId: randomUUID(), from: "2026-12-01", to: "2026-12-31", clientType: "all" },
     salaryDetails,
   ));
+
+  // Salary payout context & creation contracts (worker v51)
+  const cashDeskId = randomUUID();
+  const payoutDocId = randomUUID();
+  const payoutCtxReq = parsePersonnelRequest(
+    `/api/personnel/salary/employees/${empId}/payout-context`,
+    new URLSearchParams({ from: "2026-12-01", to: "2026-12-31" }),
+  );
+  assert.deepEqual(payoutCtxReq, {
+    view: "salaryPayoutContext",
+    employeeId: empId,
+    from: "2026-12-01",
+    to: "2026-12-31",
+  });
+  assert.equal(
+    stockRequiredVersion("", { field: "id", direction: "asc" }, { availability: "all", priceType: null, personnel: payoutCtxReq }),
+    51,
+  );
+
+  const createPayoutReq = parseCreateSalaryPayoutRequest(
+    `/api/personnel/salary/employees/${empId}/payout`,
+    {
+      cashDeskId,
+      amount: 80000,
+      periodMonth: "2026-12-01",
+      from: "2026-12-01",
+      to: "2026-12-31",
+      comment: "Выплата с авансом",
+    },
+    "Администратор",
+  );
+  assert.deepEqual(createPayoutReq, {
+    view: "createSalaryPayout",
+    employeeId: empId,
+    cashDeskId,
+    amount: 80000,
+    periodMonth: "2026-12-01",
+    from: "2026-12-01",
+    to: "2026-12-31",
+    comment: "Выплата с авансом",
+    issuerName: "Администратор",
+  });
+  assert.equal(
+    stockRequiredVersion("", { field: "id", direction: "asc" }, { availability: "all", priceType: null, personnel: createPayoutReq }),
+    51,
+  );
+  assert.throws(() => parseCreateSalaryPayoutRequest(
+    `/api/personnel/salary/employees/${empId}/payout`,
+    { cashDeskId, amount: 0, periodMonth: "2026-12-01", from: "2026-12-01", to: "2026-12-31" },
+    "Администратор",
+  ));
+
+  const payoutCtxRes = parsePersonnelResult({
+    view: "salaryPayoutContext",
+    from: "2026-12-01",
+    to: "2026-12-31",
+    defaultPeriodMonth: "2026-12-01",
+    defaultCashDeskId: cashDeskId,
+    organization: { id: randomUUID(), name: "ООО Автосервис", inn: "6315000001" },
+    employee: { id: empId, name: "Иванов Алексей", position: "Автомеханик" },
+    balance: {
+      worksTotal: 120000,
+      salaryAmount: 72000,
+      companyAmount: 48000,
+      previousOverpayment: 0,
+      paidAmount: 0,
+      availableAmount: 72000,
+      overpaymentAmount: 0,
+    },
+    cashDesks: [
+      { id: cashDeskId, name: "Касса основная", currency: "руб.", balance: 150000 },
+    ],
+  });
+  validatePersonnelResponse(payoutCtxReq, payoutCtxRes);
+
+  const createPayoutRes = parsePersonnelResult({
+    view: "createSalaryPayout",
+    payout: {
+      documentId: payoutDocId,
+      documentNumber: "РКО-000125",
+      documentName: "Расход из кассы РКО-000125 от 25.12.2026",
+      date: "2026-12-25T16:30:00",
+      periodMonth: "2026-12-01",
+      cashDeskId,
+      cashDeskName: "Касса основная",
+      organizationName: "ООО Автосервис",
+      organizationInn: "6315000001",
+      amount: 80000,
+      reason: "Выплата заработной платы",
+      comment: "Выплата с авансом",
+    },
+    balance: {
+      worksTotal: 120000,
+      salaryAmount: 72000,
+      companyAmount: 48000,
+      previousOverpayment: 0,
+      paidAmount: 80000,
+      availableAmount: 0,
+      overpaymentAmount: 8000,
+    },
+    receipt: {
+      documentNumber: "РКО-000125",
+      documentDate: "2026-12-25T16:30:00",
+      organizationName: "ООО Автосервис",
+      organizationInn: "6315000001",
+      cashDeskName: "Касса основная",
+      employeeName: "Иванов Алексей",
+      employeePosition: "Автомеханик",
+      periodFrom: "2026-12-01",
+      periodTo: "2026-12-31",
+      periodMonth: "2026-12-01",
+      worksTotal: 120000,
+      salaryAmount: 72000,
+      companyAmount: 48000,
+      previousOverpayment: 0,
+      paidBefore: 0,
+      amount: 80000,
+      availableAfter: 0,
+      overpaymentAfter: 8000,
+      issuerName: "Администратор",
+      reason: "Выплата заработной платы",
+      comment: "Выплата с авансом",
+    },
+  });
+  validatePersonnelResponse(createPayoutReq, createPayoutRes);
+  assert.throws(() => validatePersonnelResponse(
+    { ...createPayoutReq, amount: 72000 },
+    createPayoutRes,
+  ));
+});
+
+test("salary receipt formatting: amountToWordsRu declensions, month labels, and HTML escaping", () => {
+  assert.equal(amountToWordsRu(0), "Ноль рублей 00 копеек");
+  assert.equal(amountToWordsRu(1.01), "Один рубль 01 копейка");
+  assert.equal(amountToWordsRu(2122.42), "Две тысячи сто двадцать два рубля 42 копейки");
+  assert.equal(amountToWordsRu(80000), "Восемьдесят тысяч рублей 00 копеек");
+  assert.equal(amountToWordsRu(11511.15), "Одиннадцать тысяч пятьсот одиннадцать рублей 15 копеек");
+  assert.equal(formatMonthLabelRu("2026-12-01"), "Декабрь 2026");
+
+  const html = buildSalaryReceiptHtml({
+    documentNumber: "РКО-<1>",
+    documentDate: "2026-12-25T16:30:00",
+    organizationName: 'ООО "Автосервис"',
+    organizationInn: "6315000001",
+    cashDeskName: "Касса основная",
+    employeeName: "Иванов <script>alert(1)</script>",
+    employeePosition: "Автомеханик",
+    periodFrom: "2026-12-01",
+    periodTo: "2026-12-31",
+    periodMonth: "2026-12-01",
+    worksTotal: 120000,
+    salaryAmount: 72000,
+    companyAmount: 48000,
+    previousOverpayment: 0,
+    paidBefore: 0,
+    amount: 80000,
+    availableAfter: 0,
+    overpaymentAfter: 8000,
+    issuerName: "Кивасёв Олег",
+    reason: "Выплата заработной платы",
+    comment: "Аванс 8000",
+  });
+  assert.match(html, /Экземпляр организации/);
+  assert.match(html, /Экземпляр сотрудника/);
+  assert.match(html, /Восемьдесят тысяч рублей 00 копеек/);
+  assert.match(html, /личная подпись/);
+  assert.match(html, /Получил \(сотрудник\):/);
+  assert.match(html, /Переплата \(аванс\), переносимая на следующее начисление/);
+  assert.doesNotMatch(html, /<script>alert\(1\)<\/script>/);
+  assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
 });
 
 test("personnel HTTP API enforces auth, v26 worker gating, deduplication and Server-Timing", async () => {
@@ -563,6 +739,115 @@ test("personnel HTTP API enforces auth, v26 worker gating, deduplication and Ser
     assert.equal(detailsRes.status, 200);
     assert.match(detailsRes.headers.get("server-timing") ?? "", /^personnel;dur=\d+\.\d+;desc="grossProfitDetails"$/);
     assert.deepEqual(await detailsRes.json(), detailsPayload);
+
+    // Salary payout HTTP checks: remote readOnly user gets 403, worker v50 gets 503, worker v51 returns 201
+    assert.equal(
+      (await req("/api/users", {
+        method: "POST",
+        ...json({
+          fio: "Наблюдатель",
+          password,
+          permissions: ["personnel"],
+          ipRestrictions: {
+            enabled: true,
+            allowedIps: ["10.99.99.99"],
+            remotePermissions: ["personnel"],
+            remoteReadOnly: true,
+          },
+        }, { Cookie: adminCookie }),
+      })).status,
+      201,
+    );
+    const readOnlyCookie = await login("Наблюдатель");
+    const deskId = randomUUID();
+    const payoutPath = `/api/personnel/salary/employees/${empId}/payout`;
+    const payoutBody = {
+      cashDeskId: deskId,
+      amount: 15000,
+      periodMonth: "2026-12-01",
+      from: "2026-12-01",
+      to: "2026-12-31",
+      comment: "Выдача",
+    };
+    assert.equal(
+      (await req(payoutPath, { method: "POST", ...json(payoutBody, { Cookie: readOnlyCookie }) })).status,
+      403,
+    );
+
+    assert.equal(await claim(50), null);
+    assert.equal(
+      (await req(payoutPath, { method: "POST", ...json(payoutBody, { Cookie: managerCookie }) })).status,
+      503,
+    );
+
+    assert.equal(await claim(51), null);
+    const payoutPending = req(payoutPath, { method: "POST", ...json(payoutBody, { Cookie: managerCookie }) });
+    const payoutJob = await claim(51, 5);
+    assert.ok(payoutJob);
+    assert.deepEqual(payoutJob.options.personnel, {
+      view: "createSalaryPayout",
+      employeeId: empId,
+      cashDeskId: deskId,
+      amount: 15000,
+      periodMonth: "2026-12-01",
+      from: "2026-12-01",
+      to: "2026-12-31",
+      comment: "Выдача",
+      issuerName: "Руководитель",
+    });
+    const payoutResult = {
+      view: "createSalaryPayout",
+      payout: {
+        documentId: randomUUID(),
+        documentNumber: "РКО-000010",
+        documentName: "Расход из кассы РКО-000010 от 25.12.2026",
+        date: "2026-12-25T12:00:00",
+        periodMonth: "2026-12-01",
+        cashDeskId: deskId,
+        cashDeskName: "Касса основная",
+        organizationName: "ООО Автосервис",
+        organizationInn: "6315000001",
+        amount: 15000,
+        reason: "Выплата заработной платы",
+        comment: "Выдача",
+      },
+      balance: {
+        worksTotal: 25000,
+        salaryAmount: 15000,
+        companyAmount: 10000,
+        previousOverpayment: 0,
+        paidAmount: 15000,
+        availableAmount: 0,
+        overpaymentAmount: 0,
+      },
+      receipt: {
+        documentNumber: "РКО-000010",
+        documentDate: "2026-12-25T12:00:00",
+        organizationName: "ООО Автосервис",
+        organizationInn: "6315000001",
+        cashDeskName: "Касса основная",
+        employeeName: "Иванов Алексей",
+        employeePosition: "Автомеханик",
+        periodFrom: "2026-12-01",
+        periodTo: "2026-12-31",
+        periodMonth: "2026-12-01",
+        worksTotal: 25000,
+        salaryAmount: 15000,
+        companyAmount: 10000,
+        previousOverpayment: 0,
+        paidBefore: 0,
+        amount: 15000,
+        availableAfter: 0,
+        overpaymentAfter: 0,
+        issuerName: "Руководитель",
+        reason: "Выплата заработной платы",
+        comment: "Выдача",
+      },
+    };
+    assert.equal((await reply(payoutJob, payoutResult)).status, 200);
+    const payoutRes = await payoutPending;
+    assert.equal(payoutRes.status, 201);
+    assert.deepEqual(await payoutRes.json(), payoutResult);
   } finally {
     await new Promise((done) => server.close(done));
     if (prevDb === undefined) delete process.env.GARAGE_DB_PATH;

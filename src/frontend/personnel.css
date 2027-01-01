@@ -1768,6 +1768,299 @@
   white-space: nowrap;
 }
 
+/* --- Salary Payout Button, Status Pills, Payout Dialog & Receipt Preview --- */
+.salary-dialog__header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+}
+
+.salary-payout-open-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 6px 14px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.salary-payout-open-btn svg {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+}
+
+.salary-payout-status {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+
+.salary-payout-status--paid {
+  background: #ecfdf5;
+  color: #0f766e;
+}
+
+.salary-payout-status--partial {
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.salary-payout-status--advance {
+  background: #fef7e6;
+  color: #9a5b13;
+}
+
+.salary-payout-action-col,
+.salary-payout-action-cell {
+  width: 112px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.salary-receipt-row-btn {
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.salary-payout-desk {
+  font-weight: 600;
+  color: var(--p-ink);
+}
+
+.salary-payout-comment {
+  color: var(--p-muted);
+  font-size: 12.5px;
+}
+
+.salary-payout-dialog {
+  max-width: 560px;
+  width: min(560px, calc(100vw - 24px));
+}
+
+.salary-payout-form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.salary-payout-body {
+  padding: 16px 22px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow-y: auto;
+}
+
+.salary-payout-summary {
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #f8fafc;
+  padding: 11px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.salary-payout-summary__row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  font-size: 13px;
+  color: #475569;
+  font-variant-numeric: tabular-nums;
+}
+
+.salary-payout-summary__row strong {
+  color: #17202a;
+  font-weight: 700;
+}
+
+.salary-payout-summary__row.is-total {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid #dbe4ee;
+  font-size: 14px;
+  font-weight: 700;
+  color: #17202a;
+}
+
+.salary-payout-summary__row.is-profit strong {
+  color: #0f766e;
+  font-size: 16px;
+  font-weight: 800;
+}
+
+.salary-payout-summary__row.is-loss strong {
+  color: #b42318;
+}
+
+.salary-payout-loading {
+  font-size: 13px;
+  color: #5a6878;
+  padding: 4px 0;
+}
+
+.salary-payout-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.salary-payout-cashdesk-balance {
+  font-size: 12px;
+  font-weight: 700;
+  color: #0f766e;
+  font-variant-numeric: tabular-nums;
+}
+
+.salary-payout-fill-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--dg-primary, #15803d);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.salary-payout-fill-btn:hover {
+  text-decoration: underline;
+}
+
+.salary-payout-amount-input {
+  font-size: 16px !important;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  height: 38px !important;
+}
+
+.salary-payout-notice {
+  margin-top: 6px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.salary-payout-notice--advance {
+  background: #fef7e6;
+  border: 1px solid #f3d28b;
+  color: #854d0e;
+}
+
+.salary-payout-notice--cash {
+  background: #fef2f2;
+  border: 1px solid #f5c2c0;
+  color: #991b1b;
+}
+
+.salary-payout-row-2 {
+  display: grid;
+  grid-template-columns: 170px minmax(0, 1fr);
+  gap: 12px;
+}
+
+.salary-payout-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #1e293b;
+  cursor: pointer;
+}
+
+.salary-payout-checkbox input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--dg-primary, #15803d);
+}
+
+.salary-payout-empty-desks {
+  padding: 9px 12px;
+  border: 1px solid #f3c6c3;
+  border-radius: 8px;
+  background: #fff8f7;
+  color: #8f1c13;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.salary-payout-footer {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 22px 16px;
+  border-top: 1px solid #e2e8f0;
+  background: #f8fafc;
+}
+
+.salary-receipt-dialog {
+  width: min(860px, calc(100vw - 24px));
+  height: min(92dvh, 920px);
+  max-height: 92dvh;
+}
+
+.salary-receipt-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.salary-receipt-preview-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  background: #eef2f6;
+}
+
+.salary-receipt-preview-frame {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  border: 0;
+  background: #eef2f6;
+}
+
+@media (max-width: 760px) {
+  .salary-dialog__header-actions {
+    gap: 6px;
+  }
+  .salary-payout-open-btn {
+    padding: 6px 10px;
+    font-size: 12.5px;
+  }
+  .salary-payout-row-2 {
+    grid-template-columns: 1fr;
+  }
+  .salary-payout-body {
+    padding: 12px 14px;
+  }
+  .salary-payout-footer {
+    padding: 10px 14px 12px;
+  }
+  .salary-payout-action-cell {
+    grid-column: 1 / -1;
+    width: 100%;
+    text-align: left;
+  }
+}
+
 .emp-footer {
   padding: 6px 12px;
   border-top: 1px solid var(--dg-border, #d8dfe6);

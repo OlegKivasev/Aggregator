@@ -1,7 +1,13 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { AuthenticatedUser } from "../auth/user-auth-service.ts";
 import { NomenclatureError } from "../nomenclature/contract.ts";
 import type { NomenclatureService } from "../nomenclature/nomenclature-service.ts";
-import { parsePersonnelRequest } from "../personnel/personnel-contract.ts";
+import {
+  isSalaryPayoutCreatePath,
+  parseCreateSalaryPayoutRequest,
+  parsePersonnelRequest,
+} from "../personnel/personnel-contract.ts";
+import { readJsonBody, RequestBodyError } from "./request-body.ts";
 import { serveJson } from "./responses.ts";
 
 export async function servePersonnel(
@@ -11,9 +17,17 @@ export async function servePersonnel(
   service: NomenclatureService,
   recheckAccess: () => boolean,
   reportError: () => void,
+  readCurrentUser?: () => AuthenticatedUser | null,
 ): Promise<void> {
   response.setHeader("Cache-Control", "no-store");
-  if (request.method !== "GET") {
+  const isPayoutCreate = isSalaryPayoutCreatePath(url.pathname);
+  if (isPayoutCreate) {
+    if (request.method !== "POST") {
+      response.setHeader("Allow", "POST");
+      serveJson(response, 405, { message: "Метод не поддерживается." });
+      return;
+    }
+  } else if (request.method !== "GET") {
     response.setHeader("Allow", "GET");
     serveJson(response, 405, { message: "Метод не поддерживается." });
     return;
@@ -23,7 +37,17 @@ export async function servePersonnel(
   const abort = () => controller.abort();
   response.once("close", abort);
   try {
-    const read = parsePersonnelRequest(url.pathname, url.searchParams);
+    let read;
+    if (isPayoutCreate) {
+      const current = readCurrentUser?.() ?? null;
+      if (current && !current.isAdmin && current.readOnly) {
+        throw new NomenclatureError(403, "forbidden", "В режиме только просмотра выдача зарплаты недоступна.");
+      }
+      const body = await readJsonBody(request, 16 * 1024);
+      read = parseCreateSalaryPayoutRequest(url.pathname, body, current?.fio ?? "");
+    } else {
+      read = parsePersonnelRequest(url.pathname, url.searchParams);
+    }
     const started = performance.now();
     const result = await service.loadPersonnel(read, controller.signal);
     if (response.destroyed) return;
@@ -34,10 +58,12 @@ export async function servePersonnel(
       "Server-Timing",
       `personnel;dur=${(performance.now() - started).toFixed(1)};desc="${read.view}"`,
     );
-    serveJson(response, 200, result);
+    serveJson(response, isPayoutCreate ? 201 : 200, result);
   } catch (error) {
     if (response.destroyed) return;
-    if (error instanceof NomenclatureError) {
+    if (error instanceof RequestBodyError) {
+      serveJson(response, error.statusCode, { message: error.message });
+    } else if (error instanceof NomenclatureError) {
       const message = error.code === "stock_timeout"
         ? "1С не ответила вовремя. Повторите загрузку данных персонала."
         : error.code === "stock_failed"

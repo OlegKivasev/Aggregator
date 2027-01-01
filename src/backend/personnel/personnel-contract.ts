@@ -9,7 +9,19 @@ export type PersonnelRequest =
   | { view: "grossProfitDetails"; employeeId: string; from: string; to: string; clientType: PersonnelClientType }
   | { view: "employees" }
   | { view: "salaryRanking"; from: string; to: string; clientType: PersonnelClientType }
-  | { view: "salaryDetails"; employeeId: string; from: string; to: string; clientType: PersonnelClientType };
+  | { view: "salaryDetails"; employeeId: string; from: string; to: string; clientType: PersonnelClientType }
+  | { view: "salaryPayoutContext"; employeeId: string; from: string; to: string }
+  | {
+      view: "createSalaryPayout";
+      employeeId: string;
+      cashDeskId: string;
+      amount: number;
+      periodMonth: string;
+      from: string;
+      to: string;
+      comment: string;
+      issuerName: string;
+    };
 
 export interface PersonnelEmployeeRecord {
   id: string;
@@ -41,6 +53,10 @@ export interface PersonnelSalarySummary {
   companyAmount: number;
   salaryPercent: number;
   companyPercent: number;
+  previousOverpayment?: number;
+  paidAmount?: number;
+  availableAmount?: number;
+  overpaymentAmount?: number;
 }
 
 export interface PersonnelSalaryEmployee {
@@ -55,11 +71,18 @@ export interface PersonnelSalaryEmployee {
   companyAmount: number;
   salaryPercent: number;
   companyPercent: number;
+  previousOverpayment?: number;
+  paidAmount?: number;
+  availableAmount?: number;
+  overpaymentAmount?: number;
 }
 
 export interface PersonnelSalaryEmployeeSummary {
   id: string;
   name: string;
+  position?: string;
+  organizationName?: string;
+  organizationInn?: string;
   liveClients: number;
   workOrdersCount: number;
   worksCount: number;
@@ -68,6 +91,66 @@ export interface PersonnelSalaryEmployeeSummary {
   companyAmount: number;
   salaryPercent: number;
   companyPercent: number;
+  previousOverpayment?: number;
+  paidAmount?: number;
+  availableAmount?: number;
+  overpaymentAmount?: number;
+}
+
+export interface PersonnelSalaryPayoutItem {
+  documentId: string;
+  documentNumber: string;
+  documentName: string;
+  date: string;
+  periodMonth: string;
+  cashDeskId: string;
+  cashDeskName: string;
+  organizationName: string;
+  organizationInn: string;
+  amount: number;
+  reason: string;
+  comment: string;
+}
+
+export interface PersonnelSalaryCashDesk {
+  id: string;
+  name: string;
+  currency: string;
+  balance: number;
+}
+
+export interface PersonnelSalaryBalance {
+  worksTotal: number;
+  salaryAmount: number;
+  companyAmount: number;
+  previousOverpayment: number;
+  paidAmount: number;
+  availableAmount: number;
+  overpaymentAmount: number;
+}
+
+export interface PersonnelSalaryReceipt {
+  documentNumber: string;
+  documentDate: string;
+  organizationName: string;
+  organizationInn: string;
+  cashDeskName: string;
+  employeeName: string;
+  employeePosition: string;
+  periodFrom: string;
+  periodTo: string;
+  periodMonth: string;
+  worksTotal: number;
+  salaryAmount: number;
+  companyAmount: number;
+  previousOverpayment: number;
+  paidBefore: number;
+  amount: number;
+  availableAfter: number;
+  overpaymentAfter: number;
+  issuerName: string;
+  reason: string;
+  comment: string;
 }
 
 export interface PersonnelSalaryWorkItem {
@@ -189,10 +272,30 @@ export type PersonnelResult =
       employee: PersonnelSalaryEmployeeSummary;
       items: PersonnelSalaryWorkItem[];
       clients?: PersonnelGrossProfitClient[];
+      payouts?: PersonnelSalaryPayoutItem[];
+    }
+  | {
+      view: "salaryPayoutContext";
+      from: string;
+      to: string;
+      defaultPeriodMonth: string;
+      defaultCashDeskId: string;
+      organization: { id: string; name: string; inn: string };
+      employee: { id: string; name: string; position: string };
+      balance: PersonnelSalaryBalance;
+      cashDesks: PersonnelSalaryCashDesk[];
+    }
+  | {
+      view: "createSalaryPayout";
+      payout: PersonnelSalaryPayoutItem;
+      receipt: PersonnelSalaryReceipt;
+      balance: PersonnelSalaryBalance;
     };
 
 const detailsRoute = /^\/api\/personnel\/gross-profit\/employees\/([^/]+)$/;
 const salaryDetailsRoute = /^\/api\/personnel\/salary\/employees\/([^/]+)$/;
+const salaryPayoutContextRoute = /^\/api\/personnel\/salary\/employees\/([^/]+)\/payout-context$/;
+const salaryPayoutCreateRoute = /^\/api\/personnel\/salary\/employees\/([^/]+)\/payout$/;
 
 function parseEmployeeId(value: unknown): string {
   if (value === "unassigned") return "unassigned";
@@ -246,6 +349,17 @@ export function parsePersonnelRequest(pathname: string, searchParams: URLSearchP
     const employeeId = parseEmployeeId(rawId);
     return { view: "grossProfitDetails", employeeId, from, to, clientType };
   }
+  const payoutCtxMatch = salaryPayoutContextRoute.exec(pathname);
+  if (payoutCtxMatch) {
+    let rawId: string;
+    try {
+      rawId = decodeURIComponent(payoutCtxMatch[1]);
+    } catch {
+      throw new NomenclatureError(400, "invalid_personnel_query", "Некорректный идентификатор сотрудника.");
+    }
+    const employeeId = parseUuid(rawId);
+    return { view: "salaryPayoutContext", employeeId, from, to };
+  }
   const salaryMatch = salaryDetailsRoute.exec(pathname);
   if (salaryMatch) {
     let rawId: string;
@@ -258,6 +372,50 @@ export function parsePersonnelRequest(pathname: string, searchParams: URLSearchP
     return { view: "salaryDetails", employeeId, from, to, clientType };
   }
   throw new NomenclatureError(404, "not_found", "Маршрут персонала не найден.");
+}
+
+export function isSalaryPayoutCreatePath(pathname: string): boolean {
+  return salaryPayoutCreateRoute.test(pathname);
+}
+
+export function parseCreateSalaryPayoutRequest(
+  pathname: string,
+  body: unknown,
+  issuerName = "",
+): Extract<PersonnelRequest, { view: "createSalaryPayout" }> {
+  const match = salaryPayoutCreateRoute.exec(pathname);
+  if (!match) {
+    throw new NomenclatureError(404, "not_found", "Маршрут выдачи зарплаты не найден.");
+  }
+  let rawId: string;
+  try {
+    rawId = decodeURIComponent(match[1]);
+  } catch {
+    throw new NomenclatureError(400, "invalid_personnel_query", "Некорректный идентификатор сотрудника.");
+  }
+  const employeeId = parseUuid(rawId);
+  const data = objectFields(body, ["cashDeskId", "amount", "periodMonth", "from", "to", "comment"]);
+  const cashDeskId = parseUuid(data.cashDeskId);
+  const amount = finiteNumber(data.amount, "amount", 0.01, 1e9);
+  if (!validCalendarDate(data.from) || !validCalendarDate(data.to) || data.from > data.to) {
+    throw new NomenclatureError(400, "invalid_personnel_query", "Укажите корректный период расчёта зарплаты.");
+  }
+  if (!validCalendarDate(data.periodMonth)) {
+    throw new NomenclatureError(400, "invalid_personnel_query", "Укажите корректный месяц начисления.");
+  }
+  const comment = cleanString(data.comment ?? "", "comment", 400);
+  const cleanIssuer = cleanString(issuerName ?? "", "issuerName", 200);
+  return {
+    view: "createSalaryPayout",
+    employeeId,
+    cashDeskId,
+    amount: Math.round(amount * 100) / 100,
+    periodMonth: data.periodMonth,
+    from: data.from,
+    to: data.to,
+    comment,
+    issuerName: cleanIssuer,
+  };
 }
 
 function finiteNumber(value: unknown, field: string, min = -1e15, max = 1e15): number {
@@ -499,6 +657,7 @@ export function parsePersonnelResult(value: unknown): PersonnelResult {
     const summaryRaw = objectFields(data.summary, [
       "employeesCount", "activeEmployeesCount", "liveClients", "workOrdersCount",
       "worksCount", "worksTotal", "salaryAmount", "companyAmount", "salaryPercent", "companyPercent",
+      "previousOverpayment", "paidAmount", "availableAmount", "overpaymentAmount",
     ]);
     const summary: PersonnelSalarySummary = {
       employeesCount: finiteNumber(summaryRaw.employeesCount, "employeesCount", 0, 100_000),
@@ -511,6 +670,10 @@ export function parsePersonnelResult(value: unknown): PersonnelResult {
       companyAmount: finiteNumber(summaryRaw.companyAmount, "companyAmount"),
       salaryPercent: finiteNumber(summaryRaw.salaryPercent, "salaryPercent", 0, 100),
       companyPercent: finiteNumber(summaryRaw.companyPercent, "companyPercent", 0, 100),
+      ...(summaryRaw.previousOverpayment !== undefined ? { previousOverpayment: finiteNumber(summaryRaw.previousOverpayment, "previousOverpayment", 0) } : {}),
+      ...(summaryRaw.paidAmount !== undefined ? { paidAmount: finiteNumber(summaryRaw.paidAmount, "paidAmount", 0) } : {}),
+      ...(summaryRaw.availableAmount !== undefined ? { availableAmount: finiteNumber(summaryRaw.availableAmount, "availableAmount", 0) } : {}),
+      ...(summaryRaw.overpaymentAmount !== undefined ? { overpaymentAmount: finiteNumber(summaryRaw.overpaymentAmount, "overpaymentAmount", 0) } : {}),
     };
     if (!Array.isArray(data.employees) || data.employees.length > 5_000) {
       throw new NomenclatureError(400, "invalid_personnel", "Некорректный список сотрудников по зарплате.");
@@ -520,6 +683,7 @@ export function parsePersonnelResult(value: unknown): PersonnelResult {
       const row = objectFields(entry, [
         "id", "name", "rank", "liveClients", "workOrdersCount", "worksCount",
         "worksTotal", "salaryAmount", "companyAmount", "salaryPercent", "companyPercent",
+        "previousOverpayment", "paidAmount", "availableAmount", "overpaymentAmount",
       ]);
       const id = parseUuid(row.id);
       if (seenIds.has(id)) {
@@ -538,24 +702,33 @@ export function parsePersonnelResult(value: unknown): PersonnelResult {
         companyAmount: finiteNumber(row.companyAmount, "companyAmount"),
         salaryPercent: finiteNumber(row.salaryPercent, "salaryPercent", 0, 100),
         companyPercent: finiteNumber(row.companyPercent, "companyPercent", 0, 100),
+        ...(row.previousOverpayment !== undefined ? { previousOverpayment: finiteNumber(row.previousOverpayment, "previousOverpayment", 0) } : {}),
+        ...(row.paidAmount !== undefined ? { paidAmount: finiteNumber(row.paidAmount, "paidAmount", 0) } : {}),
+        ...(row.availableAmount !== undefined ? { availableAmount: finiteNumber(row.availableAmount, "availableAmount", 0) } : {}),
+        ...(row.overpaymentAmount !== undefined ? { overpaymentAmount: finiteNumber(row.overpaymentAmount, "overpaymentAmount", 0) } : {}),
       };
     });
     return { view: "salaryRanking", from: data.from, to: data.to, clientType, summary, employees };
   }
 
   if (view === "salaryDetails") {
-    const data = objectFields(value, ["view", "from", "to", "clientType", "employee", "items", "clients"]);
+    const data = objectFields(value, ["view", "from", "to", "clientType", "employee", "items", "clients", "payouts"]);
     if (!validCalendarDate(data.from) || !validCalendarDate(data.to) || data.from > data.to) {
       throw new NomenclatureError(400, "invalid_personnel", "Некорректный период детализации зарплаты.");
     }
     const clientType = parseClientType(data.clientType);
     const empRaw = objectFields(data.employee, [
-      "id", "name", "liveClients", "workOrdersCount", "worksCount",
+      "id", "name", "position", "organizationName", "organizationInn",
+      "liveClients", "workOrdersCount", "worksCount",
       "worksTotal", "salaryAmount", "companyAmount", "salaryPercent", "companyPercent",
+      "previousOverpayment", "paidAmount", "availableAmount", "overpaymentAmount",
     ]);
     const employee: PersonnelSalaryEmployeeSummary = {
       id: parseUuid(empRaw.id),
       name: cleanString(empRaw.name, "employee.name", 250, false),
+      ...(empRaw.position !== undefined ? { position: cleanString(empRaw.position, "employee.position", 200) } : {}),
+      ...(empRaw.organizationName !== undefined ? { organizationName: cleanString(empRaw.organizationName, "employee.organizationName", 300) } : {}),
+      ...(empRaw.organizationInn !== undefined ? { organizationInn: cleanString(empRaw.organizationInn, "employee.organizationInn", 30) } : {}),
       liveClients: finiteNumber(empRaw.liveClients, "employee.liveClients", 0, 1e9),
       workOrdersCount: finiteNumber(empRaw.workOrdersCount, "employee.workOrdersCount", 0, 1e9),
       worksCount: finiteNumber(empRaw.worksCount, "employee.worksCount", 0, 1e9),
@@ -564,6 +737,10 @@ export function parsePersonnelResult(value: unknown): PersonnelResult {
       companyAmount: finiteNumber(empRaw.companyAmount, "employee.companyAmount"),
       salaryPercent: finiteNumber(empRaw.salaryPercent, "employee.salaryPercent", 0, 100),
       companyPercent: finiteNumber(empRaw.companyPercent, "employee.companyPercent", 0, 100),
+      ...(empRaw.previousOverpayment !== undefined ? { previousOverpayment: finiteNumber(empRaw.previousOverpayment, "employee.previousOverpayment", 0) } : {}),
+      ...(empRaw.paidAmount !== undefined ? { paidAmount: finiteNumber(empRaw.paidAmount, "employee.paidAmount", 0) } : {}),
+      ...(empRaw.availableAmount !== undefined ? { availableAmount: finiteNumber(empRaw.availableAmount, "employee.availableAmount", 0) } : {}),
+      ...(empRaw.overpaymentAmount !== undefined ? { overpaymentAmount: finiteNumber(empRaw.overpaymentAmount, "employee.overpaymentAmount", 0) } : {}),
     };
     if (!Array.isArray(data.items) || data.items.length > 50_000) {
       throw new NomenclatureError(400, "invalid_personnel", "Некорректный список выполненных работ.");
@@ -626,12 +803,168 @@ export function parsePersonnelResult(value: unknown): PersonnelResult {
         };
       });
     }
-    return clients === undefined
-      ? { view: "salaryDetails", from: data.from, to: data.to, clientType, employee, items }
-      : { view: "salaryDetails", from: data.from, to: data.to, clientType, employee, items, clients };
+    let payouts: PersonnelSalaryPayoutItem[] | undefined;
+    if (data.payouts !== undefined) {
+      if (!Array.isArray(data.payouts) || data.payouts.length > 5_000) {
+        throw new NomenclatureError(400, "invalid_personnel", "Некорректный список выплат зарплаты.");
+      }
+      payouts = data.payouts.map((entry) => parseSalaryPayoutItem(entry));
+    }
+    return {
+      view: "salaryDetails",
+      from: data.from,
+      to: data.to,
+      clientType,
+      employee,
+      items,
+      ...(clients === undefined ? {} : { clients }),
+      ...(payouts === undefined ? {} : { payouts }),
+    };
+  }
+
+  if (view === "salaryPayoutContext") {
+    const data = objectFields(value, [
+      "view", "from", "to", "defaultPeriodMonth", "defaultCashDeskId",
+      "organization", "employee", "balance", "cashDesks",
+    ]);
+    if (!validCalendarDate(data.from) || !validCalendarDate(data.to) || data.from > data.to) {
+      throw new NomenclatureError(400, "invalid_personnel", "Некорректный период контекста выдачи.");
+    }
+    if (!validCalendarDate(data.defaultPeriodMonth)) {
+      throw new NomenclatureError(400, "invalid_personnel", "Некорректный месяц начисления по умолчанию.");
+    }
+    const defaultCashDeskId = data.defaultCashDeskId === "" ? "" : parseUuid(data.defaultCashDeskId);
+    const orgRaw = objectFields(data.organization, ["id", "name", "inn"]);
+    const empRaw = objectFields(data.employee, ["id", "name", "position"]);
+    const balance = parseSalaryBalance(data.balance);
+    if (!Array.isArray(data.cashDesks) || data.cashDesks.length > 500) {
+      throw new NomenclatureError(400, "invalid_personnel", "Некорректный список касс 1С.");
+    }
+    const seenDesks = new Set<string>();
+    const cashDesks: PersonnelSalaryCashDesk[] = data.cashDesks.map((entry) => {
+      const row = objectFields(entry, ["id", "name", "currency", "balance"]);
+      const id = parseUuid(row.id);
+      if (seenDesks.has(id)) {
+        throw new NomenclatureError(400, "invalid_personnel", "Повторяющаяся касса в списке.");
+      }
+      seenDesks.add(id);
+      return {
+        id,
+        name: cleanString(row.name, "cashDesk.name", 200, false),
+        currency: cleanString(row.currency ?? "", "cashDesk.currency", 30),
+        balance: finiteNumber(row.balance, "cashDesk.balance"),
+      };
+    });
+    return {
+      view: "salaryPayoutContext",
+      from: data.from,
+      to: data.to,
+      defaultPeriodMonth: data.defaultPeriodMonth,
+      defaultCashDeskId,
+      organization: {
+        id: orgRaw.id === "" ? "" : parseUuid(orgRaw.id),
+        name: cleanString(orgRaw.name ?? "", "organization.name", 300),
+        inn: cleanString(orgRaw.inn ?? "", "organization.inn", 30),
+      },
+      employee: {
+        id: parseUuid(empRaw.id),
+        name: cleanString(empRaw.name, "employee.name", 250, false),
+        position: cleanString(empRaw.position ?? "", "employee.position", 200),
+      },
+      balance,
+      cashDesks,
+    };
+  }
+
+  if (view === "createSalaryPayout") {
+    const data = objectFields(value, ["view", "payout", "receipt", "balance"]);
+    const payout = parseSalaryPayoutItem(data.payout);
+    const balance = parseSalaryBalance(data.balance);
+    const recRaw = objectFields(data.receipt, [
+      "documentNumber", "documentDate", "organizationName", "organizationInn",
+      "cashDeskName", "employeeName", "employeePosition", "periodFrom", "periodTo", "periodMonth",
+      "worksTotal", "salaryAmount", "companyAmount", "previousOverpayment", "paidBefore",
+      "amount", "availableAfter", "overpaymentAfter", "issuerName", "reason", "comment",
+    ]);
+    const documentDate = cleanString(recRaw.documentDate, "receipt.documentDate", 32, false);
+    if (!/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2})?$/.test(documentDate)) {
+      throw new NomenclatureError(400, "invalid_personnel", "Некорректная дата квитанции.");
+    }
+    if (!validCalendarDate(recRaw.periodFrom) || !validCalendarDate(recRaw.periodTo) || !validCalendarDate(recRaw.periodMonth)) {
+      throw new NomenclatureError(400, "invalid_personnel", "Некорректные даты периода квитанции.");
+    }
+    const receipt: PersonnelSalaryReceipt = {
+      documentNumber: cleanString(recRaw.documentNumber ?? "", "receipt.documentNumber", 50),
+      documentDate,
+      organizationName: cleanString(recRaw.organizationName ?? "", "receipt.organizationName", 300),
+      organizationInn: cleanString(recRaw.organizationInn ?? "", "receipt.organizationInn", 30),
+      cashDeskName: cleanString(recRaw.cashDeskName ?? "", "receipt.cashDeskName", 200),
+      employeeName: cleanString(recRaw.employeeName, "receipt.employeeName", 250, false),
+      employeePosition: cleanString(recRaw.employeePosition ?? "", "receipt.employeePosition", 200),
+      periodFrom: recRaw.periodFrom,
+      periodTo: recRaw.periodTo,
+      periodMonth: recRaw.periodMonth,
+      worksTotal: finiteNumber(recRaw.worksTotal, "receipt.worksTotal"),
+      salaryAmount: finiteNumber(recRaw.salaryAmount, "receipt.salaryAmount"),
+      companyAmount: finiteNumber(recRaw.companyAmount, "receipt.companyAmount"),
+      previousOverpayment: finiteNumber(recRaw.previousOverpayment, "receipt.previousOverpayment", 0),
+      paidBefore: finiteNumber(recRaw.paidBefore, "receipt.paidBefore", 0),
+      amount: finiteNumber(recRaw.amount, "receipt.amount", 0.01),
+      availableAfter: finiteNumber(recRaw.availableAfter, "receipt.availableAfter", 0),
+      overpaymentAfter: finiteNumber(recRaw.overpaymentAfter, "receipt.overpaymentAfter", 0),
+      issuerName: cleanString(recRaw.issuerName ?? "", "receipt.issuerName", 200),
+      reason: cleanString(recRaw.reason ?? "", "receipt.reason", 300),
+      comment: cleanString(recRaw.comment ?? "", "receipt.comment", 500),
+    };
+    return { view: "createSalaryPayout", payout, receipt, balance };
   }
 
   throw new NomenclatureError(400, "invalid_personnel", "Неизвестный вид ответа 1С по персоналу.");
+}
+
+function parseSalaryPayoutItem(entry: unknown): PersonnelSalaryPayoutItem {
+  const row = objectFields(entry, [
+    "documentId", "documentNumber", "documentName", "date", "periodMonth",
+    "cashDeskId", "cashDeskName", "organizationName", "organizationInn",
+    "amount", "reason", "comment",
+  ]);
+  const date = cleanString(row.date, "payout.date", 32, false);
+  if (!/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2})?$/.test(date)) {
+    throw new NomenclatureError(400, "invalid_personnel", "Некорректная дата выплаты.");
+  }
+  if (!validCalendarDate(row.periodMonth)) {
+    throw new NomenclatureError(400, "invalid_personnel", "Некорректный месяц выплаты.");
+  }
+  return {
+    documentId: parseUuid(row.documentId),
+    documentNumber: cleanString(row.documentNumber ?? "", "payout.documentNumber", 50),
+    documentName: cleanString(row.documentName ?? "", "payout.documentName", 300),
+    date,
+    periodMonth: row.periodMonth,
+    cashDeskId: row.cashDeskId === "" ? "" : parseUuid(row.cashDeskId),
+    cashDeskName: cleanString(row.cashDeskName ?? "", "payout.cashDeskName", 200),
+    organizationName: cleanString(row.organizationName ?? "", "payout.organizationName", 300),
+    organizationInn: cleanString(row.organizationInn ?? "", "payout.organizationInn", 30),
+    amount: finiteNumber(row.amount, "payout.amount", 0.01),
+    reason: cleanString(row.reason ?? "", "payout.reason", 300),
+    comment: cleanString(row.comment ?? "", "payout.comment", 500),
+  };
+}
+
+function parseSalaryBalance(entry: unknown): PersonnelSalaryBalance {
+  const row = objectFields(entry, [
+    "worksTotal", "salaryAmount", "companyAmount",
+    "previousOverpayment", "paidAmount", "availableAmount", "overpaymentAmount",
+  ]);
+  return {
+    worksTotal: finiteNumber(row.worksTotal, "balance.worksTotal"),
+    salaryAmount: finiteNumber(row.salaryAmount, "balance.salaryAmount"),
+    companyAmount: finiteNumber(row.companyAmount, "balance.companyAmount"),
+    previousOverpayment: finiteNumber(row.previousOverpayment, "balance.previousOverpayment", 0),
+    paidAmount: finiteNumber(row.paidAmount, "balance.paidAmount", 0),
+    availableAmount: finiteNumber(row.availableAmount, "balance.availableAmount", 0),
+    overpaymentAmount: finiteNumber(row.overpaymentAmount, "balance.overpaymentAmount", 0),
+  };
 }
 
 export function validatePersonnelResponse(expected: PersonnelRequest, actual: PersonnelResult): void {
@@ -639,7 +972,23 @@ export function validatePersonnelResponse(expected: PersonnelRequest, actual: Pe
     throw new NomenclatureError(400, "invalid_personnel", "Ответ 1С не соответствует виду запроса персонала.");
   }
   if (expected.view === "employees") return;
+  if (expected.view === "createSalaryPayout" && actual.view === "createSalaryPayout") {
+    if (Math.abs(actual.payout.amount - expected.amount) > 0.01) {
+      throw new NomenclatureError(400, "invalid_personnel", "Сумма проведённой выплаты не совпадает с запрошенной.");
+    }
+    return;
+  }
+  if (expected.view === "salaryPayoutContext" && actual.view === "salaryPayoutContext") {
+    if (actual.from !== expected.from || actual.to !== expected.to || actual.employee.id !== expected.employeeId) {
+      throw new NomenclatureError(400, "invalid_personnel", "Контекст выдачи 1С не соответствует параметрам запроса.");
+    }
+    return;
+  }
   if (actual.view === "employees"
+    || actual.view === "salaryPayoutContext"
+    || actual.view === "createSalaryPayout"
+    || expected.view === "salaryPayoutContext"
+    || expected.view === "createSalaryPayout"
     || actual.from !== expected.from
     || actual.to !== expected.to
     || actual.clientType !== expected.clientType) {

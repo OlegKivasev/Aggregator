@@ -45,7 +45,8 @@ const stockRequestTtl = (options?: StockOptions | null): number =>
       || options?.orderEdit?.action === "rmk"
       || options?.orderEdit?.action === "applyAdminChanges"
       || options?.orderEdit?.action === "saveDrafts"
-      || options?.orderEdit?.action === "createWork" ? splitProductTtl
+      || options?.orderEdit?.action === "createWork"
+      || options?.personnel?.view === "createSalaryPayout" ? splitProductTtl
     : ttl;
 
 export function stockRequiredVersion(query: string, sort: StockSort, options?: StockOptions | null): number {
@@ -67,6 +68,8 @@ export function stockRequiredVersion(query: string, sort: StockSort, options?: S
       || options.productEdit.description !== undefined
       || options.productEdit.noFractionalQuantity !== undefined
       || options.productEdit.invalid !== undefined);
+  if (options?.personnel && (options.personnel.view === "salaryPayoutContext"
+    || options.personnel.view === "createSalaryPayout")) return 51;
   if (options?.personnel && (options.personnel.view === "employees"
     || options.personnel.view === "salaryRanking"
     || options.personnel.view === "salaryDetails")) return 50;

@@ -22,6 +22,9 @@ const empTest = randomUUID();
 const empDiana = randomUUID();
 const empAdmin = randomUUID();
 const empInvalid = randomUUID();
+const cashDeskMain = randomUUID();
+const cashDeskSafe = randomUUID();
+const orgId = randomUUID();
 
 function employeesFixture() {
   return {
@@ -91,7 +94,7 @@ function employeesFixture() {
   };
 }
 
-function salaryRankingFixture(from, to, clientType) {
+function salaryRankingFixture(from, to, clientType, payoutsByEmployee = new Map()) {
   const factor = clientType === "legal" ? 0.4 : clientType === "individual" ? 0.6 : 1;
   const works1 = Math.round(120000 * factor);
   const sal1 = Math.round(works1 * 0.6);
@@ -99,6 +102,21 @@ function salaryRankingFixture(from, to, clientType) {
   const works2 = Math.round(65000 * factor);
   const sal2 = Math.round(works2 * 0.6);
   const comp2 = works2 - sal2;
+
+  const balanceOf = (empId, salaryAmount) => {
+    const paidAmount = (payoutsByEmployee.get(empId) || []).reduce((s, p) => s + p.amount, 0);
+    const net = salaryAmount - paidAmount;
+    return {
+      previousOverpayment: 0,
+      paidAmount,
+      availableAmount: net > 0 ? net : 0,
+      overpaymentAmount: net < 0 ? -net : 0,
+    };
+  };
+
+  const b1 = balanceOf(empMech1, sal1);
+  const b2 = balanceOf(empMech2, sal2);
+  const b3 = balanceOf(empMechZero, 0);
 
   const employees = [
     {
@@ -113,6 +131,7 @@ function salaryRankingFixture(from, to, clientType) {
       companyAmount: comp1,
       salaryPercent: 60,
       companyPercent: 40,
+      ...b1,
     },
     {
       id: empMech2,
@@ -126,6 +145,7 @@ function salaryRankingFixture(from, to, clientType) {
       companyAmount: comp2,
       salaryPercent: 60,
       companyPercent: 40,
+      ...b2,
     },
     {
       id: empMechZero,
@@ -139,6 +159,7 @@ function salaryRankingFixture(from, to, clientType) {
       companyAmount: 0,
       salaryPercent: 60,
       companyPercent: 40,
+      ...b3,
     },
   ];
   return {
@@ -157,12 +178,16 @@ function salaryRankingFixture(from, to, clientType) {
       companyAmount: comp1 + comp2,
       salaryPercent: 60,
       companyPercent: 40,
+      previousOverpayment: 0,
+      paidAmount: b1.paidAmount + b2.paidAmount + b3.paidAmount,
+      availableAmount: b1.availableAmount + b2.availableAmount + b3.availableAmount,
+      overpaymentAmount: b1.overpaymentAmount + b2.overpaymentAmount + b3.overpaymentAmount,
     },
     employees,
   };
 }
 
-function salaryDetailsFixture(employeeId, from, to, clientType) {
+function salaryDetailsFixture(employeeId, from, to, clientType, payoutsByEmployee = new Map()) {
   const allItems = [
     {
       date: "2026-12-18T15:10:00",
@@ -239,6 +264,9 @@ function salaryDetailsFixture(employeeId, from, to, clientType) {
   const salaryAmount = Math.round(worksTotal * 0.6);
   const companyAmount = worksTotal - salaryAmount;
   const uniqueDocs = new Set(items.map((i) => i.documentId)).size;
+  const payouts = [...(payoutsByEmployee.get(employeeId) || [])];
+  const paidAmount = payouts.reduce((s, p) => s + p.amount, 0);
+  const net = salaryAmount - paidAmount;
   return {
     view: "salaryDetails",
     from,
@@ -247,6 +275,9 @@ function salaryDetailsFixture(employeeId, from, to, clientType) {
     employee: {
       id: employeeId,
       name: employeeId === empMech2 ? "Петров Дмитрий" : "Иванов Алексей",
+      position: "Автомеханик",
+      organizationName: "ООО «Автосервис»",
+      organizationInn: "6315000001",
       liveClients: clients.length,
       workOrdersCount: uniqueDocs,
       worksCount: items.length,
@@ -255,9 +286,14 @@ function salaryDetailsFixture(employeeId, from, to, clientType) {
       companyAmount,
       salaryPercent: 60,
       companyPercent: 40,
+      previousOverpayment: 0,
+      paidAmount,
+      availableAmount: net > 0 ? net : 0,
+      overpaymentAmount: net < 0 ? -net : 0,
     },
     items,
     clients,
+    payouts,
   };
 }
 
@@ -290,13 +326,20 @@ test("Company tab: Employees 1C tree & Mechanic Salary (60%/40%) with hover brea
     const token = (await (await post("/api/nomenclature/connection", {}, { Cookie: adminCookie })).json()).token;
     const workerHeaders = { Authorization: `Bearer ${token}` };
 
-    const initialPoll = await fetch(`${origin}${integration}/requests?stock=50&waitSeconds=0`, { headers: workerHeaders });
+    const initialPoll = await fetch(`${origin}${integration}/requests?stock=51&waitSeconds=0`, { headers: workerHeaders });
     assert.equal(initialPoll.status, 200);
+
+    const payoutsByEmployee = new Map();
+    const cashDesks = [
+      { id: cashDeskMain, name: "Касса основная", currency: "руб.", balance: 150000 },
+      { id: cashDeskSafe, name: "Сейф директора", currency: "руб.", balance: 500000 },
+    ];
+    let rkoSeq = 124;
 
     const workerLoop = (async () => {
       while (workerRunning) {
         try {
-          const poll = await fetch(`${origin}${integration}/requests?stock=50&waitSeconds=1`, { headers: workerHeaders });
+          const poll = await fetch(`${origin}${integration}/requests?stock=51&waitSeconds=1`, { headers: workerHeaders });
           if (!poll.ok) break;
           const { request: job } = await poll.json();
           if (!job?.options?.personnel) continue;
@@ -304,9 +347,90 @@ test("Company tab: Employees 1C tree & Mechanic Salary (60%/40%) with hover brea
           processedJobs.push(req);
           let result;
           if (req.view === "employees") result = employeesFixture();
-          else if (req.view === "salaryRanking") result = salaryRankingFixture(req.from, req.to, req.clientType);
-          else if (req.view === "salaryDetails") result = salaryDetailsFixture(req.employeeId, req.from, req.to, req.clientType);
-          else continue;
+          else if (req.view === "salaryRanking") result = salaryRankingFixture(req.from, req.to, req.clientType, payoutsByEmployee);
+          else if (req.view === "salaryDetails") result = salaryDetailsFixture(req.employeeId, req.from, req.to, req.clientType, payoutsByEmployee);
+          else if (req.view === "salaryPayoutContext") {
+            const det = salaryDetailsFixture(req.employeeId, req.from, req.to, "all", payoutsByEmployee);
+            result = {
+              view: "salaryPayoutContext",
+              from: req.from,
+              to: req.to,
+              defaultPeriodMonth: `${req.to.slice(0, 7)}-01`,
+              defaultCashDeskId: cashDeskMain,
+              organization: { id: orgId, name: "ООО «Автосервис»", inn: "6315000001" },
+              employee: { id: det.employee.id, name: det.employee.name, position: det.employee.position },
+              balance: {
+                worksTotal: det.employee.worksTotal,
+                salaryAmount: det.employee.salaryAmount,
+                companyAmount: det.employee.companyAmount,
+                previousOverpayment: det.employee.previousOverpayment,
+                paidAmount: det.employee.paidAmount,
+                availableAmount: det.employee.availableAmount,
+                overpaymentAmount: det.employee.overpaymentAmount,
+              },
+              cashDesks: cashDesks.map((d) => ({ ...d })),
+            };
+          } else if (req.view === "createSalaryPayout") {
+            const detBefore = salaryDetailsFixture(req.employeeId, req.from, req.to, "all", payoutsByEmployee);
+            const desk = cashDesks.find((d) => d.id === req.cashDeskId) || cashDesks[0];
+            desk.balance = Math.round((desk.balance - req.amount) * 100) / 100;
+            rkoSeq += 1;
+            const docNum = `РКО-000${rkoSeq}`;
+            const payoutItem = {
+              documentId: randomUUID(),
+              documentNumber: docNum,
+              documentName: `Расход из кассы ${docNum} от 25.12.2026`,
+              date: "2026-12-25T16:30:00",
+              periodMonth: req.periodMonth,
+              cashDeskId: desk.id,
+              cashDeskName: desk.name,
+              organizationName: "ООО «Автосервис»",
+              organizationInn: "6315000001",
+              amount: req.amount,
+              reason: "Выплата заработной платы",
+              comment: req.comment || "",
+            };
+            const list = payoutsByEmployee.get(req.employeeId) || [];
+            list.unshift(payoutItem);
+            payoutsByEmployee.set(req.employeeId, list);
+            const detAfter = salaryDetailsFixture(req.employeeId, req.from, req.to, "all", payoutsByEmployee);
+            result = {
+              view: "createSalaryPayout",
+              payout: payoutItem,
+              balance: {
+                worksTotal: detAfter.employee.worksTotal,
+                salaryAmount: detAfter.employee.salaryAmount,
+                companyAmount: detAfter.employee.companyAmount,
+                previousOverpayment: detAfter.employee.previousOverpayment,
+                paidAmount: detAfter.employee.paidAmount,
+                availableAmount: detAfter.employee.availableAmount,
+                overpaymentAmount: detAfter.employee.overpaymentAmount,
+              },
+              receipt: {
+                documentNumber: docNum,
+                documentDate: payoutItem.date,
+                organizationName: "ООО «Автосервис»",
+                organizationInn: "6315000001",
+                cashDeskName: desk.name,
+                employeeName: detAfter.employee.name,
+                employeePosition: detAfter.employee.position,
+                periodFrom: req.from,
+                periodTo: req.to,
+                periodMonth: req.periodMonth,
+                worksTotal: detAfter.employee.worksTotal,
+                salaryAmount: detAfter.employee.salaryAmount,
+                companyAmount: detAfter.employee.companyAmount,
+                previousOverpayment: detAfter.employee.previousOverpayment,
+                paidBefore: detBefore.employee.paidAmount,
+                amount: req.amount,
+                availableAfter: detAfter.employee.availableAmount,
+                overpaymentAfter: detAfter.employee.overpaymentAmount,
+                issuerName: req.issuerName || "Администратор",
+                reason: payoutItem.reason,
+                comment: payoutItem.comment,
+              },
+            };
+          } else continue;
 
           const res = await post(`${integration}/stock-results`, {
             requestId: job.id,
@@ -493,9 +617,91 @@ test("Company tab: Employees 1C tree & Mechanic Salary (60%/40%) with hover brea
     assert.match(await clRows.first().innerText(), /А123ВС163/);
     assert.equal(personnelRequests.length, reqsBeforeDetail + 1);
 
-    // Close modal
+    // 4. Salary Payout with cash desk selection, overpayment carry-over notice, and printable A4 receipt
+    const payoutBtn = page.locator("#salary-payout-open-btn");
+    await payoutBtn.waitFor({ state: "visible" });
+    await payoutBtn.click();
+
+    const payoutDialog = page.locator("#salary-payout-dialog");
+    await payoutDialog.waitFor({ state: "visible" });
+    const cashDeskTrigger = payoutDialog.locator(".dg-select-btn");
+    await cashDeskTrigger.waitFor({ state: "visible" });
+    assert.equal(await payoutDialog.locator("select").count(), 0, "No native <select> in payout dialog");
+    assert.match(await cashDeskTrigger.innerText(), /Касса основная/);
+
+    // Switch cash desk via UI Kit select to "Сейф директора"
+    await cashDeskTrigger.click();
+    await payoutDialog.locator('.dg-select-menu [role="option"]', { hasText: "Сейф директора" }).click();
+    assert.match(await cashDeskTrigger.innerText(), /Сейф директора/);
+    assert.match(await page.locator("#salary-payout-cashdesk-balance").innerText(), /500\s?000/);
+
+    // Default suggested amount equals available (7 500 ₽ in details fixture) -> enter overpayment 10 000 ₽ (+2 500 ₽ advance)
+    assert.equal(await page.locator("#salary-payout-amount").inputValue(), "7500");
+    await page.locator("#salary-payout-amount").fill("10000");
+    const advanceNotice = page.locator("#salary-payout-advance-notice");
+    await advanceNotice.waitFor({ state: "visible" });
+    assert.match(await advanceNotice.innerText(), /2\s?500/);
+    assert.match(await advanceNotice.innerText(), /следующее начисление/);
+
+    if (process.env.COMPANY_SCREENSHOT_DIR) {
+      await page.screenshot({ path: join(process.env.COMPANY_SCREENSHOT_DIR, "salary-payout-modal-overpayment.png") });
+    }
+
+    // Submit payout -> posts 1C RKO and automatically opens A4 receipt preview
+    await page.locator("#salary-payout-submit").click();
+    const receiptDialog = page.locator("#salary-receipt-dialog");
+    await receiptDialog.waitFor({ state: "visible" });
+    const receiptFrame = page.frameLocator("#salary-receipt-preview-frame");
+    await receiptFrame.locator(".copy").first().waitFor({ state: "visible" });
+    const receiptText = await receiptFrame.locator("body").innerText();
+    assert.match(receiptText, /РКО-000125/);
+    assert.match(receiptText, /Иванов Алексей/);
+    assert.match(receiptText, /Сейф директора/);
+    assert.match(receiptText, /Десять тысяч рублей 00 копеек/);
+    assert.match(receiptText, /2\s?500,00\s?₽/);
+    assert.match(receiptText, /ЭКЗЕМПЛЯР ОРГАНИЗАЦИИ/i);
+    assert.match(receiptText, /ЭКЗЕМПЛЯР СОТРУДНИКА/i);
+    assert.match(receiptText, /личная подпись/i);
+
+    if (process.env.COMPANY_SCREENSHOT_DIR) {
+      await page.screenshot({ path: join(process.env.COMPANY_SCREENSHOT_DIR, "salary-receipt-preview.png") });
+    }
+
+    await page.locator("#salary-receipt-close-btn").click();
+    await receiptDialog.waitFor({ state: "hidden" });
+
+    // Employee modal automatically refreshed -> shows overpayment and Выплаты (1) tab with reprint button
+    const payoutsTab = page.locator('[data-salary-detail-tab="payouts"]');
+    await page.waitForFunction(() => {
+      const btn = document.querySelector('[data-salary-detail-tab="payouts"]');
+      return btn && btn.textContent && btn.textContent.includes("(1)");
+    });
+    assert.match(await page.locator("#salary-dialog-summary").innerText(), /Переплата/);
+    await payoutsTab.click();
+    const payoutRows = page.locator("#salary-detail-payouts-rows tr");
+    await payoutRows.first().waitFor({ state: "visible" });
+    assert.equal(await payoutRows.count(), 1);
+    assert.match(await payoutRows.first().innerText(), /РКО-000125/);
+    assert.match(await payoutRows.first().innerText(), /Сейф директора/);
+    assert.match(await payoutRows.first().innerText(), /10\s?000/);
+
+    if (process.env.COMPANY_SCREENSHOT_DIR) {
+      await page.screenshot({ path: join(process.env.COMPANY_SCREENSHOT_DIR, "salary-modal-payouts-tab.png") });
+    }
+
+    // Reprint receipt directly from Выплаты tab
+    await payoutRows.first().locator(".salary-receipt-row-btn").click();
+    await receiptDialog.waitFor({ state: "visible" });
+    await page.locator("#salary-receipt-close-btn").click();
+    await receiptDialog.waitFor({ state: "hidden" });
+
+    // Close modal & verify main ranking refreshed with "к выдаче 62 000 ₽" status pill (72 000 - 10 000)
     await page.locator("#salary-dialog-close").click();
     await salDialog.waitFor({ state: "hidden" });
+    await page.waitForFunction(() => {
+      const pill = document.querySelector("#salary-ranking-body .salary-payout-status");
+      return Boolean(pill && pill.textContent && pill.textContent.includes("62"));
+    });
 
     // Check desktop & mobile (390px) overflow on Salary
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
