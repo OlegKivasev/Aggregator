@@ -176,6 +176,10 @@ export function buildReceiptFromPayout(payout, employeeSummary, periodFrom, peri
     payModel,
     hourlyRate: Number(employeeSummary?.hourlyRate) || 0,
     monthlySalary: Number(employeeSummary?.monthlySalary) || 0,
+    officialAmount: Number(employeeSummary?.officialAmount) || 0,
+    cashAccruedAmount: employeeSummary?.cashAccruedAmount !== undefined
+      ? Number(employeeSummary.cashAccruedAmount)
+      : Math.max(0, salaryAmount - (Number(employeeSummary?.officialAmount) || 0)),
     workedHours: Number(employeeSummary?.workedHours) || 0,
     workedDaysCount: Number(employeeSummary?.workedDaysCount) || 0,
     periodFrom: periodFrom || payout.periodMonth || "",
@@ -224,6 +228,23 @@ function renderReceiptRowsHtml(r) {
       <tr>
         <td>Начислено за период (60% от выполненных работ; база ${escapeHtml(formatRub(r.worksTotal))})</td>
         <td class="num">${escapeHtml(formatRub(r.salaryAmount))}</td>
+      </tr>
+    `);
+  }
+  if (r.officialAmount > 0) {
+    const cashAccrued = Number.isFinite(r.cashAccruedAmount)
+      ? r.cashAccruedAmount
+      : Math.max(0, Math.round((r.salaryAmount - r.officialAmount) * 100) / 100);
+    rows.push(`
+      <tr>
+        <td>В т.ч. официальная (белая) часть</td>
+        <td class="num">−${escapeHtml(formatRub(r.officialAmount))}</td>
+      </tr>
+    `);
+    rows.push(`
+      <tr class="row-sub">
+        <td>К выдаче наличными (из кассы)</td>
+        <td class="num">${escapeHtml(formatRub(cashAccrued))}</td>
       </tr>
     `);
   }

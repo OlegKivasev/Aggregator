@@ -22,7 +22,7 @@
     <link rel="stylesheet" href="/nomenclature-brand-flow.css?v=flow-scan-3" />
     <link rel="stylesheet" href="/repair-order.css?v=mobile-uikit-12" />
     <link rel="stylesheet" href="/supplier-orders.css?v=dg-supplier-1" />
-    <link rel="stylesheet" href="/personnel.css?v=company-payout-6" />
+    <link rel="stylesheet" href="/personnel.css?v=company-payout-7" />
     <link rel="stylesheet" href="/daily-reports.css?v=daily-reports-3" />
     <link rel="stylesheet" href="/money.css?v=money-3" />
     <link rel="stylesheet" href="/sales-certificates.css?v=certs-1" />
@@ -738,6 +738,13 @@
               <div class="personnel-presets" role="group" aria-label="Быстрый выбор периода зарплаты">
                 <button type="button" class="personnel-preset" data-salary-preset="current-month">Текущий месяц</button>
                 <button type="button" class="personnel-preset" data-salary-preset="prev-month">Прошлый месяц</button>
+                <div class="salary-month-picker" id="salary-month-picker">
+                  <button type="button" class="personnel-preset salary-month-picker__btn" id="salary-month-picker-btn" aria-haspopup="dialog" aria-expanded="false">
+                    <span id="salary-month-picker-label">Месяц</span>
+                    <span class="salary-month-picker__caret" aria-hidden="true">▾</span>
+                  </button>
+                  <div class="salary-month-picker__popover" id="salary-month-picker-popover" role="dialog" aria-label="Выбор месяца" hidden></div>
+                </div>
                 <button type="button" class="personnel-preset" data-salary-preset="quarter">Квартал</button>
                 <button type="button" class="personnel-preset" data-salary-preset="year">Год</button>
               </div>
@@ -776,6 +783,7 @@
               </div>
               <div class="personnel-ledger__sub">
                 <span><span id="salary-total-accrued-label">Начислено</span> <strong id="salary-total-accrued">0 ₽</strong></span>
+                <span id="salary-total-official-wrap" hidden>Белыми <strong id="salary-total-official">0 ₽</strong></span>
                 <span id="salary-total-paid-wrap" hidden>Выдано <strong id="salary-total-paid">0 ₽</strong></span>
                 <span id="salary-total-works-wrap">Всего работы (100%) <strong id="salary-total-works">0 ₽</strong></span>
                 <span id="salary-total-company-wrap">Компании (40%) <strong id="salary-total-company">0 ₽</strong></span>
@@ -894,6 +902,19 @@
               <p class="personnel-dialog__meta" id="salary-dialog-meta"></p>
             </div>
             <div class="salary-dialog__header-actions">
+              <div class="salary-official-wrap" id="salary-official-wrap">
+                <button type="button" class="dg-btn dg-btn--outline salary-official-btn" id="salary-official-edit-btn" aria-haspopup="dialog" aria-expanded="false">+ Белая ЗП</button>
+                <div class="salary-official-popover" id="salary-official-popover" role="dialog" aria-label="Настройка белой зарплаты" hidden>
+                  <label class="salary-official-popover__label" for="salary-official-input">Белая зарплата в месяц, ₽</label>
+                  <input id="salary-official-input" class="dg-input salary-official-popover__input" type="number" step="100" min="0" max="10000000" placeholder="Например: 25000">
+                  <p class="salary-official-popover__hint">Уменьшает остаток к выдаче из кассы, фиксируется отдельно в разбивке.</p>
+                  <div class="salary-official-popover__error" id="salary-official-error" hidden></div>
+                  <div class="salary-official-popover__actions">
+                    <button type="button" class="dg-btn dg-btn--outline" id="salary-official-reset-btn">Сбросить</button>
+                    <button type="button" class="dg-btn dg-btn--primary" id="salary-official-save-btn">Сохранить</button>
+                  </div>
+                </div>
+              </div>
               <button type="button" class="dg-btn dg-btn--primary salary-payout-open-btn" id="salary-payout-open-btn">
                 <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                   <rect x="2.5" y="5" width="15" height="10" rx="2"/>
@@ -921,6 +942,13 @@
               <div class="personnel-presets" role="group" aria-label="Быстрый выбор периода сотрудника">
                 <button type="button" class="personnel-preset" data-salary-detail-preset="current-month">Текущий месяц</button>
                 <button type="button" class="personnel-preset" data-salary-detail-preset="prev-month">Прошлый</button>
+                <div class="salary-month-picker" id="salary-detail-month-picker">
+                  <button type="button" class="personnel-preset salary-month-picker__btn" id="salary-detail-month-picker-btn" aria-haspopup="dialog" aria-expanded="false">
+                    <span id="salary-detail-month-picker-label">Месяц</span>
+                    <span class="salary-month-picker__caret" aria-hidden="true">▾</span>
+                  </button>
+                  <div class="salary-month-picker__popover" id="salary-detail-month-picker-popover" role="dialog" aria-label="Выбор месяца сотрудника" hidden></div>
+                </div>
                 <button type="button" class="personnel-preset" data-salary-detail-preset="quarter">Квартал</button>
                 <button type="button" class="personnel-preset" data-salary-detail-preset="year">Год</button>
               </div>

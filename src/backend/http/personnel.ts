@@ -3,10 +3,15 @@ import type { AuthenticatedUser } from "../auth/user-auth-service.ts";
 import { NomenclatureError } from "../nomenclature/contract.ts";
 import type { NomenclatureService } from "../nomenclature/nomenclature-service.ts";
 import {
+  applyOfficialSalaryOverlay,
+  isSalaryOfficialPath,
   isSalaryPayoutCreatePath,
   parseCreateSalaryPayoutRequest,
   parsePersonnelRequest,
+  parseSalaryOfficialUpdateRequest,
+  type PersonnelRequest,
 } from "../personnel/personnel-contract.ts";
+import type { SalaryOfficialStore } from "../personnel/salary-official-store.ts";
 import { readJsonBody, RequestBodyError } from "./request-body.ts";
 import { serveJson } from "./responses.ts";
 
@@ -18,10 +23,18 @@ export async function servePersonnel(
   recheckAccess: () => boolean,
   reportError: () => void,
   readCurrentUser?: () => AuthenticatedUser | null,
+  officialStore?: SalaryOfficialStore,
 ): Promise<void> {
   response.setHeader("Cache-Control", "no-store");
+  const isOfficialUpdate = isSalaryOfficialPath(url.pathname);
   const isPayoutCreate = isSalaryPayoutCreatePath(url.pathname);
-  if (isPayoutCreate) {
+  if (isOfficialUpdate) {
+    if (request.method !== "PUT") {
+      response.setHeader("Allow", "PUT");
+      serveJson(response, 405, { message: "Метод не поддерживается." });
+      return;
+    }
+  } else if (isPayoutCreate) {
     if (request.method !== "POST") {
       response.setHeader("Allow", "POST");
       serveJson(response, 405, { message: "Метод не поддерживается." });
@@ -37,7 +50,25 @@ export async function servePersonnel(
   const abort = () => controller.abort();
   response.once("close", abort);
   try {
-    let read;
+    if (isOfficialUpdate) {
+      const current = readCurrentUser?.() ?? null;
+      if (current && !current.isAdmin && current.readOnly) {
+        throw new NomenclatureError(403, "forbidden", "В режиме только просмотра настройка белой зарплаты недоступна.");
+      }
+      if (!officialStore) {
+        throw new NomenclatureError(500, "unavailable", "Хранилище настроек белой зарплаты недоступно.");
+      }
+      const body = await readJsonBody(request, 8 * 1024);
+      const { employeeId, monthlyAmount } = parseSalaryOfficialUpdateRequest(url.pathname, body);
+      if (!recheckAccess()) {
+        throw new NomenclatureError(403, "forbidden", "Нет доступа к разделу «Компания».");
+      }
+      const saved = officialStore.set(employeeId, monthlyAmount);
+      serveJson(response, 200, { employeeId, officialMonthly: saved });
+      return;
+    }
+
+    let read: PersonnelRequest;
     if (isPayoutCreate) {
       const current = readCurrentUser?.() ?? null;
       if (current && !current.isAdmin && current.readOnly) {
@@ -50,12 +81,26 @@ export async function servePersonnel(
     } else {
       read = parsePersonnelRequest(url.pathname, url.searchParams);
     }
+
+    const officialMap = officialStore ? officialStore.getAll() : {};
+    const hasOfficial = Object.keys(officialMap).length > 0;
+    if (
+      hasOfficial
+      && (read.view === "salaryRanking"
+        || read.view === "salaryDetails"
+        || read.view === "salaryPayoutContext"
+        || read.view === "createSalaryPayout")
+    ) {
+      read = { ...read, officialSalaries: officialMap };
+    }
+
     const started = performance.now();
-    const result = await service.loadPersonnel(read, controller.signal);
+    const rawResult = await service.loadPersonnel(read, controller.signal);
     if (response.destroyed) return;
     if (!recheckAccess()) {
       throw new NomenclatureError(403, "forbidden", "Нет доступа к разделу «Компания».");
     }
+    const result = hasOfficial ? applyOfficialSalaryOverlay(rawResult, officialMap) : rawResult;
     response.setHeader(
       "Server-Timing",
       `personnel;dur=${(performance.now() - started).toFixed(1)};desc="${read.view}"`,

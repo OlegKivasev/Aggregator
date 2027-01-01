@@ -7,9 +7,11 @@ import { test } from "node:test";
 import { createAggregatorServer } from "../src/backend/http/create-server.ts";
 import { UserAuthService } from "../src/backend/auth/user-auth-service.ts";
 import {
+  applyOfficialSalaryOverlay,
   parseCreateSalaryPayoutRequest,
   parsePersonnelRequest,
   parsePersonnelResult,
+  parseSalaryOfficialUpdateRequest,
   validatePersonnelResponse,
 } from "../src/backend/personnel/personnel-contract.ts";
 import {
@@ -826,6 +828,88 @@ test("personnel contracts validate requests, versions, and 1C responses strictly
   });
   validatePersonnelResponse(multiPayoutReq, multiPayoutRes);
   assert.throws(() => validatePersonnelResponse({ ...multiPayoutReq, amount: 5000 }, multiPayoutRes));
+
+  // Official ("white") salary contract & overlay math (e.g. 41700 accrued, 25000 white, 17000 paid -> -300 advance; 2700 accrued -> 0 cash)
+  assert.deepEqual(
+    parseSalaryOfficialUpdateRequest(`/api/personnel/salary/employees/${shopEmpId}/official`, { monthlyAmount: 25000 }),
+    { employeeId: shopEmpId, monthlyAmount: 25000 },
+  );
+  assert.throws(() => parseSalaryOfficialUpdateRequest(`/api/personnel/salary/employees/${shopEmpId}/official`, { monthlyAmount: -100 }));
+
+  const overlaid = applyOfficialSalaryOverlay(
+    {
+      view: "salaryRanking",
+      from: "2026-12-01",
+      to: "2026-12-31",
+      clientType: "all",
+      summary: {
+        employeesCount: 2,
+        activeEmployeesCount: 2,
+        liveClients: 0,
+        workOrdersCount: 0,
+        worksCount: 0,
+        worksTotal: 0,
+        salaryAmount: 98518.8,
+        companyAmount: 0,
+        salaryPercent: 60,
+        companyPercent: 40,
+        paidAmount: 17000,
+        availableAmount: 81518.8,
+        overpaymentAmount: 0,
+      },
+      employees: [
+        {
+          id: shopEmpId,
+          name: "Слепышева Елена Сергеевна",
+          category: "shop",
+          payModel: "hourly",
+          hireDate: "2026-09-01",
+          beforeHire: false,
+          rank: 1,
+          liveClients: 0,
+          workOrdersCount: 0,
+          worksCount: 0,
+          worksTotal: 0,
+          salaryAmount: 41700,
+          companyAmount: 0,
+          salaryPercent: 0,
+          companyPercent: 0,
+          paidAmount: 17000,
+          availableAmount: 24700,
+          overpaymentAmount: 0,
+        },
+        {
+          id: empId,
+          name: "Слепышев Алексей",
+          category: "mechanic",
+          payModel: "percent",
+          hireDate: "2027-01-01",
+          beforeHire: true,
+          rank: 2,
+          liveClients: 6,
+          workOrdersCount: 19,
+          worksCount: 20,
+          worksTotal: 94698,
+          salaryAmount: 56818.8,
+          companyAmount: 37879.2,
+          salaryPercent: 60,
+          companyPercent: 40,
+          paidAmount: 0,
+          availableAmount: 0,
+          overpaymentAmount: 0,
+        },
+      ],
+    },
+    { [shopEmpId]: 25000 },
+  );
+  assert.equal(overlaid.view, "salaryRanking");
+  assert.equal(overlaid.employees[0].officialMonthly, 25000);
+  assert.equal(overlaid.employees[0].officialAmount, 25000);
+  assert.equal(overlaid.employees[0].cashAccruedAmount, 16700);
+  assert.equal(overlaid.employees[0].availableAmount, 0);
+  assert.equal(overlaid.employees[0].overpaymentAmount, 300);
+  assert.equal(overlaid.summary.availableAmount, 0);
+  assert.equal(overlaid.summary.officialAmount, 25000);
 });
 
 test("salary receipt formatting: amountToWordsRu declensions, month labels, and HTML escaping", () => {

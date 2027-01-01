@@ -8,7 +8,31 @@ import {
   buildReceiptFromPayout,
   formatMonthLabelRu,
   openSalaryReceiptPreview,
-} from "./salary-receipt-print.js?v=company-payout-6";
+} from "./salary-receipt-print.js?v=company-payout-7";
+
+const MONTH_NAMES_FULL_RU = [
+  "Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
+  "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь",
+];
+
+function monthRangeOf(year, monthIndex) {
+  const from = new Date(year, monthIndex, 1);
+  const to = new Date(year, monthIndex + 1, 0);
+  return { from: formatDateInput(from), to: formatDateInput(to) };
+}
+
+function detectExactMonthRange(fromIso, toIso) {
+  if (!fromIso || !toIso || fromIso.length < 10 || toIso.length < 10) return null;
+  if (fromIso.slice(0, 7) !== toIso.slice(0, 7)) return null;
+  const year = Number(fromIso.slice(0, 4));
+  const monthIdx = Number(fromIso.slice(5, 7)) - 1;
+  if (!Number.isInteger(year) || monthIdx < 0 || monthIdx > 11) return null;
+  const expected = monthRangeOf(year, monthIdx);
+  if (expected.from === fromIso && expected.to === toIso) {
+    return { year, monthIndex: monthIdx };
+  }
+  return null;
+}
 
 const endpoint = "/api/personnel/salary";
 
@@ -314,6 +338,9 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
   const dateFromInput = byId("salary-date-from");
   const dateToInput = byId("salary-date-to");
   const presetButtons = [...section.querySelectorAll("[data-salary-preset]")];
+  const monthPickerBtn = byId("salary-month-picker-btn");
+  const monthPickerLabel = byId("salary-month-picker-label");
+  const monthPickerPopover = byId("salary-month-picker-popover");
   const viewTabButtons = [...section.querySelectorAll("[data-salary-view]")];
   const categoryGroup = byId("salary-category-group");
   const categoryButtons = [...section.querySelectorAll("[data-salary-category]")];
@@ -325,6 +352,8 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
   const ledgerPercent = byId("salary-total-percent");
   const ledgerAccruedLabel = byId("salary-total-accrued-label");
   const ledgerAccrued = byId("salary-total-accrued");
+  const ledgerOfficialWrap = byId("salary-total-official-wrap");
+  const ledgerOfficial = byId("salary-total-official");
   const ledgerWorksWrap = byId("salary-total-works-wrap");
   const ledgerWorksTotal = byId("salary-total-works");
   const ledgerCompanyWrap = byId("salary-total-company-wrap");
@@ -371,6 +400,9 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
   const dialogDateFrom = byId("salary-detail-date-from");
   const dialogDateTo = byId("salary-detail-date-to");
   const dialogPresetButtons = [...dialog.querySelectorAll("[data-salary-detail-preset]")];
+  const dialogMonthPickerBtn = byId("salary-detail-month-picker-btn");
+  const dialogMonthPickerLabel = byId("salary-detail-month-picker-label");
+  const dialogMonthPickerPopover = byId("salary-detail-month-picker-popover");
   const dialogClientTypeGroup = byId("salary-detail-client-type-group");
   const dialogClientTypeButtons = [...dialog.querySelectorAll("[data-salary-detail-client-type]")];
   const dialogRefresh = byId("salary-detail-refresh");
@@ -390,6 +422,13 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
   const dialogPayoutsRows = byId("salary-detail-payouts-rows");
   const dialogFooter = byId("salary-dialog-footer");
   const payoutOpenBtn = byId("salary-payout-open-btn");
+  const officialWrap = byId("salary-official-wrap");
+  const officialEditBtn = byId("salary-official-edit-btn");
+  const officialPopover = byId("salary-official-popover");
+  const officialInput = byId("salary-official-input");
+  const officialError = byId("salary-official-error");
+  const officialSaveBtn = byId("salary-official-save-btn");
+  const officialResetBtn = byId("salary-official-reset-btn");
 
   // Payout modal (supports multi-cash-desk split in one window)
   const payoutDialog = byId("salary-payout-dialog");
@@ -453,6 +492,137 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
     return currentMonthRange();
   }
 
+  function setupMonthPicker({ btn, labelEl, popoverEl, getFrom, getTo, isPresetMatched, onPick }) {
+    if (!btn || !labelEl || !popoverEl) {
+      return { sync() {}, close() {} };
+    }
+    let viewYear = new Date().getFullYear();
+
+    function close() {
+      popoverEl.hidden = true;
+      btn.setAttribute("aria-expanded", "false");
+    }
+
+    function render() {
+      popoverEl.replaceChildren();
+      const now = new Date();
+      const curY = now.getFullYear();
+      const curM = now.getMonth();
+      const exact = detectExactMonthRange(getFrom(), getTo());
+
+      const head = el("div", "salary-month-picker__head");
+      const prevBtn = el("button", "salary-month-picker__nav", "‹");
+      prevBtn.type = "button";
+      prevBtn.setAttribute("aria-label", "Предыдущий год");
+      prevBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        viewYear -= 1;
+        render();
+      });
+      const yearLabel = el("span", "salary-month-picker__year", String(viewYear));
+      const nextBtn = el("button", "salary-month-picker__nav", "›");
+      nextBtn.type = "button";
+      nextBtn.setAttribute("aria-label", "Следующий год");
+      nextBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        viewYear += 1;
+        render();
+      });
+      head.append(prevBtn, yearLabel, nextBtn);
+
+      const grid = el("div", "salary-month-picker__grid");
+      MONTH_NAMES_FULL_RU.forEach((mName, mIdx) => {
+        const cell = el("button", "salary-month-picker__cell", mName);
+        cell.type = "button";
+        cell.dataset.monthYear = String(viewYear);
+        cell.dataset.monthIndex = String(mIdx);
+        if (exact && exact.year === viewYear && exact.monthIndex === mIdx) {
+          cell.classList.add("is-selected");
+        }
+        if (viewYear === curY && mIdx === curM) {
+          cell.classList.add("is-current");
+        }
+        cell.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const range = monthRangeOf(viewYear, mIdx);
+          close();
+          onPick(range);
+        });
+        grid.append(cell);
+      });
+
+      popoverEl.append(head, grid);
+    }
+
+    function sync() {
+      const exact = detectExactMonthRange(getFrom(), getTo());
+      const matchedOtherPreset = isPresetMatched();
+      if (exact && !matchedOtherPreset) {
+        btn.classList.add("is-active");
+        labelEl.textContent = `${MONTH_NAMES_FULL_RU[exact.monthIndex]} ${exact.year}`;
+      } else {
+        btn.classList.remove("is-active");
+        labelEl.textContent = "Месяц";
+      }
+    }
+
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const willOpen = popoverEl.hidden;
+      if (willOpen) {
+        const exact = detectExactMonthRange(getFrom(), getTo());
+        const fromVal = getFrom();
+        viewYear = exact ? exact.year : (fromVal && /^\d{4}/.test(fromVal) ? Number(fromVal.slice(0, 4)) : new Date().getFullYear());
+        render();
+        popoverEl.hidden = false;
+        btn.setAttribute("aria-expanded", "true");
+      } else {
+        close();
+      }
+    });
+
+    popoverEl.addEventListener("click", (e) => e.stopPropagation());
+    document.addEventListener("click", (e) => {
+      if (!popoverEl.hidden && !popoverEl.contains(e.target) && !btn.contains(e.target)) {
+        close();
+      }
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !popoverEl.hidden) close();
+    });
+
+    return { sync, close };
+  }
+
+  const mainMonthPicker = setupMonthPicker({
+    btn: monthPickerBtn,
+    labelEl: monthPickerLabel,
+    popoverEl: monthPickerPopover,
+    getFrom: () => dateFromInput.value,
+    getTo: () => dateToInput.value,
+    isPresetMatched: () => presetButtons.some((b) => b.classList.contains("is-active")),
+    onPick: (range) => {
+      dateFromInput.value = range.from;
+      dateToInput.value = range.to;
+      if (salaryView === "history") void loadPayoutHistory(true);
+      else void loadRanking();
+    },
+  });
+
+  const detailMonthPicker = setupMonthPicker({
+    btn: dialogMonthPickerBtn,
+    labelEl: dialogMonthPickerLabel,
+    popoverEl: dialogMonthPickerPopover,
+    getFrom: () => dialogDateFrom.value,
+    getTo: () => dialogDateTo.value,
+    isPresetMatched: () => dialogPresetButtons.some((b) => b.classList.contains("is-active")),
+    onPick: (range) => {
+      dialogDateFrom.value = range.from;
+      dialogDateTo.value = range.to;
+      void loadEmployeeDetails(false);
+    },
+  });
+
   function syncPresetState() {
     const from = dateFromInput.value;
     const to = dateToInput.value;
@@ -460,6 +630,7 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
       const range = presetRange(button.dataset.salaryPreset);
       button.classList.toggle("is-active", Boolean(range && range.from === from && range.to === to));
     }
+    mainMonthPicker.sync();
   }
 
   function hidePopover() {
@@ -507,17 +678,28 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
       );
       addRow(`Идёт компании (${employee.companyPercent}%)`, formatMoney(employee.companyAmount));
     }
-    if ((employee.previousOverpayment || 0) > 0) {
+    if ((employee.officialMonthly || 0) > 0 && !employee.beforeHire) {
+      const offAmt = Number(employee.officialAmount) || 0;
+      const cashAmt = employee.cashAccruedAmount !== undefined
+        ? Number(employee.cashAccruedAmount)
+        : Math.max(0, roundMoney2((employee.salaryAmount || 0) - offAmt));
+      addRow("В т.ч. белая часть", formatMoney(offAmt));
+      addRow("К выдаче из кассы (сверх белой)", formatMoney(cashAmt));
+    }
+    if ((employee.previousOverpayment || 0) > 0 && !employee.beforeHire) {
       addRow("Переплата с прошлых периодов", `−${formatMoney(employee.previousOverpayment)}`);
     }
     if ((employee.paidAmount || 0) > 0) {
-      addRow("Выдано за период", formatMoney(employee.paidAmount));
+      addRow("Выдано из кассы за период", formatMoney(employee.paidAmount));
     }
-    if ((employee.paidAmount || 0) > 0 || (employee.previousOverpayment || 0) > 0 || (employee.overpaymentAmount || 0) > 0) {
+    if (employee.beforeHire) {
+      const hireLabel = employee.hireDate ? `с ${formatDisplayDate(employee.hireDate)}` : "";
+      addRow("Статус", `До трудоустройства${hireLabel ? ` (${hireLabel})` : ""} — к выплате не требуется`);
+    } else if ((employee.paidAmount || 0) > 0 || (employee.previousOverpayment || 0) > 0 || (employee.overpaymentAmount || 0) > 0 || (employee.officialMonthly || 0) > 0) {
       if ((employee.overpaymentAmount || 0) > 0) {
         addRow("Переплата (на след. период)", `−${formatMoney(employee.overpaymentAmount)}`, "personnel-profit-popover__row--loss");
       } else {
-        addRow("Доступно к выдаче", formatMoney(employee.availableAmount ?? employee.salaryAmount));
+        addRow("Доступно к выдаче (касса)", formatMoney(employee.availableAmount ?? employee.salaryAmount));
       }
     }
     if (payModel === "percent") {
@@ -601,6 +783,7 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
 
   function employeeSortValue(emp, key) {
     if (key === "availableAmount") {
+      if (emp.beforeHire) return -1e12 + (emp.salaryAmount || 0);
       if ((emp.overpaymentAmount || 0) > 0) return -(emp.overpaymentAmount || 0);
       return emp.availableAmount ?? emp.salaryAmount ?? 0;
     }
@@ -656,6 +839,8 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
     let worksTotal = 0;
     let salaryAmount = 0;
     let companyAmount = 0;
+    let officialAmount = 0;
+    let cashAccruedAmount = 0;
     let previousOverpayment = 0;
     let paidAmount = 0;
     let availableAmount = 0;
@@ -669,13 +854,16 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
     let activeEmployeesCount = 0;
 
     for (const e of employees) {
+      const isBeforeHire = Boolean(e.beforeHire);
       worksTotal += Number(e.worksTotal) || 0;
       salaryAmount += Number(e.salaryAmount) || 0;
       companyAmount += Number(e.companyAmount) || 0;
-      previousOverpayment += Number(e.previousOverpayment) || 0;
+      officialAmount += isBeforeHire ? 0 : (Number(e.officialAmount) || 0);
+      cashAccruedAmount += isBeforeHire ? 0 : (Number(e.cashAccruedAmount ?? e.salaryAmount) || 0);
+      previousOverpayment += isBeforeHire ? 0 : (Number(e.previousOverpayment) || 0);
       paidAmount += Number(e.paidAmount) || 0;
-      availableAmount += Number(e.availableAmount ?? e.salaryAmount) || 0;
-      overpaymentAmount += Number(e.overpaymentAmount) || 0;
+      availableAmount += isBeforeHire ? 0 : (Number(e.availableAmount ?? e.salaryAmount) || 0);
+      overpaymentAmount += isBeforeHire ? 0 : (Number(e.overpaymentAmount) || 0);
       workOrdersCount += Number(e.workOrdersCount) || 0;
       worksCount += Number(e.worksCount) || 0;
       liveClientsSum += Number(e.liveClients) || 0;
@@ -696,6 +884,8 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
       worksTotal: roundMoney2(worksTotal),
       salaryAmount: roundMoney2(salaryAmount),
       companyAmount: roundMoney2(companyAmount),
+      officialAmount: roundMoney2(officialAmount),
+      cashAccruedAmount: roundMoney2(cashAccruedAmount),
       salaryPercent: base.salaryPercent ?? 60,
       companyPercent: base.companyPercent ?? 40,
       previousOverpayment: roundMoney2(previousOverpayment),
@@ -713,6 +903,7 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
     const totalAvailable = summary.availableAmount ?? summary.salaryAmount;
     const totalPaid = summary.paidAmount || 0;
     const totalOverpayment = summary.overpaymentAmount || 0;
+    const totalOfficial = summary.officialAmount || 0;
     ledgerSalary.textContent = totalOverpayment > 0 && totalAvailable <= 0
       ? `−${formatMoney(totalOverpayment)}`
       : formatMoney(totalAvailable);
@@ -735,6 +926,12 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
 
     if (ledgerAccruedLabel) ledgerAccruedLabel.textContent = "Начислено";
     if (ledgerAccrued) ledgerAccrued.textContent = formatMoney(summary.salaryAmount);
+    if (ledgerOfficialWrap && ledgerOfficial) {
+      ledgerOfficialWrap.hidden = !(totalOfficial > 0);
+      if (totalOfficial > 0) {
+        ledgerOfficial.textContent = formatMoney(totalOfficial);
+      }
+    }
 
     const showWorksCompany = isMechOnly || (salaryCategory === "all" && summary.worksTotal > 0);
     if (ledgerWorksWrap) ledgerWorksWrap.hidden = !showWorksCompany;
@@ -845,28 +1042,47 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
 
     list.forEach((employee) => {
       const payModel = getEmployeePayModel(employee);
+      const isBeforeHire = Boolean(employee.beforeHire);
+      const officialMonthly = Number(employee.officialMonthly) || 0;
+      const officialAmount = Number(employee.officialAmount) || 0;
+      const cashAccrued = employee.cashAccruedAmount !== undefined
+        ? Number(employee.cashAccruedAmount)
+        : Math.max(0, roundMoney2((employee.salaryAmount || 0) - officialAmount));
       const paidAmt = employee.paidAmount || 0;
-      const prevOver = employee.previousOverpayment || 0;
-      const availAmt = employee.availableAmount ?? employee.salaryAmount;
-      const overAmt = employee.overpaymentAmount || 0;
+      const prevOver = isBeforeHire ? 0 : (employee.previousOverpayment || 0);
+      const availAmt = isBeforeHire ? 0 : (employee.availableAmount ?? employee.salaryAmount);
+      const overAmt = isBeforeHire ? 0 : (employee.overpaymentAmount || 0);
       const isZeroAll = employee.salaryAmount === 0 && paidAmt === 0 && prevOver === 0;
       const tr = document.createElement("tr");
       tr.tabIndex = 0;
       tr.dataset.employeeId = employee.id;
       tr.dataset.employeeCategory = getEmployeeCategory(employee);
       tr.dataset.employeePayModel = payModel;
-      if (isZeroAll) tr.classList.add("salary-row--zero");
+      if (isBeforeHire) tr.classList.add("salary-row--before-hire");
+      else if (isZeroAll) tr.classList.add("salary-row--zero");
       tr.setAttribute(
         "aria-label",
-        `${employee.name}: выдано ${formatMoney(paidAmt)}, к выдаче ${overAmt > 0 ? `переплата ${formatMoney(overAmt)}` : formatMoney(availAmt)}. Нажмите, чтобы открыть карточку зарплаты.`,
+        isBeforeHire
+          ? `${employee.name}: статистика до официального трудоустройства (${formatMoney(employee.salaryAmount)}). Нажмите, чтобы открыть карточку.`
+          : `${employee.name}: выдано ${formatMoney(paidAmt)}, к выдаче ${overAmt > 0 ? `переплата ${formatMoney(overAmt)}` : formatMoney(availAmt)}. Нажмите, чтобы открыть карточку зарплаты.`,
       );
 
-      // Employee Name + category/rate pill when multiple categories exist
+      // Employee Name + category/rate pill + optional official / beforeHire pills
       const empTd = el("td", "personnel-employee-cell");
       empTd.append(el("span", "personnel-employee-name", employee.name));
+      const pillsWrap = el("div", "salary-emp-pills");
       if (hasNonMechanics) {
         const pill = employeeMetaPill(employee);
-        empTd.append(el("span", `salary-emp-meta-pill ${pill.cls}`, pill.text));
+        pillsWrap.append(el("span", `salary-emp-meta-pill ${pill.cls}`, pill.text));
+      }
+      if (isBeforeHire) {
+        const hireTxt = employee.hireDate ? `принят с ${formatDisplayDate(employee.hireDate)}` : "до приёма";
+        pillsWrap.append(el("span", "salary-emp-meta-pill salary-emp-meta-pill--before-hire", hireTxt));
+      } else if (officialMonthly > 0) {
+        pillsWrap.append(el("span", "salary-emp-meta-pill salary-emp-meta-pill--official", `белая ${formatMoney(officialMonthly)}`));
+      }
+      if (pillsWrap.childNodes.length) {
+        empTd.append(pillsWrap);
       }
 
       // Col 2: Live Clients (mechanic) | Worked Days (shop) | Position (management)
@@ -936,44 +1152,76 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
         `К выдаче ${overAmt > 0 ? `переплата ${formatMoney(overAmt)}` : formatMoney(availAmt)}. Начислено ${formatMoney(employee.salaryAmount)}, выдано ${formatMoney(paidAmt)}.`,
       );
       const mainRow = el("span", "personnel-profit-main");
-      const isFullyPaid = overAmt === 0 && availAmt <= 0.004 && (paidAmt > 0 || prevOver > 0);
-      const displayMainText = overAmt > 0
-        ? `−${formatMoney(overAmt)}`
-        : formatMoney(availAmt);
+      const isFullyPaid = !isBeforeHire && overAmt === 0 && availAmt <= 0.004 && (paidAmt > 0 || prevOver > 0 || (officialMonthly > 0 && officialAmount > 0 && cashAccrued <= 0.004));
+      const displayMainText = isBeforeHire
+        ? formatMoney(employee.salaryAmount)
+        : overAmt > 0
+          ? `−${formatMoney(overAmt)}`
+          : formatMoney(availAmt);
       const amountClass = "personnel-profit-amount"
-        + (overAmt > 0
-          ? " personnel-profit-amount--loss"
-          : (availAmt <= 0.004 ? " salary-amount--zero" : ""));
+        + (isBeforeHire
+          ? " salary-amount--zero"
+          : overAmt > 0
+            ? " personnel-profit-amount--loss"
+            : (availAmt <= 0.004 ? " salary-amount--zero" : ""));
       const amountNode = el("span", amountClass, displayMainText);
-      const suffixText = overAmt > 0
-        ? "аванс"
-        : isFullyPaid
-          ? "выдано"
-          : payModel === "hourly"
-            ? `${formatHours(employee.workedHours || 0)} ч`
-            : payModel === "fixed"
-              ? "оклад"
-              : `${employee.salaryPercent}%`;
+      const suffixText = isBeforeHire
+        ? "до приёма"
+        : overAmt > 0
+          ? "аванс"
+          : isFullyPaid
+            ? (paidAmt > 0 ? "выдано" : "белыми")
+            : payModel === "hourly"
+              ? `${formatHours(employee.workedHours || 0)} ч`
+              : payModel === "fixed"
+                ? "оклад"
+                : `${employee.salaryPercent}%`;
       const pctNode = el(
         "span",
-        "personnel-profit-margin" + (overAmt > 0 ? " salary-margin--advance" : isFullyPaid ? " salary-margin--paid" : ""),
+        "personnel-profit-margin"
+          + (isBeforeHire
+            ? " salary-margin--before-hire"
+            : overAmt > 0
+              ? " salary-margin--advance"
+              : isFullyPaid
+                ? " salary-margin--paid"
+                : ""),
         suffixText,
       );
       mainRow.append(amountNode, pctNode);
 
       const track = el("span", "personnel-share-track");
       track.setAttribute("aria-hidden", "true");
-      const fill = el("span", "personnel-share-fill" + (overAmt > 0 ? " personnel-share-fill--loss" : ""));
-      const share = overAmt > 0
-        ? Math.max(8, Math.min(100, Math.round((overAmt / maxPositiveScale) * 100)))
-        : availAmt > 0.004
-          ? Math.max(4, Math.min(100, Math.round((availAmt / maxPositiveScale) * 100)))
-          : 0;
+      const fill = el(
+        "span",
+        "personnel-share-fill"
+          + (isBeforeHire
+            ? " personnel-share-fill--muted"
+            : overAmt > 0
+              ? " personnel-share-fill--loss"
+              : ""),
+      );
+      const share = isBeforeHire
+        ? (employee.salaryAmount > 0.004 ? Math.max(4, Math.min(100, Math.round((employee.salaryAmount / maxPositiveScale) * 100))) : 0)
+        : overAmt > 0
+          ? Math.max(8, Math.min(100, Math.round((overAmt / maxPositiveScale) * 100)))
+          : availAmt > 0.004
+            ? Math.max(4, Math.min(100, Math.round((availAmt / maxPositiveScale) * 100)))
+            : 0;
       fill.style.width = `${share}%`;
       track.append(fill);
 
       trigger.append(mainRow, track);
-      if (paidAmt > 0 || prevOver > 0 || overAmt > 0) {
+      if (isBeforeHire) {
+        trigger.append(el("span", "salary-accrued-note", "статистика · не к выплате"));
+      } else if (officialMonthly > 0) {
+        const officialNote = officialAmount > 0 && cashAccrued > 0.004
+          ? `белыми ${formatMoney(officialAmount)} + касса ${formatMoney(cashAccrued)}`
+          : officialAmount > 0
+            ? `белыми ${formatMoney(officialAmount)} (до ${formatMoney(officialMonthly)})`
+            : `белыми до ${formatMoney(officialMonthly)}`;
+        trigger.append(el("span", "salary-accrued-note", officialNote));
+      } else if (paidAmt > 0 || prevOver > 0 || overAmt > 0) {
         trigger.append(el("span", "salary-accrued-note", `из ${formatMoney(employee.salaryAmount)}`));
       }
       trigger.addEventListener("mouseenter", () => showPopover(trigger, employee));
@@ -1066,25 +1314,68 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
     return Boolean(user && !user.isAdmin && user.readOnly);
   }
 
+  function syncOfficialButton(employee) {
+    if (!officialWrap || !officialEditBtn) return;
+    const ro = isReadOnlySession();
+    officialWrap.hidden = ro;
+    if (ro) return;
+    const officialMonthly = Number(employee?.officialMonthly) || 0;
+    if (officialMonthly > 0) {
+      officialEditBtn.textContent = `Белая: ${formatMoney(officialMonthly)} ✎`;
+      officialEditBtn.classList.add("has-value");
+    } else {
+      officialEditBtn.textContent = "+ Белая ЗП";
+      officialEditBtn.classList.remove("has-value");
+    }
+  }
+
+  function closeOfficialPopover() {
+    if (!officialPopover || !officialEditBtn) return;
+    officialPopover.hidden = true;
+    officialEditBtn.setAttribute("aria-expanded", "false");
+    if (officialError) {
+      officialError.hidden = true;
+      officialError.textContent = "";
+    }
+  }
+
   function renderDetailSummary(employee) {
     dialogSummary.replaceChildren();
     const payModel = getEmployeePayModel(employee);
-    const avail = employee.availableAmount ?? employee.salaryAmount ?? 0;
-    const over = employee.overpaymentAmount || 0;
-    const prevOver = employee.previousOverpayment || 0;
+    const isBeforeHire = Boolean(employee.beforeHire);
+    const officialMonthly = Number(employee.officialMonthly) || 0;
+    const officialAmount = Number(employee.officialAmount) || 0;
+    const cashAccrued = employee.cashAccruedAmount !== undefined
+      ? Number(employee.cashAccruedAmount)
+      : Math.max(0, roundMoney2((employee.salaryAmount || 0) - officialAmount));
+    const avail = isBeforeHire ? 0 : (employee.availableAmount ?? employee.salaryAmount ?? 0);
+    const over = isBeforeHire ? 0 : (employee.overpaymentAmount || 0);
+    const prevOver = isBeforeHire ? 0 : (employee.previousOverpayment || 0);
     const paid = employee.paidAmount || 0;
 
-    const firstStat = over > 0
+    const firstStat = isBeforeHire
       ? {
-          label: "Переплата (на след. начисление)",
-          value: `−${formatMoney(over)}`,
-          cls: "is-loss",
+          label: employee.hireDate
+            ? `До приёма (с ${formatDisplayDate(employee.hireDate)})`
+            : "До официального приёма",
+          value: "Не к выплате",
+          cls: "",
         }
-      : {
-          label: prevOver > 0 ? `Доступно (учтён аванс −${formatMoney(prevOver)})` : "Доступно к выдаче",
-          value: formatMoney(avail),
-          cls: avail > 0 ? "is-profit" : "",
-        };
+      : over > 0
+        ? {
+            label: "Переплата (на след. начисление)",
+            value: `−${formatMoney(over)}`,
+            cls: "is-loss",
+          }
+        : {
+            label: prevOver > 0
+              ? `Доступно (учтён аванс −${formatMoney(prevOver)})`
+              : officialMonthly > 0
+                ? "Доступно к выдаче (касса)"
+                : "Доступно к выдаче",
+            value: formatMoney(avail),
+            cls: avail > 0 ? "is-profit" : "",
+          };
 
     let stats;
     if (payModel === "hourly") {
@@ -1095,11 +1386,13 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
         firstStat,
         {
           label: `Начислено (${formatHours(hours)} ч × ${rate > 0 ? formatMoney(rate) : "—"}/ч)`,
-          value: formatMoney(employee.salaryAmount),
+          value: officialMonthly > 0 && !isBeforeHire
+            ? `${formatMoney(employee.salaryAmount)} · белыми ${formatMoney(officialAmount)} + касса ${formatMoney(cashAccrued)}`
+            : formatMoney(employee.salaryAmount),
           cls: "",
         },
         {
-          label: "Выдано за период",
+          label: "Выдано из кассы",
           value: formatMoney(paid),
           cls: "",
         },
@@ -1115,11 +1408,13 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
         firstStat,
         {
           label: "Начислено по окладу",
-          value: formatMoney(employee.salaryAmount),
+          value: officialMonthly > 0 && !isBeforeHire
+            ? `${formatMoney(employee.salaryAmount)} · белыми ${formatMoney(officialAmount)} + касса ${formatMoney(cashAccrued)}`
+            : formatMoney(employee.salaryAmount),
           cls: "",
         },
         {
-          label: "Выдано за период",
+          label: "Выдано из кассы",
           value: formatMoney(paid),
           cls: "",
         },
@@ -1134,11 +1429,13 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
         firstStat,
         {
           label: `Начислено (${employee.salaryPercent}%) / работы (100%)`,
-          value: `${formatMoney(employee.salaryAmount)} из ${formatMoney(employee.worksTotal)}`,
+          value: officialMonthly > 0 && !isBeforeHire
+            ? `${formatMoney(employee.salaryAmount)} · белыми ${formatMoney(officialAmount)} + касса ${formatMoney(cashAccrued)}`
+            : `${formatMoney(employee.salaryAmount)} из ${formatMoney(employee.worksTotal)}`,
           cls: "",
         },
         {
-          label: "Выдано за период",
+          label: "Выдано из кассы",
           value: formatMoney(paid),
           cls: "",
         },
@@ -1155,6 +1452,7 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
       box.append(el("span", "", stat.label), el("strong", stat.cls, stat.value));
       dialogSummary.append(box);
     }
+    syncOfficialButton(employee);
     if (payoutOpenBtn) {
       payoutOpenBtn.hidden = isReadOnlySession();
     }
@@ -1203,6 +1501,7 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
       const range = presetRange(button.dataset.salaryDetailPreset);
       button.classList.toggle("is-active", Boolean(range && range.from === from && range.to === to));
     }
+    detailMonthPicker.sync();
     for (const button of dialogClientTypeButtons) {
       button.setAttribute("aria-pressed", String(button.dataset.salaryDetailClientType === detailClientType));
     }
@@ -2362,6 +2661,8 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
     detailController?.abort();
     detailController = null;
     syncDocLoadingOverlay(dialog, false);
+    detailMonthPicker.close();
+    closeOfficialPopover();
     detailData = null;
     detailWorkOrders = [];
     detailClients = [];
@@ -2370,6 +2671,85 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
     detailEmployee = null;
     detailTab = "works";
   });
+
+  // --- Official ("white") salary inline editor ---
+  async function saveOfficialSalary(rawValue) {
+    if (!detailEmployee || isReadOnlySession()) return;
+    const parsed = Number(String(rawValue ?? "0").replace(",", ".").trim() || "0");
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > 10_000_000) {
+      if (officialError) {
+        officialError.textContent = "Укажите сумму от 0 до 10 000 000 ₽.";
+        officialError.hidden = false;
+      }
+      officialInput?.focus();
+      return;
+    }
+    const monthlyAmount = roundMoney2(parsed);
+    if (officialSaveBtn) officialSaveBtn.disabled = true;
+    if (officialResetBtn) officialResetBtn.disabled = true;
+    if (officialError) officialError.hidden = true;
+    try {
+      const response = await fetch(
+        `${endpoint}/employees/${encodeURIComponent(detailEmployee.id)}/official`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ monthlyAmount }),
+        },
+      );
+      const payload = await response.json().catch(() => null);
+      if (!response.ok) {
+        throw new Error(payload?.message || "Не удалось сохранить настройку белой зарплаты.");
+      }
+      detailEmployee = { ...detailEmployee, officialMonthly: payload?.officialMonthly ?? monthlyAmount };
+      syncOfficialButton(detailEmployee);
+      closeOfficialPopover();
+      void loadEmployeeDetails(false);
+      void loadRanking();
+    } catch (error) {
+      if (officialError) {
+        officialError.textContent = error instanceof Error ? error.message : "Ошибка сохранения.";
+        officialError.hidden = false;
+      }
+    } finally {
+      if (officialSaveBtn) officialSaveBtn.disabled = false;
+      if (officialResetBtn) officialResetBtn.disabled = false;
+    }
+  }
+
+  if (officialEditBtn && officialPopover) {
+    officialEditBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (!officialPopover.hidden) {
+        closeOfficialPopover();
+        return;
+      }
+      const curVal = Number(detailData?.employee?.officialMonthly ?? detailEmployee?.officialMonthly) || 0;
+      if (officialInput) officialInput.value = curVal > 0 ? String(curVal) : "";
+      if (officialError) officialError.hidden = true;
+      officialPopover.hidden = false;
+      officialEditBtn.setAttribute("aria-expanded", "true");
+      officialInput?.focus();
+      officialInput?.select();
+    });
+    officialPopover.addEventListener("click", (e) => e.stopPropagation());
+    officialSaveBtn?.addEventListener("click", () => void saveOfficialSalary(officialInput?.value));
+    officialResetBtn?.addEventListener("click", () => void saveOfficialSalary(0));
+    officialInput?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        void saveOfficialSalary(officialInput.value);
+      } else if (e.key === "Escape") {
+        e.stopPropagation();
+        closeOfficialPopover();
+      }
+    });
+    document.addEventListener("click", (e) => {
+      if (!officialPopover.hidden && !officialPopover.contains(e.target) && !officialEditBtn.contains(e.target)) {
+        closeOfficialPopover();
+      }
+    });
+  }
 
   // --- Salary Payout Modal ("Выдать зарплату", supports multiple cash desks in one window) ---
   function setPayoutFeedback(message, tone = "error") {
@@ -2499,6 +2879,13 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
     const rows = [
       { label: accruedLabel, value: formatMoney(b.salaryAmount), cls: "" },
     ];
+    if ((b.officialAmount || 0) > 0) {
+      const cashTarget = b.cashAccruedAmount !== undefined
+        ? b.cashAccruedAmount
+        : Math.max(0, roundMoney2(b.salaryAmount - b.officialAmount));
+      rows.push({ label: "В т.ч. официальная (белая) часть", value: `−${formatMoney(b.officialAmount)}`, cls: "" });
+      rows.push({ label: "К выдаче из кассы (сверх белой)", value: formatMoney(cashTarget), cls: "" });
+    }
     if (b.previousOverpayment > 0) {
       rows.push({ label: "Переплата с прошлых периодов", value: `−${formatMoney(b.previousOverpayment)}`, cls: "is-loss" });
     }

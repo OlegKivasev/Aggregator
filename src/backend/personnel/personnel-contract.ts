@@ -35,9 +35,9 @@ export type PersonnelRequest =
   | { view: "grossProfitRanking"; from: string; to: string; clientType: PersonnelClientType }
   | { view: "grossProfitDetails"; employeeId: string; from: string; to: string; clientType: PersonnelClientType }
   | { view: "employees" }
-  | { view: "salaryRanking"; from: string; to: string; clientType: PersonnelClientType }
-  | { view: "salaryDetails"; employeeId: string; from: string; to: string; clientType: PersonnelClientType }
-  | { view: "salaryPayoutContext"; employeeId: string; from: string; to: string }
+  | { view: "salaryRanking"; from: string; to: string; clientType: PersonnelClientType; officialSalaries?: Record<string, number> }
+  | { view: "salaryDetails"; employeeId: string; from: string; to: string; clientType: PersonnelClientType; officialSalaries?: Record<string, number> }
+  | { view: "salaryPayoutContext"; employeeId: string; from: string; to: string; officialSalaries?: Record<string, number> }
   | { view: "salaryPayoutHistory"; from: string; to: string }
   | { view: "moneyLookups" }
   | {
@@ -86,6 +86,7 @@ export type PersonnelRequest =
       comment: string;
       issuerName: string;
       issuerUserId?: string;
+      officialSalaries?: Record<string, number>;
     }
   | { view: "dailyReportsLookups" }
   | {
@@ -154,6 +155,8 @@ export interface PersonnelSalarySummary {
   companyAmount: number;
   salaryPercent: number;
   companyPercent: number;
+  officialAmount?: number;
+  cashAccruedAmount?: number;
   previousOverpayment?: number;
   paidAmount?: number;
   availableAmount?: number;
@@ -167,8 +170,13 @@ export interface PersonnelSalaryEmployee {
   category?: PersonnelSalaryCategory;
   payModel?: PersonnelSalaryPayModel;
   position?: string;
+  hireDate?: string;
+  beforeHire?: boolean;
   hourlyRate?: number;
   monthlySalary?: number;
+  officialMonthly?: number;
+  officialAmount?: number;
+  cashAccruedAmount?: number;
   workedHours?: number;
   workedDaysCount?: number;
   liveClients: number;
@@ -191,8 +199,13 @@ export interface PersonnelSalaryEmployeeSummary {
   category?: PersonnelSalaryCategory;
   payModel?: PersonnelSalaryPayModel;
   position?: string;
+  hireDate?: string;
+  beforeHire?: boolean;
   hourlyRate?: number;
   monthlySalary?: number;
+  officialMonthly?: number;
+  officialAmount?: number;
+  cashAccruedAmount?: number;
   workedHours?: number;
   workedDaysCount?: number;
   organizationName?: string;
@@ -259,6 +272,9 @@ export interface PersonnelSalaryBalance {
   worksTotal: number;
   salaryAmount: number;
   companyAmount: number;
+  officialMonthly?: number;
+  officialAmount?: number;
+  cashAccruedAmount?: number;
   previousOverpayment: number;
   paidAmount: number;
   availableAmount: number;
@@ -282,6 +298,8 @@ export interface PersonnelSalaryReceipt {
   payModel?: PersonnelSalaryPayModel;
   hourlyRate?: number;
   monthlySalary?: number;
+  officialAmount?: number;
+  cashAccruedAmount?: number;
   workedHours?: number;
   workedDaysCount?: number;
   periodFrom: string;
@@ -640,6 +658,7 @@ const detailsRoute = /^\/api\/personnel\/gross-profit\/employees\/([^/]+)$/;
 const salaryDetailsRoute = /^\/api\/personnel\/salary\/employees\/([^/]+)$/;
 const salaryPayoutContextRoute = /^\/api\/personnel\/salary\/employees\/([^/]+)\/payout-context$/;
 const salaryPayoutCreateRoute = /^\/api\/personnel\/salary\/employees\/([^/]+)\/payout$/;
+const salaryOfficialRoute = /^\/api\/personnel\/salary\/employees\/([^/]+)\/official$/;
 const dailyReportItemRoute = /^\/api\/daily-reports\/([^/]+)$/;
 
 function parseEmployeeId(value: unknown): string {
@@ -1056,6 +1075,30 @@ export function isSalaryPayoutCreatePath(pathname: string): boolean {
   return salaryPayoutCreateRoute.test(pathname);
 }
 
+export function isSalaryOfficialPath(pathname: string): boolean {
+  return salaryOfficialRoute.test(pathname);
+}
+
+export function parseSalaryOfficialUpdateRequest(
+  pathname: string,
+  body: unknown,
+): { employeeId: string; monthlyAmount: number } {
+  const match = salaryOfficialRoute.exec(pathname);
+  if (!match) {
+    throw new NomenclatureError(404, "not_found", "Маршрут настройки белой зарплаты не найден.");
+  }
+  let rawId: string;
+  try {
+    rawId = decodeURIComponent(match[1]);
+  } catch {
+    throw new NomenclatureError(400, "invalid_id", "Некорректный идентификатор сотрудника.");
+  }
+  const employeeId = parseUuid(rawId);
+  const data = objectFields(body, ["monthlyAmount"]);
+  const monthlyAmount = finiteNumber(data.monthlyAmount, "monthlyAmount", 0, 10_000_000);
+  return { employeeId, monthlyAmount: Math.round(monthlyAmount * 100) / 100 };
+}
+
 export function parseCreateSalaryPayoutRequest(
   pathname: string,
   body: unknown,
@@ -1363,6 +1406,7 @@ export function parsePersonnelResult(value: unknown): PersonnelResult {
     const summaryRaw = objectFields(data.summary, [
       "employeesCount", "activeEmployeesCount", "liveClients", "workOrdersCount",
       "worksCount", "worksTotal", "salaryAmount", "companyAmount", "salaryPercent", "companyPercent",
+      "officialAmount", "cashAccruedAmount",
       "previousOverpayment", "paidAmount", "availableAmount", "overpaymentAmount",
     ]);
     const summary: PersonnelSalarySummary = {
@@ -1376,6 +1420,8 @@ export function parsePersonnelResult(value: unknown): PersonnelResult {
       companyAmount: finiteNumber(summaryRaw.companyAmount, "companyAmount"),
       salaryPercent: finiteNumber(summaryRaw.salaryPercent, "salaryPercent", 0, 100),
       companyPercent: finiteNumber(summaryRaw.companyPercent, "companyPercent", 0, 100),
+      ...(summaryRaw.officialAmount !== undefined ? { officialAmount: finiteNumber(summaryRaw.officialAmount, "officialAmount", 0) } : {}),
+      ...(summaryRaw.cashAccruedAmount !== undefined ? { cashAccruedAmount: finiteNumber(summaryRaw.cashAccruedAmount, "cashAccruedAmount", 0) } : {}),
       ...(summaryRaw.previousOverpayment !== undefined ? { previousOverpayment: finiteNumber(summaryRaw.previousOverpayment, "previousOverpayment", 0) } : {}),
       ...(summaryRaw.paidAmount !== undefined ? { paidAmount: finiteNumber(summaryRaw.paidAmount, "paidAmount", 0) } : {}),
       ...(summaryRaw.availableAmount !== undefined ? { availableAmount: finiteNumber(summaryRaw.availableAmount, "availableAmount", 0) } : {}),
@@ -1388,7 +1434,9 @@ export function parsePersonnelResult(value: unknown): PersonnelResult {
     const employees: PersonnelSalaryEmployee[] = data.employees.map((entry) => {
       const row = objectFields(entry, [
         "id", "name", "rank",
-        "category", "payModel", "position", "hourlyRate", "monthlySalary", "workedHours", "workedDaysCount",
+        "category", "payModel", "position", "hireDate", "beforeHire",
+        "hourlyRate", "monthlySalary", "officialMonthly", "officialAmount", "cashAccruedAmount",
+        "workedHours", "workedDaysCount",
         "liveClients", "workOrdersCount", "worksCount",
         "worksTotal", "salaryAmount", "companyAmount", "salaryPercent", "companyPercent",
         "previousOverpayment", "paidAmount", "availableAmount", "overpaymentAmount",
@@ -1400,6 +1448,13 @@ export function parsePersonnelResult(value: unknown): PersonnelResult {
       seenIds.add(id);
       const category = parseOptionalSalaryCategory(row.category);
       const payModel = parseOptionalSalaryPayModel(row.payModel);
+      const hireDate = row.hireDate !== undefined ? cleanString(row.hireDate, "hireDate", 16) : undefined;
+      if (hireDate && !validCalendarDate(hireDate)) {
+        throw new NomenclatureError(400, "invalid_personnel", "Некорректная дата приема сотрудника.");
+      }
+      if (row.beforeHire !== undefined && typeof row.beforeHire !== "boolean") {
+        throw new NomenclatureError(400, "invalid_personnel", "Некорректный флаг beforeHire.");
+      }
       return {
         id,
         name: cleanString(row.name, "name", 250, false),
@@ -1407,8 +1462,13 @@ export function parsePersonnelResult(value: unknown): PersonnelResult {
         ...(category !== undefined ? { category } : {}),
         ...(payModel !== undefined ? { payModel } : {}),
         ...(row.position !== undefined ? { position: cleanString(row.position, "position", 200) } : {}),
+        ...(hireDate !== undefined ? { hireDate } : {}),
+        ...(row.beforeHire !== undefined ? { beforeHire: row.beforeHire } : {}),
         ...(row.hourlyRate !== undefined ? { hourlyRate: finiteNumber(row.hourlyRate, "hourlyRate", 0, 1e9) } : {}),
         ...(row.monthlySalary !== undefined ? { monthlySalary: finiteNumber(row.monthlySalary, "monthlySalary", 0, 1e9) } : {}),
+        ...(row.officialMonthly !== undefined ? { officialMonthly: finiteNumber(row.officialMonthly, "officialMonthly", 0, 1e9) } : {}),
+        ...(row.officialAmount !== undefined ? { officialAmount: finiteNumber(row.officialAmount, "officialAmount", 0, 1e12) } : {}),
+        ...(row.cashAccruedAmount !== undefined ? { cashAccruedAmount: finiteNumber(row.cashAccruedAmount, "cashAccruedAmount", 0, 1e12) } : {}),
         ...(row.workedHours !== undefined ? { workedHours: finiteNumber(row.workedHours, "workedHours", 0, 1e6) } : {}),
         ...(row.workedDaysCount !== undefined ? { workedDaysCount: finiteNumber(row.workedDaysCount, "workedDaysCount", 0, 1e5) } : {}),
         liveClients: finiteNumber(row.liveClients, "liveClients", 0, 1e9),
@@ -1436,7 +1496,9 @@ export function parsePersonnelResult(value: unknown): PersonnelResult {
     const clientType = parseClientType(data.clientType);
     const empRaw = objectFields(data.employee, [
       "id", "name",
-      "category", "payModel", "position", "hourlyRate", "monthlySalary", "workedHours", "workedDaysCount",
+      "category", "payModel", "position", "hireDate", "beforeHire",
+      "hourlyRate", "monthlySalary", "officialMonthly", "officialAmount", "cashAccruedAmount",
+      "workedHours", "workedDaysCount",
       "organizationName", "organizationInn",
       "liveClients", "workOrdersCount", "worksCount",
       "worksTotal", "salaryAmount", "companyAmount", "salaryPercent", "companyPercent",
@@ -1444,14 +1506,26 @@ export function parsePersonnelResult(value: unknown): PersonnelResult {
     ]);
     const empCategory = parseOptionalSalaryCategory(empRaw.category);
     const empPayModel = parseOptionalSalaryPayModel(empRaw.payModel);
+    const empHireDate = empRaw.hireDate !== undefined ? cleanString(empRaw.hireDate, "employee.hireDate", 16) : undefined;
+    if (empHireDate && !validCalendarDate(empHireDate)) {
+      throw new NomenclatureError(400, "invalid_personnel", "Некорректная дата приема сотрудника.");
+    }
+    if (empRaw.beforeHire !== undefined && typeof empRaw.beforeHire !== "boolean") {
+      throw new NomenclatureError(400, "invalid_personnel", "Некорректный флаг beforeHire.");
+    }
     const employee: PersonnelSalaryEmployeeSummary = {
       id: parseUuid(empRaw.id),
       name: cleanString(empRaw.name, "employee.name", 250, false),
       ...(empCategory !== undefined ? { category: empCategory } : {}),
       ...(empPayModel !== undefined ? { payModel: empPayModel } : {}),
       ...(empRaw.position !== undefined ? { position: cleanString(empRaw.position, "employee.position", 200) } : {}),
+      ...(empHireDate !== undefined ? { hireDate: empHireDate } : {}),
+      ...(empRaw.beforeHire !== undefined ? { beforeHire: empRaw.beforeHire } : {}),
       ...(empRaw.hourlyRate !== undefined ? { hourlyRate: finiteNumber(empRaw.hourlyRate, "employee.hourlyRate", 0, 1e9) } : {}),
       ...(empRaw.monthlySalary !== undefined ? { monthlySalary: finiteNumber(empRaw.monthlySalary, "employee.monthlySalary", 0, 1e9) } : {}),
+      ...(empRaw.officialMonthly !== undefined ? { officialMonthly: finiteNumber(empRaw.officialMonthly, "employee.officialMonthly", 0, 1e9) } : {}),
+      ...(empRaw.officialAmount !== undefined ? { officialAmount: finiteNumber(empRaw.officialAmount, "employee.officialAmount", 0, 1e12) } : {}),
+      ...(empRaw.cashAccruedAmount !== undefined ? { cashAccruedAmount: finiteNumber(empRaw.cashAccruedAmount, "employee.cashAccruedAmount", 0, 1e12) } : {}),
       ...(empRaw.workedHours !== undefined ? { workedHours: finiteNumber(empRaw.workedHours, "employee.workedHours", 0, 1e6) } : {}),
       ...(empRaw.workedDaysCount !== undefined ? { workedDaysCount: finiteNumber(empRaw.workedDaysCount, "employee.workedDaysCount", 0, 1e5) } : {}),
       ...(empRaw.organizationName !== undefined ? { organizationName: cleanString(empRaw.organizationName, "employee.organizationName", 300) } : {}),
@@ -1865,7 +1939,7 @@ export function parsePersonnelResult(value: unknown): PersonnelResult {
       "documentNumber", "documentDate", "organizationName", "organizationInn",
       "cashDeskName", "allocations",
       "employeeName", "employeePosition",
-      "payModel", "hourlyRate", "monthlySalary", "workedHours", "workedDaysCount",
+      "payModel", "hourlyRate", "monthlySalary", "officialAmount", "cashAccruedAmount", "workedHours", "workedDaysCount",
       "periodFrom", "periodTo", "periodMonth",
       "worksTotal", "salaryAmount", "companyAmount", "previousOverpayment", "paidBefore",
       "amount", "availableAfter", "overpaymentAfter", "issuerName", "reason", "comment",
@@ -1905,6 +1979,8 @@ export function parsePersonnelResult(value: unknown): PersonnelResult {
       ...(recPayModel !== undefined ? { payModel: recPayModel } : {}),
       ...(recRaw.hourlyRate !== undefined ? { hourlyRate: finiteNumber(recRaw.hourlyRate, "receipt.hourlyRate", 0, 1e9) } : {}),
       ...(recRaw.monthlySalary !== undefined ? { monthlySalary: finiteNumber(recRaw.monthlySalary, "receipt.monthlySalary", 0, 1e9) } : {}),
+      ...(recRaw.officialAmount !== undefined ? { officialAmount: finiteNumber(recRaw.officialAmount, "receipt.officialAmount", 0, 1e12) } : {}),
+      ...(recRaw.cashAccruedAmount !== undefined ? { cashAccruedAmount: finiteNumber(recRaw.cashAccruedAmount, "receipt.cashAccruedAmount", 0, 1e12) } : {}),
       ...(recRaw.workedHours !== undefined ? { workedHours: finiteNumber(recRaw.workedHours, "receipt.workedHours", 0, 1e6) } : {}),
       ...(recRaw.workedDaysCount !== undefined ? { workedDaysCount: finiteNumber(recRaw.workedDaysCount, "receipt.workedDaysCount", 0, 1e5) } : {}),
       periodFrom: recRaw.periodFrom,
@@ -2187,6 +2263,7 @@ function parseOptionalSalaryPayModel(value: unknown): PersonnelSalaryPayModel | 
 function parseSalaryBalance(entry: unknown): PersonnelSalaryBalance {
   const row = objectFields(entry, [
     "worksTotal", "salaryAmount", "companyAmount",
+    "officialMonthly", "officialAmount", "cashAccruedAmount",
     "previousOverpayment", "paidAmount", "availableAmount", "overpaymentAmount",
     "payModel", "hourlyRate", "monthlySalary", "workedHours", "workedDaysCount",
   ]);
@@ -2195,6 +2272,9 @@ function parseSalaryBalance(entry: unknown): PersonnelSalaryBalance {
     worksTotal: finiteNumber(row.worksTotal, "balance.worksTotal"),
     salaryAmount: finiteNumber(row.salaryAmount, "balance.salaryAmount"),
     companyAmount: finiteNumber(row.companyAmount, "balance.companyAmount"),
+    ...(row.officialMonthly !== undefined ? { officialMonthly: finiteNumber(row.officialMonthly, "balance.officialMonthly", 0, 1e9) } : {}),
+    ...(row.officialAmount !== undefined ? { officialAmount: finiteNumber(row.officialAmount, "balance.officialAmount", 0, 1e12) } : {}),
+    ...(row.cashAccruedAmount !== undefined ? { cashAccruedAmount: finiteNumber(row.cashAccruedAmount, "balance.cashAccruedAmount", 0, 1e12) } : {}),
     previousOverpayment: finiteNumber(row.previousOverpayment, "balance.previousOverpayment", 0),
     paidAmount: finiteNumber(row.paidAmount, "balance.paidAmount", 0),
     availableAmount: finiteNumber(row.availableAmount, "balance.availableAmount", 0),
@@ -2205,6 +2285,116 @@ function parseSalaryBalance(entry: unknown): PersonnelSalaryBalance {
     ...(row.workedHours !== undefined ? { workedHours: finiteNumber(row.workedHours, "balance.workedHours", 0, 1e6) } : {}),
     ...(row.workedDaysCount !== undefined ? { workedDaysCount: finiteNumber(row.workedDaysCount, "balance.workedDaysCount", 0, 1e5) } : {}),
   };
+}
+
+function roundMoney2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+function countMonthsInclusive(fromIso: string, toIso: string): number {
+  const fy = Number(fromIso.slice(0, 4));
+  const fm = Number(fromIso.slice(5, 7));
+  const ty = Number(toIso.slice(0, 4));
+  const tm = Number(toIso.slice(5, 7));
+  if (!Number.isInteger(fy) || !Number.isInteger(fm) || !Number.isInteger(ty) || !Number.isInteger(tm)) return 1;
+  return Math.max(1, (ty - fy) * 12 + (tm - fm) + 1);
+}
+
+/**
+ * Fallback official-salary calculation for workers older than v57.
+ * When 1C v57+ already returns `officialMonthly !== undefined`, leaves the 1C calculation intact.
+ */
+export function applyOfficialSalaryOverlay(
+  result: PersonnelResult,
+  officialMap: Record<string, number>,
+): PersonnelResult {
+  const hasAny = Object.keys(officialMap).length > 0;
+  if (!hasAny) return result;
+
+  if (result.view === "salaryRanking") {
+    const months = countMonthsInclusive(result.from, result.to);
+    let touched = false;
+    const employees = result.employees.map((emp) => {
+      if (emp.officialMonthly !== undefined) return emp;
+      const officialMonthly = officialMap[emp.id.toLowerCase()] || 0;
+      if (officialMonthly <= 0) return emp;
+      touched = true;
+      if (emp.beforeHire) {
+        return { ...emp, officialMonthly, officialAmount: 0, cashAccruedAmount: emp.salaryAmount, availableAmount: 0, overpaymentAmount: 0 };
+      }
+      const cap = roundMoney2(officialMonthly * months);
+      const officialAmount = roundMoney2(Math.min(Math.max(0, emp.salaryAmount), cap));
+      const cashAccruedAmount = roundMoney2(Math.max(0, emp.salaryAmount - officialAmount));
+      const net = roundMoney2(cashAccruedAmount - (emp.previousOverpayment || 0) - (emp.paidAmount || 0));
+      return {
+        ...emp,
+        officialMonthly,
+        officialAmount,
+        cashAccruedAmount,
+        availableAmount: net > 0 ? net : 0,
+        overpaymentAmount: net < 0 ? roundMoney2(-net) : 0,
+      };
+    });
+    if (!touched) return result;
+    const summary: PersonnelSalarySummary = {
+      ...result.summary,
+      officialAmount: roundMoney2(employees.reduce((s, e) => s + (e.officialAmount || 0), 0)),
+      cashAccruedAmount: roundMoney2(employees.reduce((s, e) => s + (e.beforeHire ? 0 : (e.cashAccruedAmount ?? e.salaryAmount)), 0)),
+      availableAmount: roundMoney2(employees.reduce((s, e) => s + (e.beforeHire ? 0 : (e.availableAmount ?? e.salaryAmount)), 0)),
+      overpaymentAmount: roundMoney2(employees.reduce((s, e) => s + (e.beforeHire ? 0 : (e.overpaymentAmount || 0)), 0)),
+    };
+    return { ...result, summary, employees };
+  }
+
+  if (result.view === "salaryDetails") {
+    const emp = result.employee;
+    if (emp.officialMonthly !== undefined) return result;
+    const officialMonthly = officialMap[emp.id.toLowerCase()] || 0;
+    if (officialMonthly <= 0) return result;
+    const months = countMonthsInclusive(result.from, result.to);
+    if (emp.beforeHire) {
+      return { ...result, employee: { ...emp, officialMonthly, officialAmount: 0, cashAccruedAmount: emp.salaryAmount, availableAmount: 0, overpaymentAmount: 0 } };
+    }
+    const cap = roundMoney2(officialMonthly * months);
+    const officialAmount = roundMoney2(Math.min(Math.max(0, emp.salaryAmount), cap));
+    const cashAccruedAmount = roundMoney2(Math.max(0, emp.salaryAmount - officialAmount));
+    const net = roundMoney2(cashAccruedAmount - (emp.previousOverpayment || 0) - (emp.paidAmount || 0));
+    return {
+      ...result,
+      employee: {
+        ...emp,
+        officialMonthly,
+        officialAmount,
+        cashAccruedAmount,
+        availableAmount: net > 0 ? net : 0,
+        overpaymentAmount: net < 0 ? roundMoney2(-net) : 0,
+      },
+    };
+  }
+
+  if (result.view === "salaryPayoutContext") {
+    if (result.balance.officialMonthly !== undefined) return result;
+    const officialMonthly = officialMap[result.employee.id.toLowerCase()] || 0;
+    if (officialMonthly <= 0) return result;
+    const months = countMonthsInclusive(result.from, result.to);
+    const cap = roundMoney2(officialMonthly * months);
+    const officialAmount = roundMoney2(Math.min(Math.max(0, result.balance.salaryAmount), cap));
+    const cashAccruedAmount = roundMoney2(Math.max(0, result.balance.salaryAmount - officialAmount));
+    const net = roundMoney2(cashAccruedAmount - result.balance.previousOverpayment - result.balance.paidAmount);
+    return {
+      ...result,
+      balance: {
+        ...result.balance,
+        officialMonthly,
+        officialAmount,
+        cashAccruedAmount,
+        availableAmount: net > 0 ? net : 0,
+        overpaymentAmount: net < 0 ? roundMoney2(-net) : 0,
+      },
+    };
+  }
+
+  return result;
 }
 
 export function validatePersonnelResponse(expected: PersonnelRequest, actual: PersonnelResult): void {

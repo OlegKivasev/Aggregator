@@ -213,6 +213,8 @@ function salaryRankingFixture(from, to, clientType, payoutsByEmployee = new Map(
       category: "mechanic",
       payModel: "percent",
       position: "Стажёр",
+      hireDate: "2027-01-01",
+      beforeHire: to < "2027-01-01",
       hourlyRate: 0,
       monthlySalary: 0,
       workedHours: 0,
@@ -222,11 +224,12 @@ function salaryRankingFixture(from, to, clientType, payoutsByEmployee = new Map(
       workOrdersCount: 0,
       worksCount: 0,
       worksTotal: 0,
-      salaryAmount: 0,
+      salaryAmount: to < "2027-01-01" ? 12000 : 0,
       companyAmount: 0,
       salaryPercent: 60,
       companyPercent: 40,
       ...b3,
+      ...(to < "2027-01-01" ? { availableAmount: 0, overpaymentAmount: 0 } : {}),
     },
   ];
   return {
@@ -517,7 +520,7 @@ test("Company tab: Employees 1C tree & Mechanic Salary (60%/40%) with hover brea
     const token = (await (await post("/api/nomenclature/connection", {}, { Cookie: adminCookie })).json()).token;
     const workerHeaders = { Authorization: `Bearer ${token}` };
 
-    const initialPoll = await fetch(`${origin}${integration}/requests?stock=56&waitSeconds=0`, { headers: workerHeaders });
+    const initialPoll = await fetch(`${origin}${integration}/requests?stock=57&waitSeconds=0`, { headers: workerHeaders });
     assert.equal(initialPoll.status, 200);
 
     const payoutsByEmployee = new Map();
@@ -530,7 +533,7 @@ test("Company tab: Employees 1C tree & Mechanic Salary (60%/40%) with hover brea
     const workerLoop = (async () => {
       while (workerRunning) {
         try {
-          const poll = await fetch(`${origin}${integration}/requests?stock=56&waitSeconds=1`, { headers: workerHeaders });
+          const poll = await fetch(`${origin}${integration}/requests?stock=57&waitSeconds=1`, { headers: workerHeaders });
           if (!poll.ok) break;
           const { request: job } = await poll.json();
           if (!job?.options?.personnel) continue;
@@ -821,6 +824,27 @@ test("Company tab: Employees 1C tree & Mechanic Salary (60%/40%) with hover brea
     assert.equal(await salRows.count(), 5, "Default 'Все' displays all 5 employed staff (3 mechanics + 1 shop + 1 management)");
     assert.equal(await page.locator('[data-salary-preset="first-half"], [data-salary-preset="second-half"], [data-salary-detail-preset="first-half"], [data-salary-detail-preset="second-half"]').count(), 0, "Half-month presets removed");
     assert.equal(await page.locator('[data-salary-preset]').count(), 4, "4 main period presets: current-month, prev-month, quarter, year");
+
+    // Verify "Месяц ▾" quick month picker (pick October 2026 -> updates dates, button label, and shows gray beforeHire row)
+    await page.locator("#salary-month-picker-btn").click();
+    await page.locator("#salary-month-picker-popover").waitFor({ state: "visible" });
+    if (process.env.COMPANY_SCREENSHOT_DIR) {
+      await page.screenshot({ path: join(process.env.COMPANY_SCREENSHOT_DIR, "salary-month-picker.png") });
+    }
+    await page.locator('#salary-month-picker-popover .salary-month-picker__nav[aria-label="Предыдущий год"]').click();
+    await page.locator('#salary-month-picker-popover [data-month-index="9"]').click();
+    assert.equal(await page.locator("#salary-date-from").inputValue(), "2026-10-01");
+    assert.equal(await page.locator("#salary-date-to").inputValue(), "2026-10-31");
+    assert.match(await page.locator("#salary-month-picker-label").innerText(), /Октябрь 2026/);
+    await page.locator(`#salary-ranking-body tr[data-employee-id="${empMechZero}"].salary-row--before-hire`).waitFor({ state: "visible" });
+    assert.match(await page.locator(`#salary-ranking-body tr[data-employee-id="${empMechZero}"]`).innerText(), /до приёма/);
+    assert.match(await page.locator(`#salary-ranking-body tr[data-employee-id="${empMechZero}"]`).innerText(), /принят с 01\.01\.2027/);
+    if (process.env.COMPANY_SCREENSHOT_DIR) {
+      await page.screenshot({ path: join(process.env.COMPANY_SCREENSHOT_DIR, "salary-before-hire-gray.png") });
+    }
+    // Switch back to current month
+    await page.locator('[data-salary-preset="current-month"]').click();
+    await page.waitForFunction(() => document.querySelector("#salary-month-picker-label")?.textContent === "Месяц");
 
     // Verify category switcher makes 0 extra network requests and updates rows/headers cleanly
     const reqsBeforeCategorySwitch = personnelRequests.length;
@@ -1121,8 +1145,35 @@ test("Company tab: Employees 1C tree & Mechanic Salary (60%/40%) with hover brea
     await receiptDialog.waitFor({ state: "hidden" });
 
     // Close Shop employee modal and open Director (fixed monthly salary 50 000 ₽) -> ONLY "Выплаты" tab visible
+    // First test Official ("white") salary setting on Shop employee: set 4 000 ₽ white -> 8 700 total = 4 000 white + 4 700 cash; paid 5 100 -> -400 advance!
+    await page.locator("#salary-official-edit-btn").click();
+    await page.locator("#salary-official-popover").waitFor({ state: "visible" });
+    await page.locator("#salary-official-input").fill("4000");
+    await page.locator("#salary-official-save-btn").click();
+    await page.waitForFunction(() => {
+      const btn = document.querySelector("#salary-official-edit-btn");
+      return btn && btn.textContent && btn.textContent.includes("4") && btn.classList.contains("has-value");
+    });
+    await page.waitForFunction(() => {
+      const summary = document.querySelector("#salary-dialog-summary")?.textContent || "";
+      return summary.includes("белыми") && summary.includes("400");
+    });
+    if (process.env.COMPANY_SCREENSHOT_DIR) {
+      await page.screenshot({ path: join(process.env.COMPANY_SCREENSHOT_DIR, "salary-shop-official-modal.png") });
+    }
+
     await page.locator("#salary-dialog-close").click();
     await salDialog.waitFor({ state: "hidden" });
+
+    // Verify Shop row in main list now displays white/cash breakdown and -400 advance, and ledger shows "Белыми 4 000 ₽"
+    await page.waitForFunction((id) => {
+      const row = document.querySelector(`#salary-ranking-body tr[data-employee-id="${id}"]`);
+      return row && row.textContent && row.textContent.includes("белыми") && row.textContent.includes("400");
+    }, empShopSeller);
+    assert.equal(await page.locator("#salary-total-official-wrap").isHidden(), false, "Ledger shows Белыми subtotal");
+    if (process.env.COMPANY_SCREENSHOT_DIR) {
+      await page.screenshot({ path: join(process.env.COMPANY_SCREENSHOT_DIR, "salary-desktop-with-official.png") });
+    }
 
     await page.locator(`#salary-ranking-body tr[data-employee-id="${empDirector}"] .personnel-employee-name`).click();
     await salDialog.waitFor({ state: "visible" });

@@ -58,6 +58,7 @@ import { NomenclatureService } from "../nomenclature/nomenclature-service.ts";
 import { serveNomenclature } from "./nomenclature.ts";
 import { serveSupplierOrders } from "./supplier-orders.ts";
 import { servePersonnel } from "./personnel.ts";
+import { SalaryOfficialStore } from "../personnel/salary-official-store.ts";
 import { serveMoney } from "./money.ts";
 import { serveDailyReports } from "./daily-reports.ts";
 import { serveSalesCertificates } from "./sales-certificates.ts";
@@ -433,6 +434,7 @@ export function createAggregatorServer({
   const supplierOrderNotes = new SupplierOrderNotes(getGarageDatabasePath());
   const supplierCounterparties = new SupplierCounterparties(getGarageDatabasePath());
   const importedSupplierOrders = new ImportedSupplierOrders(getGarageDatabasePath());
+  const salaryOfficialStore = new SalaryOfficialStore(getGarageDatabasePath());
   const documentLocks = new DocumentLockManager();
   const shutdownController = new AbortController();
   auth?.setAutoLogoutListener(async (event) => {
@@ -555,7 +557,8 @@ export function createAggregatorServer({
           return Boolean(current && (current.isAdmin || current.permissions.includes("personnel")));
         },
         () => reportError({ operation: "personnel", category: "internal" }),
-        auth?.enabled ? () => readCurrentUser?.() ?? authenticatedUser ?? null : undefined);
+        auth?.enabled ? () => readCurrentUser?.() ?? authenticatedUser ?? null : undefined,
+        salaryOfficialStore);
       return;
     }
     if (url.pathname.startsWith("/api/money/")) {
@@ -1400,7 +1403,7 @@ export function createAggregatorServer({
     shutdownController.abort();
     auth?.setAutoLogoutListener(null);
     auth?.setBeforeManualLogoutListener(null);
-    garage.close(); cart.close(); cancellations.close(); repairs.close(); nomenclature.close(); supplierOrderNotes.close(); supplierCounterparties.close(); importedSupplierOrders.close(); auth?.close();
+    garage.close(); cart.close(); cancellations.close(); repairs.close(); nomenclature.close(); supplierOrderNotes.close(); supplierCounterparties.close(); importedSupplierOrders.close(); salaryOfficialStore.close(); auth?.close();
   });
   return server;
 }
