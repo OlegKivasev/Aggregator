@@ -21,7 +21,7 @@ import { removeDockedCard, upsertDockedCard } from "./nomenclature-card-dock.js?
 import { createOilSpecsEditor, hasAnyOilSpecs, isOilCategoryName, renderOilSpecsSection } from "./oil-specs.js?v=oil-5";
 import { openBatteriesForProduct } from "./batteries-ui.js?v=bat-3";
 import { getCartStatusForNomenclature } from "./cart-ui.js?v=partial-import-1";
-import { copyText, dgConfirmDialog } from "./onec-ui-kit.js?v=dg-kit-29";
+import { copyText, dgConfirmDialog, showDocLoadingOverlay } from "./onec-ui-kit.js?v=dg-kit-33";
 import {
   createMobileDisclosure,
   createMobilePickerCreateAction,
@@ -3628,6 +3628,12 @@ function createView() {
   async function load(page, { preserveExistingDom = false } = {}) {
     page.loadingInFlight = true;
     if (current === page && !preserveExistingDom) changeContent(status("Загружается карточка товара…"));
+    const loadingOverlay = current === page && !preserveExistingDom
+      ? showDocLoadingOverlay(dialog, {
+        title: "Открытие карточки товара",
+        subtitle: "Загрузка данных из 1С…",
+      })
+      : null;
     try {
       const card = await read(page.url, page.controller.signal);
       if (page.controller.signal.aborted) return;
@@ -3654,6 +3660,7 @@ function createView() {
         else page.suspendedNodes = nodes;
       }
     } finally {
+      loadingOverlay?.close();
       page.loadingInFlight = false;
       page.lastLoadedAt = Date.now();
     }

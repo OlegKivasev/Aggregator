@@ -552,8 +552,29 @@ test("Playwright E2E: Daily Reports PC (1440x900), Tablet (960x600), Phone (390x
     );
     assert.deepEqual(selAfterCtrl, [doc1Id, doc3Id], "Ctrl+Click must select multiple rows");
 
-    // Double-click existing document -> PC UI Kit .dg-table--editor plain text cells, NO pre-selected yellow row!
-    await page.dblclick(`#daily-reports-function tbody tr[data-doc-id="${doc1Id}"]`);
+    // Double-click existing document -> MUST show distinct blue opening animation (.dg-loading-overlay, NOT .dg-posting-overlay!)
+    let releaseDocGet = null;
+    const docGetHold = new Promise((r) => { releaseDocGet = r; });
+    const docRoutePattern = `**/api/daily-reports/${doc1Id}`;
+    await page.route(docRoutePattern, async (route) => {
+      await docGetHold;
+      await route.continue();
+    }, { times: 1 });
+    const dblPromise = page.dblclick(`#daily-reports-function tbody tr[data-doc-id="${doc1Id}"]`);
+    await page.waitForSelector(".dr-shell .dg-loading-overlay.is-visible", { timeout: 5000 });
+    const loadingOverlayAudit = await page.evaluate(() => ({
+      hasLoadingOverlay: Boolean(document.querySelector(".dr-shell .dg-loading-overlay")),
+      hasPostingOverlay: Boolean(document.querySelector(".dr-shell .dg-posting-overlay")),
+      title: document.querySelector(".dr-shell .dg-loading-card__title")?.textContent?.trim() || "",
+      skeletonBars: document.querySelectorAll(".dr-shell .dg-loading-skeleton__bar").length,
+    }));
+    assert.equal(loadingOverlayAudit.hasLoadingOverlay, true, "Opening document must display distinct blue .dg-loading-overlay");
+    assert.equal(loadingOverlayAudit.hasPostingOverlay, false, "Opening document must NOT reuse green .dg-posting-overlay");
+    assert.equal(loadingOverlayAudit.title, "Открытие ежедневного отчёта");
+    assert.equal(loadingOverlayAudit.skeletonBars, 3, "Loading overlay must render 3 skeleton shimmer bars");
+    await page.screenshot({ path: join(screenshotDir, "dr-pc-loading-overlay.png") });
+    releaseDocGet();
+    await dblPromise;
     await page.waitForSelector(".dr-doc-view:not([hidden]) .dr-rows-table tbody tr");
     const docTableAudit = await page.evaluate(() => {
       const tbl = document.querySelector(".dr-doc-view .dr-rows-table");

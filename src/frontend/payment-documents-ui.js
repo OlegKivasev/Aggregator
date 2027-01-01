@@ -32,9 +32,10 @@ import {
   attachPcSelectAllShortcut,
   createContextMenu,
   attachManualTableColumnResizers,
+  showDocLoadingOverlay,
   showDocPostingOverlay,
   syncTableEmptyState,
-} from "./onec-ui-kit.js?v=dg-kit-31";
+} from "./onec-ui-kit.js?v=dg-kit-33";
 import { openRelatedDocsForDocument } from "./documents.js";
 
 const tabs = new Map(); // key -> tabController
@@ -1497,20 +1498,33 @@ function mountAndActivateTab(tab) {
   notifyTabsChanged();
 }
 
+function findActiveWorkspaceOverlayHost() {
+  const orderHost = document.getElementById("dw-order-host");
+  if (orderHost && !orderHost.hidden) return orderHost;
+  const visibleSection = document.querySelector(".function-content > section[id$='-function']:not([hidden])");
+  return visibleSection || document.querySelector(".function-content") || document.body;
+}
+
 export async function startCashReceiptFromOrder(baseDocumentId, { onReturnToSource } = {}) {
   if (!baseDocumentId) return null;
+  const loadingOverlay = showDocLoadingOverlay(findActiveWorkspaceOverlayHost(), {
+    title: "Поступление в кассу",
+    subtitle: "Подготовка документа из 1С…",
+  });
   try {
     const payload = await paymentApi({
       operation: "paymentPrepare",
       kind: "cashReceipt",
       baseDocumentId,
     });
+    loadingOverlay.close();
     const key = `pay-new-${localSeq++}`;
     const tab = createPaymentTabController({ key, kind: "cashReceipt", initialPayload: payload, onReturnToSource });
     tabs.set(key, tab);
     mountAndActivateTab(tab);
     return tab;
   } catch (err) {
+    loadingOverlay.close();
     await dgConfirmDialog({
       title: "Поступление в кассу",
       text: err?.message || "Не удалось подготовить поступление в кассу.",
@@ -1523,18 +1537,24 @@ export async function startCashReceiptFromOrder(baseDocumentId, { onReturnToSour
 
 export async function startBankReceiptFromOrder(baseDocumentId, { onReturnToSource } = {}) {
   if (!baseDocumentId) return null;
+  const loadingOverlay = showDocLoadingOverlay(findActiveWorkspaceOverlayHost(), {
+    title: "Поступление на счёт",
+    subtitle: "Подготовка документа из 1С…",
+  });
   try {
     const payload = await paymentApi({
       operation: "paymentPrepare",
       kind: "bankReceipt",
       baseDocumentId,
     });
+    loadingOverlay.close();
     const key = `pay-new-${localSeq++}`;
     const tab = createPaymentTabController({ key, kind: "bankReceipt", initialPayload: payload, onReturnToSource });
     tabs.set(key, tab);
     mountAndActivateTab(tab);
     return tab;
   } catch (err) {
+    loadingOverlay.close();
     await dgConfirmDialog({
       title: "Поступление на счёт",
       text: err?.message || "Не удалось подготовить поступление на счёт.",
@@ -1553,18 +1573,24 @@ export async function openExistingPaymentDocument(kind, documentId, { onReturnTo
       return existing;
     }
   }
+  const loadingOverlay = showDocLoadingOverlay(findActiveWorkspaceOverlayHost(), {
+    title: `Открытие: ${docKindLabel(kind)}`,
+    subtitle: "Загрузка документа из 1С…",
+  });
   try {
     const payload = await paymentApi({
       operation: "paymentPrepare",
       kind,
       documentId,
     });
+    loadingOverlay.close();
     const key = `pay-${kind}-${documentId}`;
     const tab = createPaymentTabController({ key, kind, initialPayload: payload, onReturnToSource });
     tabs.set(key, tab);
     mountAndActivateTab(tab);
     return tab;
   } catch (err) {
+    loadingOverlay.close();
     await dgConfirmDialog({
       title: docKindLabel(kind),
       text: err?.message || "Не удалось открыть платёжный документ.",

@@ -37,9 +37,10 @@ import {
   formatShortFio,
   formatRuPhone,
   attachRuPhoneMask,
+  showDocLoadingOverlay,
   showDocPostingOverlay,
   syncTableEmptyState,
-} from "./onec-ui-kit.js?v=dg-kit-31";
+} from "./onec-ui-kit.js?v=dg-kit-33";
 
 const PREVIEWABLE_FILE_EXTS = new Set(["pdf", "png", "jpg", "jpeg", "gif", "webp", "bmp", "txt"]);
 const FILE_DATE_FMT = new Intl.DateTimeFormat("ru-RU", {
@@ -3837,6 +3838,12 @@ export function bootstrapReceipts(section) {
       status.dataset.tone = "loading";
     }
     moreMenuBtn.setRefreshDisabled(true);
+    const loadingOverlay = documentId
+      ? showDocLoadingOverlay(journal, {
+        title: "Открытие приходной накладной",
+        subtitle: "Загрузка документа из 1С…",
+      })
+      : null;
     try {
       const payload = documentId
         ? { operation: "get", documentId }
@@ -4016,6 +4023,7 @@ export function bootstrapReceipts(section) {
         hasMore = false;
       }
     } finally {
+      loadingOverlay?.close();
       if (pending === controller) {
         pending = null;
         loadingMore = false;
@@ -8781,13 +8789,19 @@ export function bootstrapReceipts(section) {
       activateTab(existingKey);
       return;
     }
+    const loadingOverlay = showDocLoadingOverlay(journal, {
+      title: "Открытие установки цен",
+      subtitle: "Загрузка документа из 1С…",
+    });
     try {
       const [prepared, lockSession] = await Promise.all([
         api(true, { operation: "pricePrepare", priceDocId, mode: "all" }),
         acquireDocumentLock({ documentType: "priceSet", documentId: priceDocId }),
       ]);
+      loadingOverlay.close();
       openPriceSettingTab(prepared, "", null, lockSession);
     } catch (error) {
+      loadingOverlay.close();
       await dgConfirmDialog({
         title: "Установка цен",
         text: error.message || "Не удалось открыть установку цен.",

@@ -5,7 +5,7 @@ import {
   formatDocumentFullTitle,
   formatShortDocDate,
 } from "./customer-history-view.js?v=customers-5";
-import { attachPcListKeyboardNav, dgConfirmDialog } from "./onec-ui-kit.js?v=dg-kit-29";
+import { attachPcListKeyboardNav, dgConfirmDialog, showDocLoadingOverlay } from "./onec-ui-kit.js?v=dg-kit-33";
 import { createCustomersPcList } from "./customers-pc-ui.js?v=dg-cust-3";
 import { createCustomerCardPcView } from "./customer-card-pc-ui.js?v=dg-cust-card-9";
 
@@ -765,6 +765,12 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
     cardLoading = true;
     lastCardLoadAt = Date.now();
     setDetailFeedback("Загружаем карточку покупателя из 1С…", "info");
+    const loadingOverlay = isDesktopListMode() && !currentCard
+      ? showDocLoadingOverlay(section, {
+        title: "Открытие карточки покупателя",
+        subtitle: "Загрузка данных из 1С…",
+      })
+      : null;
     try {
       const res = await fetch(`/api/customers/${encodeURIComponent(customerId)}`, {
         cache: "no-store",
@@ -794,6 +800,7 @@ export function bootstrapCustomers(section, { productPricing, onReturnToRepair }
       setDetailFeedback(errMsg, "error");
       if (isDesktopListMode()) pcCard?.setBanner(errMsg, "error");
     } finally {
+      loadingOverlay?.close();
       if (controller === cardController) cardLoading = false;
     }
   };

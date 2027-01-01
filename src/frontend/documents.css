@@ -11288,7 +11288,9 @@ dialog.dg-repl-picker-dialog::backdrop {
   .dg-posting-visual__ring,
   .dg-posting-visual__doc,
   .dg-posting-visual__line,
-  .dg-posting-progress__bar {
+  .dg-posting-progress__bar,
+  .dg-loading-visual__sheet,
+  .dg-loading-skeleton__bar::after {
     animation: none !important;
   }
   .dg-posting-progress__bar {
@@ -11296,6 +11298,181 @@ dialog.dg-repl-picker-dialog::backdrop {
     transform: none;
     opacity: 0.55;
   }
+}
+
+/* ============================================================================
+   PC UI Kit — Document / Card Opening & Loading Overlay (.dg-loading-*)
+   Distinct from Posting/Saving (.dg-posting-*): cool blue palette, opening
+   folder/document peek icon, and skeleton shimmer bars instead of green ring.
+   ============================================================================ */
+
+.dg-loading-host > :not(.dg-loading-overlay) {
+  filter: blur(1.5px) opacity(0.72);
+  transition: filter 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none !important;
+  user-select: none !important;
+}
+
+.dg-loading-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 78;
+  background: rgba(248, 251, 255, 0.58);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+  opacity: 0;
+  transition: opacity 150ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: all;
+  border-radius: inherit;
+}
+
+.dg-loading-overlay.is-visible {
+  opacity: 1;
+}
+
+.dg-loading-overlay.is-leaving {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.dg-loading-overlay__viewport {
+  position: sticky;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  max-height: 100vh;
+  min-height: min(200px, 100%);
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  box-sizing: border-box;
+}
+
+.dg-loading-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 292px;
+  max-width: 390px;
+  padding: 18px 20px 18px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.97);
+  border: 1px solid #bfdbfe;
+  border-top: 3px solid #2563eb;
+  box-shadow:
+    0 18px 38px -14px rgba(30, 64, 175, 0.18),
+    0 4px 12px -4px rgba(15, 23, 42, 0.08);
+  transform: translateY(8px) scale(0.97);
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dg-loading-overlay.is-visible .dg-loading-card {
+  transform: translateY(0) scale(1);
+}
+
+.dg-loading-card__head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+}
+
+.dg-loading-visual {
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  border-radius: 11px;
+  background: #eff6ff;
+  border: 1px solid #dbeafe;
+  display: grid;
+  place-items: center;
+}
+
+.dg-loading-visual__svg {
+  width: 32px;
+  height: 32px;
+  overflow: visible;
+}
+
+.dg-loading-visual__sheet {
+  animation: dg-loading-peek 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.dg-loading-card__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.dg-loading-card__title {
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: #1e293b;
+  line-height: 1.25;
+}
+
+.dg-loading-card__sub {
+  font-size: 12.5px;
+  color: #475569;
+  line-height: 1.35;
+}
+
+.dg-loading-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.dg-loading-skeleton__bar {
+  position: relative;
+  display: block;
+  height: 8px;
+  border-radius: 999px;
+  background: #e2ecf8;
+  overflow: hidden;
+}
+
+.dg-loading-skeleton__bar--head {
+  width: 56%;
+  height: 9px;
+  background: #dbeafe;
+}
+
+.dg-loading-skeleton__bar--row1 {
+  width: 100%;
+}
+
+.dg-loading-skeleton__bar--row2 {
+  width: 78%;
+}
+
+.dg-loading-skeleton__bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent 0%, rgba(59, 130, 246, 0.34) 48%, rgba(255, 255, 255, 0.72) 56%, transparent 100%);
+  transform: translateX(-100%);
+  animation: dg-loading-shimmer 1.25s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.dg-loading-skeleton__bar--row1::after {
+  animation-delay: 0.14s;
+}
+
+.dg-loading-skeleton__bar--row2::after {
+  animation-delay: 0.28s;
+}
+
+@keyframes dg-loading-peek {
+  0%, 100% { transform: translateY(2px); }
+  45% { transform: translateY(-3px); }
+}
+
+@keyframes dg-loading-shimmer {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(120%); }
 }
 
 /* Unified UI Kit: auto-hidden empty subforms, tables, and picker baskets */

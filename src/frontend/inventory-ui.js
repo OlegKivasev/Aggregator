@@ -17,9 +17,10 @@ import {
   attachPcListKeyboardNav,
   attachPcSelectAllShortcut,
   applyPcRowSelectionClick,
+  showDocLoadingOverlay,
   showDocPostingOverlay,
   syncTableEmptyState,
-} from "./onec-ui-kit.js?v=dg-kit-31";
+} from "./onec-ui-kit.js?v=dg-kit-33";
 
 const AUTOSAVE_SETTINGS_PREFIX = "autoservice.invAutosave.v1";
 const COL_ORDER_PREFIX = "autoservice.invCols.v1";
@@ -3452,6 +3453,12 @@ export function bootstrapInventory(section) {
       loadingDoc = true;
       lastDocLoadAt = Date.now();
       showToast("Загрузка инвентаризации из 1С…", "info", 0);
+      const loadingOverlay = !doc
+        ? showDocLoadingOverlay(root, {
+          title: "Открытие инвентаризации",
+          subtitle: "Загрузка данных из 1С…",
+        })
+        : null;
       try {
         const shouldLock = Boolean(docId) && !reuseExistingLock;
         const [res, acquired] = shouldLock
@@ -3504,6 +3511,9 @@ export function bootstrapInventory(section) {
         notifyWorkspace();
       } catch (err) {
         showToast(err.message || "Не удалось загрузить инвентаризацию.", "error", 0);
+      } finally {
+        loadingDoc = false;
+        loadingOverlay?.close();
       }
     }
 

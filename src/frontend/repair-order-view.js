@@ -51,10 +51,11 @@ import {
   attachPcSelectAllShortcut,
   attachPcTableEmptyContextMenu,
   formatShortFio,
+  syncDocLoadingOverlay,
   syncDocPostingOverlay,
   showDocPostingOverlay,
   syncTableEmptyState,
-} from "./onec-ui-kit.js?v=dg-kit-31";
+} from "./onec-ui-kit.js?v=dg-kit-33";
 
 const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
@@ -4653,6 +4654,12 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       status.hidden = false;
       status.textContent = view.statusText;
       dialog.setAttribute("aria-busy", "true");
+      if (!isReload) {
+        syncDocLoadingOverlay(dialog, true, {
+          title: "Открытие заказ-наряда",
+          subtitle: "Загрузка данных из 1С…",
+        });
+      }
     }
     try {
       const wantLock = canAuthUserModifyOrder();
@@ -4743,7 +4750,10 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         view.loadingInFlight = false;
         view.lastLoadedAt = Date.now();
       }
-      if (current === view) dialog.removeAttribute("aria-busy");
+      if (current === view) {
+        dialog.removeAttribute("aria-busy");
+        syncDocLoadingOverlay(dialog, false);
+      }
     }
   };
 
@@ -4763,6 +4773,12 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       status.hidden = false;
       status.textContent = view.statusText;
       dialog.setAttribute("aria-busy", "true");
+      if (!isReload) {
+        syncDocLoadingOverlay(dialog, true, {
+          title: isOrder ? "Открытие заказа покупателя" : "Открытие заказ-наряда",
+          subtitle: "Загрузка данных из 1С…",
+        });
+      }
     }
     try {
       const wantLock = canAuthUserModifyOrder();
@@ -4851,7 +4867,10 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         view.loadingInFlight = false;
         view.lastLoadedAt = Date.now();
       }
-      if (current === view) dialog.removeAttribute("aria-busy");
+      if (current === view) {
+        dialog.removeAttribute("aria-busy");
+        syncDocLoadingOverlay(dialog, false);
+      }
     }
   };
 
@@ -4867,6 +4886,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
   };
 
   const clearDialogDom = () => {
+    syncDocLoadingOverlay(dialog, false);
     previewPayment = undefined;
     activePcHeaderCtrl?.destroy();
     activePcHeaderCtrl = null;
@@ -4977,6 +4997,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       status.hidden = true;
       retry.hidden = true;
       dialog.removeAttribute("aria-busy");
+      syncDocLoadingOverlay(dialog, false);
     } else {
       scannerReadyBadge.hidden = true;
       statusBar.hidden = true;
@@ -4984,8 +5005,16 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       status.hidden = false;
       status.textContent = view.statusText || "Загружается…";
       retry.hidden = !view.retryVisible;
-      if (view.retryVisible) dialog.removeAttribute("aria-busy");
-      else dialog.setAttribute("aria-busy", "true");
+      if (view.retryVisible) {
+        dialog.removeAttribute("aria-busy");
+        syncDocLoadingOverlay(dialog, false);
+      } else {
+        dialog.setAttribute("aria-busy", "true");
+        syncDocLoadingOverlay(dialog, Boolean(view.loadingInFlight), {
+          title: view.documentType === "order" ? "Открытие заказа покупателя" : "Открытие заказ-наряда",
+          subtitle: "Загрузка данных из 1С…",
+        });
+      }
     }
   };
 

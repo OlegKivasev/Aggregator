@@ -33,8 +33,9 @@ import {
   acquireDocumentLock,
   attachPcListKeyboardNav,
   applyPcRowSelectionClick,
+  showDocLoadingOverlay,
   syncTableEmptyState,
-} from "./onec-ui-kit.js?v=dg-kit-31";
+} from "./onec-ui-kit.js?v=dg-kit-33";
 
 const endpoint = "/api/purchasing/supplier-orders";
 const decimals = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -1239,6 +1240,10 @@ export function bootstrapSupplierOrders(section, productPricing) {
     closeGoodsPopover();
     status.textContent = "Открываем заказ поставщику из 1С…";
     status.dataset.tone = "loading";
+    const loadingOverlay = showDocLoadingOverlay(journal, {
+      title: "Открытие заказа поставщику",
+      subtitle: "Загрузка документа из 1С…",
+    });
     try {
       const [data, lockSession] = await Promise.all([
         read(`${endpoint}/${encodeURIComponent(id)}`),
@@ -1256,6 +1261,8 @@ export function bootstrapSupplierOrders(section, productPricing) {
     } catch (error) {
       status.textContent = error?.message || "Не удалось открыть заказ поставщику.";
       status.dataset.tone = "error";
+    } finally {
+      loadingOverlay.close();
     }
   }
 
@@ -1264,6 +1271,10 @@ export function bootstrapSupplierOrders(section, productPricing) {
     closeGoodsPopover();
     status.textContent = "Подготовка нового заказа поставщику…";
     status.dataset.tone = "loading";
+    const loadingOverlay = showDocLoadingOverlay(journal, {
+      title: "Новый заказ поставщику",
+      subtitle: "Подготовка формы из 1С…",
+    });
     try {
       const tpl = await read(`${endpoint}/new`);
       status.textContent = "";
@@ -1273,6 +1284,8 @@ export function bootstrapSupplierOrders(section, productPricing) {
     } catch (error) {
       status.textContent = error?.message || "Не удалось создать новый заказ поставщику.";
       status.dataset.tone = "error";
+    } finally {
+      loadingOverlay.close();
     }
   }
 

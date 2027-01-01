@@ -5031,7 +5031,8 @@ export function attachRuPhoneMask(inputEl) {
 }
 
 // --- Shared PC UI Kit Document Posting Blur Overlay ---
-const _postingOverlayByHost = new WeakMap();
+const _postingOverlayByHost = (globalThis.__dgPostingOverlayByHost ??= new WeakMap());
+const _loadingOverlayByHost = (globalThis.__dgLoadingOverlayByHost ??= new WeakMap());
 
 export function showDocPostingOverlay(containerEl, {
   title = "Проведение документа",
@@ -5039,6 +5040,8 @@ export function showDocPostingOverlay(containerEl, {
 } = {}) {
   const noop = { update() {}, close() {} };
   if (!containerEl || !isPcDesktopWorkspace()) return noop;
+
+  _loadingOverlayByHost.get(containerEl)?.close();
 
   const existing = _postingOverlayByHost.get(containerEl);
   if (existing) {
@@ -5139,6 +5142,135 @@ export function syncDocPostingOverlay(containerEl, active, opts = {}) {
     showDocPostingOverlay(containerEl, opts);
   } else {
     _postingOverlayByHost.get(containerEl)?.close();
+  }
+}
+
+/**
+ * Unified PC UI Kit — Document / Card Opening & Loading Overlay (.dg-loading-*).
+ * Visually distinct from showDocPostingOverlay (green spinning ring = save/post/close):
+ * uses a cool sky/blue palette, an opening-folder/sheet peek icon, and animated
+ * document-skeleton shimmer bars so opening a document from 1C is immediately
+ * recognizable and never confused with saving or posting.
+ */
+export function showDocLoadingOverlay(containerEl, {
+  title = "Открытие документа",
+  subtitle = "Загрузка данных из 1С…",
+} = {}) {
+  const noop = { update() {}, close() {} };
+  if (!containerEl || !isPcDesktopWorkspace()) return noop;
+
+  _postingOverlayByHost.get(containerEl)?.close();
+
+  const existing = _loadingOverlayByHost.get(containerEl);
+  if (existing) {
+    existing.update({ title, subtitle });
+    return existing;
+  }
+
+  const prevInlinePos = containerEl.style.position;
+  const computedPos = window.getComputedStyle(containerEl).position;
+  const patchedPos = computedPos === "static";
+  if (patchedPos) containerEl.style.position = "relative";
+
+  containerEl.classList.add("dg-loading-host");
+  containerEl.setAttribute("aria-busy", "true");
+
+  const overlay = document.createElement("div");
+  overlay.className = "dg-loading-overlay";
+  overlay.setAttribute("role", "status");
+  overlay.setAttribute("aria-live", "polite");
+
+  const viewport = document.createElement("div");
+  viewport.className = "dg-loading-overlay__viewport";
+
+  const card = document.createElement("div");
+  card.className = "dg-loading-card";
+
+  const head = document.createElement("div");
+  head.className = "dg-loading-card__head";
+
+  const badge = document.createElement("div");
+  badge.className = "dg-loading-visual";
+  badge.setAttribute("aria-hidden", "true");
+  badge.innerHTML = `
+    <svg class="dg-loading-visual__svg" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <path class="dg-loading-visual__back" d="M5 10.5A2.5 2.5 0 0 1 7.5 8h6.4l2.4 2.5H28.5A2.5 2.5 0 0 1 31 13v14a2.5 2.5 0 0 1-2.5 2.5h-21A2.5 2.5 0 0 1 5 27V10.5Z" fill="#dbeafe" stroke="#2563eb" stroke-width="1.6" stroke-linejoin="round"/>
+      <g class="dg-loading-visual__sheet">
+        <rect x="11" y="6.5" width="14" height="17" rx="2" fill="#ffffff" stroke="#2563eb" stroke-width="1.6"/>
+        <path d="M14.5 11.5h7M14.5 15h5" stroke="#60a5fa" stroke-width="1.6" stroke-linecap="round"/>
+      </g>
+      <path class="dg-loading-visual__flap" d="M5 15.5h26l-1.8 11.8a2 2 0 0 1-2 1.7H8.8a2 2 0 0 1-2-1.7L5 15.5Z" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6" stroke-linejoin="round"/>
+    </svg>
+  `;
+
+  const textWrap = document.createElement("div");
+  textWrap.className = "dg-loading-card__text";
+
+  const titleEl = document.createElement("div");
+  titleEl.className = "dg-loading-card__title";
+  titleEl.textContent = title;
+
+  const subEl = document.createElement("div");
+  subEl.className = "dg-loading-card__sub";
+  subEl.textContent = subtitle;
+
+  textWrap.append(titleEl, subEl);
+  head.append(badge, textWrap);
+
+  const skeleton = document.createElement("div");
+  skeleton.className = "dg-loading-skeleton";
+  skeleton.setAttribute("aria-hidden", "true");
+  skeleton.innerHTML = `
+    <span class="dg-loading-skeleton__bar dg-loading-skeleton__bar--head"></span>
+    <span class="dg-loading-skeleton__bar dg-loading-skeleton__bar--row1"></span>
+    <span class="dg-loading-skeleton__bar dg-loading-skeleton__bar--row2"></span>
+  `;
+
+  card.append(head, skeleton);
+  viewport.append(card);
+  overlay.append(viewport);
+  containerEl.append(overlay);
+
+  requestAnimationFrame(() => {
+    if (overlay.isConnected) overlay.classList.add("is-visible");
+  });
+
+  let closed = false;
+  const handle = {
+    update(next = {}) {
+      if (closed) return;
+      if (typeof next.title === "string") titleEl.textContent = next.title;
+      if (typeof next.subtitle === "string") subEl.textContent = next.subtitle;
+    },
+    close() {
+      if (closed) return;
+      closed = true;
+      if (_loadingOverlayByHost.get(containerEl) === handle) {
+        _loadingOverlayByHost.delete(containerEl);
+      }
+      containerEl.classList.remove("dg-loading-host");
+      if (!_postingOverlayByHost.has(containerEl)) {
+        containerEl.removeAttribute("aria-busy");
+      }
+      if (patchedPos) containerEl.style.position = prevInlinePos;
+      overlay.classList.remove("is-visible");
+      overlay.classList.add("is-leaving");
+      setTimeout(() => {
+        if (overlay.parentNode) overlay.remove();
+      }, 150);
+    },
+  };
+
+  _loadingOverlayByHost.set(containerEl, handle);
+  return handle;
+}
+
+export function syncDocLoadingOverlay(containerEl, active, opts = {}) {
+  if (!containerEl) return;
+  if (active) {
+    showDocLoadingOverlay(containerEl, opts);
+  } else {
+    _loadingOverlayByHost.get(containerEl)?.close();
   }
 }
 

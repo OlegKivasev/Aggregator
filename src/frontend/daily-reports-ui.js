@@ -29,11 +29,12 @@ import {
   monthStartDay,
   openColumnOrderDialog,
   postedStatusIcon,
+  showDocLoadingOverlay,
   showDocPostingOverlay,
   stepPcRowCellEditor,
   syncTableEmptyState,
   triggerPcCellEdit,
-} from "./onec-ui-kit.js?v=dg-kit-32";
+} from "./onec-ui-kit.js?v=dg-kit-33";
 import {
   createMobileDisclosure,
   createTouchButton,
@@ -1093,7 +1094,7 @@ export function bootstrapDailyReports(section, { onSwitchCompanySection } = {}) 
     const controller = new AbortController();
     docController = controller;
 
-    const overlay = showDocPostingOverlay(shellEl, {
+    const overlay = showDocLoadingOverlay(shellEl, {
       title: "Открытие ежедневного отчёта",
       subtitle: "Загрузка данных из 1С…",
     });
