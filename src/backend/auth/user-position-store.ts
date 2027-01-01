@@ -134,6 +134,21 @@ export const DEFAULT_EMPLOYEE_PRICING_SETTINGS: PricingPositionSettings = {
   canUseGarage: true,
 };
 
+export interface MoneyPositionSettings {
+  canUnpost: boolean;
+  canDeletionMark: boolean;
+}
+
+export const FULL_MONEY_SETTINGS: MoneyPositionSettings = {
+  canUnpost: true,
+  canDeletionMark: true,
+};
+
+export const DEFAULT_EMPLOYEE_MONEY_SETTINGS: MoneyPositionSettings = {
+  canUnpost: false,
+  canDeletionMark: false,
+};
+
 interface UserPosition extends RepairVisibility {
   id: string;
   name: string;
@@ -142,6 +157,7 @@ interface UserPosition extends RepairVisibility {
   canAddOrderDrafts?: true;
   repairSettings?: RepairPositionSettings;
   pricingSettings?: PricingPositionSettings;
+  moneySettings?: MoneyPositionSettings;
 }
 
 export function parsePositionId(value: unknown): string {
@@ -313,6 +329,18 @@ export function storedPricingSettings(value: unknown) {
   return typeof value === "string" ? { pricingSettings: parsePricingSettings(JSON.parse(value)) } : {};
 }
 
+function parseMoneySettings(value: unknown): MoneyPositionSettings {
+  const { canUnpost, canDeletionMark } = positionPayload(value);
+  if (typeof canUnpost !== "boolean" || typeof canDeletionMark !== "boolean") {
+    throw new RequestBodyError(400, "Укажите корректные права для раздела «Деньги».");
+  }
+  return { canUnpost, canDeletionMark };
+}
+
+export function storedMoneySettings(value: unknown) {
+  return typeof value === "string" ? { moneySettings: parseMoneySettings(JSON.parse(value)) } : {};
+}
+
 export class UserPositionStore {
   private readonly database: DatabaseSync;
 
@@ -342,6 +370,9 @@ export class UserPositionStore {
       if (!columns.some((column) => column.name === "pricing_settings")) {
         database.exec("ALTER TABLE aggregator_user_positions ADD COLUMN pricing_settings TEXT");
       }
+      if (!columns.some((column) => column.name === "money_settings")) {
+        database.exec("ALTER TABLE aggregator_user_positions ADD COLUMN money_settings TEXT");
+      }
       if (!database.prepare("PRAGMA table_info(aggregator_users)").all().some((column) => column.name === "position_id")) {
         database.exec("ALTER TABLE aggregator_users ADD COLUMN position_id TEXT REFERENCES aggregator_user_positions(id)");
       }
@@ -351,13 +382,14 @@ export class UserPositionStore {
   }
 
   list(): UserPosition[] {
-    return this.database.prepare("SELECT id, name, hide_article, hide_brand, all_open_repairs, can_change_repair_status, can_add_order_drafts, repair_settings, pricing_settings FROM aggregator_user_positions ORDER BY name_key").all()
+    return this.database.prepare("SELECT id, name, hide_article, hide_brand, all_open_repairs, can_change_repair_status, can_add_order_drafts, repair_settings, pricing_settings, money_settings FROM aggregator_user_positions ORDER BY name_key").all()
       .map((row) => ({ id: row.id as string, name: row.name as string, hideArticle: row.hide_article === 1, hideBrand: row.hide_brand === 1,
         ...(row.all_open_repairs === 1 ? { showAllOpenRepairs: true } : {}),
         ...(row.can_change_repair_status === 1 ? { canChangeRepairStatus: true } : {}),
         ...(row.can_add_order_drafts === 1 ? { canAddOrderDrafts: true } : {}),
         ...storedRepairSettings(row.repair_settings),
-        ...storedPricingSettings(row.pricing_settings) }));
+        ...storedPricingSettings(row.pricing_settings),
+        ...storedMoneySettings(row.money_settings) }));
   }
 
   requireExisting(id: string): void {
@@ -367,7 +399,7 @@ export class UserPositionStore {
   }
 
   save(value: unknown, create: boolean): UserPosition {
-    const { name: rawName, hideArticle, hideBrand, showAllOpenRepairs, canChangeRepairStatus, canAddOrderDrafts, repairSettings, pricingSettings, id: rawId } = positionPayload(value);
+    const { name: rawName, hideArticle, hideBrand, showAllOpenRepairs, canChangeRepairStatus, canAddOrderDrafts, repairSettings, pricingSettings, moneySettings, id: rawId } = positionPayload(value);
     const name = typeof rawName === "string" && !/[\u0000-\u001f\u007f-\u009f]/.test(rawName)
       ? rawName.trim().replace(/\s+/g, " ") : "";
     if (!name || name.length > 100) throw new RequestBodyError(400, "Укажите название должности длиной до 100 символов.");
@@ -388,20 +420,22 @@ export class UserPositionStore {
     const flags = [Number(hideArticle), Number(hideBrand)];
     const settings = repairSettings === undefined ? null : JSON.stringify(parseRepairSettings(repairSettings));
     const pricing = pricingSettings === undefined ? null : JSON.stringify(parsePricingSettings(pricingSettings));
+    const money = moneySettings === undefined ? null : JSON.stringify(parseMoneySettings(moneySettings));
     const result = create
-      ? this.database.prepare(`INSERT INTO aggregator_user_positions (id, name, name_key, hide_article, hide_brand, all_open_repairs, can_change_repair_status, can_add_order_drafts, repair_settings, pricing_settings)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(name_key) DO NOTHING RETURNING all_open_repairs, can_change_repair_status, can_add_order_drafts, repair_settings, pricing_settings`)
-        .get(id, name, key, ...flags, Number(showAllOpenRepairs === true), Number(canChangeRepairStatus === true), Number(canAddOrderDrafts === true), settings, pricing)
+      ? this.database.prepare(`INSERT INTO aggregator_user_positions (id, name, name_key, hide_article, hide_brand, all_open_repairs, can_change_repair_status, can_add_order_drafts, repair_settings, pricing_settings, money_settings)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(name_key) DO NOTHING RETURNING all_open_repairs, can_change_repair_status, can_add_order_drafts, repair_settings, pricing_settings, money_settings`)
+        .get(id, name, key, ...flags, Number(showAllOpenRepairs === true), Number(canChangeRepairStatus === true), Number(canAddOrderDrafts === true), settings, pricing, money)
       : this.database.prepare(`UPDATE aggregator_user_positions SET name=?, name_key=?, hide_article=?, hide_brand=?,
           all_open_repairs=COALESCE(?, all_open_repairs), can_change_repair_status=COALESCE(?, can_change_repair_status),
           can_add_order_drafts=COALESCE(?, can_add_order_drafts),
           repair_settings=COALESCE(?, repair_settings),
-          pricing_settings=COALESCE(?, pricing_settings)
+          pricing_settings=COALESCE(?, pricing_settings),
+          money_settings=COALESCE(?, money_settings)
           WHERE id=? AND NOT EXISTS (SELECT 1 FROM aggregator_user_positions WHERE name_key=? AND id<>?)
-          RETURNING all_open_repairs, can_change_repair_status, can_add_order_drafts, repair_settings, pricing_settings`)
+          RETURNING all_open_repairs, can_change_repair_status, can_add_order_drafts, repair_settings, pricing_settings, money_settings`)
         .get(name, key, ...flags, showAllOpenRepairs === undefined ? null : Number(showAllOpenRepairs),
           canChangeRepairStatus === undefined ? null : Number(canChangeRepairStatus),
-          canAddOrderDrafts === undefined ? null : Number(canAddOrderDrafts), settings, pricing, id, key, id);
+          canAddOrderDrafts === undefined ? null : Number(canAddOrderDrafts), settings, pricing, money, id, key, id);
     if (!result) {
       if (!create) this.requireExisting(id);
       throw new RequestBodyError(409, "Должность с таким названием уже есть.");
@@ -410,7 +444,8 @@ export class UserPositionStore {
       ...(result.can_change_repair_status === 1 ? { canChangeRepairStatus: true } : {}),
       ...(result.can_add_order_drafts === 1 ? { canAddOrderDrafts: true } : {}),
       ...storedRepairSettings(result.repair_settings),
-      ...storedPricingSettings(result.pricing_settings) };
+      ...storedPricingSettings(result.pricing_settings),
+      ...storedMoneySettings(result.money_settings) };
   }
 
   delete(value: unknown): void {

@@ -563,7 +563,8 @@ export function createAggregatorServer({
           const current = readCurrentUser?.();
           return Boolean(current && (current.isAdmin || current.permissions.includes("money")));
         },
-        () => reportError({ operation: "money", category: "internal" }));
+        () => reportError({ operation: "money", category: "internal" }),
+        auth?.enabled ? () => readCurrentUser?.() ?? authenticatedUser ?? null : undefined);
       return;
     }
     if (url.pathname === "/api/sales/rmk") {

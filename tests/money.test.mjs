@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { UserAuthService } from "../src/backend/auth/user-auth-service.ts";
 import { createAggregatorServer } from "../src/backend/http/create-server.ts";
 import {
+  parseMoneyActionRequest,
   parseMoneyRequest,
   parsePersonnelResult,
   validatePersonnelResponse,
@@ -324,6 +325,132 @@ test("HTTP /api/money/* enforces auth, money permission, GET-only, worker v53 ga
     const stBody = await statementHttp.json();
     assert.equal(stBody.openingBalance, 20890.96);
     assert.equal(stBody.closingBalance, 12630.96);
+
+    // --- Money document actions: position RBAC & v54 gate ---
+    assert.deepEqual(
+      parseMoneyActionRequest({ docId, docType: "cashExpense", command: "unpost" }, { name: "Иванов" }),
+      { view: "moneyDocumentAction", docId, docType: "cashExpense", command: "unpost", actorName: "Иванов" },
+    );
+
+    // GET on action endpoint -> 405
+    const wrongActionMethod = await fetch(`${origin}/api/money/documents/action`, { headers: { Cookie: adminCookie } });
+    assert.equal(wrongActionMethod.status, 405);
+
+    // User with "money" permission but no position -> can view journal, but 403 on unpost & deletion mark
+    const userUnpostDenied = await post("/api/money/documents/action", {
+      docId, docType: "cashExpense", command: "unpost",
+    }, { Cookie: withMoneyCookie });
+    assert.equal(userUnpostDenied.status, 403);
+    const userDeleteDenied = await post("/api/money/documents/action", {
+      docId, docType: "cashExpense", command: "toggleDeletionMark",
+    }, { Cookie: withMoneyCookie });
+    assert.equal(userDeleteDenied.status, 403);
+
+    // Create position allowing ONLY unpost (not deletion mark) and assign to a user
+    const posRes = await post("/api/users/positions", {
+      name: "Старший кассир",
+      hideArticle: false,
+      hideBrand: false,
+      moneySettings: { canUnpost: true, canDeletionMark: false },
+    }, { Cookie: adminCookie });
+    assert.equal(posRes.status, 201);
+    const posId = (await posRes.json()).position.id;
+
+    const seniorRes = await post("/api/users", {
+      fio: "Старший Кассир",
+      password: "user-pass",
+      permissions: ["money"],
+      positionId: posId,
+    }, { Cookie: adminCookie });
+    assert.equal(seniorRes.status, 201);
+    const seniorCookie = (await post("/api/auth/login", { fio: "Старший Кассир", password: "user-pass" }))
+      .headers.get("set-cookie").split(";", 1)[0];
+
+    // Senior cashier: deletionMark is still 403
+    const seniorDeleteDenied = await post("/api/money/documents/action", {
+      docId, docType: "cashExpense", command: "toggleDeletionMark",
+    }, { Cookie: seniorCookie });
+    assert.equal(seniorDeleteDenied.status, 403);
+
+    // Worker v53 rejects moneyDocumentAction with 503 (requires v54)
+    const actionV53 = await post("/api/money/documents/action", {
+      docId, docType: "cashExpense", command: "unpost",
+    }, { Cookie: seniorCookie });
+    assert.equal(actionV53.status, 503);
+
+    // Register worker v54 and execute unpost for senior cashier + toggleDeletionMark for admin
+    const pollV54 = await fetch(`${origin}${integration}/requests?stock=54&waitSeconds=0`, { headers: workerHeaders });
+    assert.equal(pollV54.status, 200);
+
+    const answerNextJobV54 = async (buildResult) => {
+      const poll = await fetch(`${origin}${integration}/requests?stock=54&waitSeconds=2`, { headers: workerHeaders });
+      const { request: job } = await poll.json();
+      assert.ok(job?.id, "expected queued v54 job");
+      const result = buildResult(job.options.personnel);
+      const reply = await post(`${integration}/stock-results`, {
+        requestId: job.id,
+        leaseId: job.leaseId,
+        status: "completed",
+        products: [],
+        hasMore: false,
+        lastSortValue: null,
+        personnel: result,
+      }, workerHeaders);
+      assert.equal(reply.status, 200);
+    };
+
+    const [seniorUnpostHttp] = await Promise.all([
+      post("/api/money/documents/action", {
+        docId, docType: "cashExpense", command: "unpost",
+      }, { Cookie: seniorCookie }),
+      answerNextJobV54((req) => {
+        assert.equal(req.view, "moneyDocumentAction");
+        assert.equal(req.command, "unpost");
+        assert.equal(req.docId, docId);
+        return {
+          view: "moneyDocumentAction",
+          id: docId,
+          docType: "cashExpense",
+          command: "unpost",
+          posted: false,
+          deletionMark: false,
+          updatedStatement: {
+            date: "2027-01-01",
+            accountId: accId,
+            accountName: "Касса магазина",
+            accountKind: "cash",
+            openingBalance: 12630.96,
+            income: 0,
+            expense: 0,
+            closingBalance: 12630.96,
+          },
+        };
+      }),
+    ]);
+    assert.equal(seniorUnpostHttp.status, 200);
+    const seniorUnpostBody = await seniorUnpostHttp.json();
+    assert.equal(seniorUnpostBody.posted, false);
+    assert.equal(seniorUnpostBody.updatedStatement.closingBalance, 12630.96);
+
+    const [adminDeleteHttp] = await Promise.all([
+      post("/api/money/documents/action", {
+        docId, docType: "cashExpense", command: "toggleDeletionMark",
+      }, { Cookie: adminCookie }),
+      answerNextJobV54((req) => {
+        assert.equal(req.view, "moneyDocumentAction");
+        assert.equal(req.command, "toggleDeletionMark");
+        return {
+          view: "moneyDocumentAction",
+          id: docId,
+          docType: "cashExpense",
+          command: "toggleDeletionMark",
+          posted: false,
+          deletionMark: true,
+        };
+      }),
+    ]);
+    assert.equal(adminDeleteHttp.status, 200);
+    assert.equal((await adminDeleteHttp.json()).deletionMark, true);
   } finally {
     server.closeAllConnections?.();
     await new Promise((done) => server.close(done));

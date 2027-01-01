@@ -1,10 +1,12 @@
 import {
   ICONS,
   attachPcListKeyboardNav,
+  createContextMenu,
   createListNavCluster,
   createMoreMenuButton,
   createToolbarSearch,
   createUiKitSelect,
+  dgConfirmDialog,
   formatLedgerDate,
   formatShortDate,
   localDay,
@@ -18,8 +20,31 @@ import {
 const LOOKUPS_ENDPOINT = "/api/money/lookups";
 const JOURNAL_ENDPOINT = "/api/money/journal";
 const STATEMENT_ENDPOINT = "/api/money/statement";
+const ACTION_ENDPOINT = "/api/money/documents/action";
 const SIDEBAR_STORAGE_KEY = "autoservice.money.sidebarCollapsed.v1";
 const PAGE_LIMIT = 50;
+
+function getMoneyActionAccess() {
+  const user = window.aggregatorAuthState?.user;
+  if (!user) return { canUnpost: false, canDeletionMark: false };
+  if (user.isAdmin) return { canUnpost: true, canDeletionMark: true };
+  if (user.readOnly) return { canUnpost: false, canDeletionMark: false };
+  return {
+    canUnpost: user.moneySettings?.canUnpost === true,
+    canDeletionMark: user.moneySettings?.canDeletionMark === true,
+  };
+}
+
+function moneyDocTypeLabel(docType) {
+  switch (docType) {
+    case "cashReceipt": return "Поступление в кассу";
+    case "bankReceipt": return "Поступление на счёт";
+    case "cashExpense": return "Расход из кассы";
+    case "bankExpense": return "Расход со счёта";
+    case "transfer": return "Перемещение денег";
+    default: return "Документ";
+  }
+}
 
 function prevMonthRange() {
   const now = new Date();
@@ -135,6 +160,7 @@ export function bootstrapMoney(section) {
   let selectedId = null;
   let loadingJournal = false;
   let loadingMore = false;
+  let actionBusy = false;
   let journalController = null;
   let statementController = null;
   let statementTimer = null;
@@ -203,25 +229,64 @@ export function bootstrapMoney(section) {
     },
   });
 
+  const ctxMenu = createContextMenu();
+  document.body.append(ctxMenu.el);
+
+  function buildDocumentActionMenuItems(item) {
+    const access = getMoneyActionAccess();
+    const list = [];
+    if (!item || (!access.canUnpost && !access.canDeletionMark)) return list;
+    if (access.canUnpost) {
+      list.push({
+        label: "Отменить проведение",
+        icon: ICONS.close,
+        disabled: actionBusy || !item.posted || item.deletionMark,
+        dataAttr: { moneyAction: "unpost" },
+        onClick: () => { void runDocumentAction(item, "unpost"); },
+      });
+    }
+    if (access.canDeletionMark) {
+      list.push({
+        label: item.deletionMark ? "Снять пометку удаления" : "Пометить на удаление",
+        icon: ICONS.trash,
+        kbd: "Del",
+        danger: !item.deletionMark,
+        disabled: actionBusy,
+        dataAttr: { moneyAction: "toggleDeletionMark" },
+        onClick: () => { void runDocumentAction(item, "toggleDeletionMark"); },
+      });
+    }
+    return list;
+  }
+
   const moreBtn = createMoreMenuButton({
     id: "money-more",
     onRefresh: () => {
       statementCache.clear();
       void loadJournal({ reset: true, forceStatement: true });
     },
-    items: () => [
-      {
-        label: state.sidebarCollapsed ? "Показать фильтры и ведомость" : "Свернуть фильтры и ведомость",
-        icon: ICONS.filter,
-        onClick: () => setSidebarCollapsed(!state.sidebarCollapsed),
-      },
-      {
-        label: "Сбросить фильтры",
-        icon: ICONS.close,
-        disabled: countActiveFilters() === 0 && !state.search,
-        onClick: () => resetAllFilters(),
-      },
-    ],
+    items: () => {
+      const selected = items.find((row) => row.id === selectedId) || null;
+      const docActions = buildDocumentActionMenuItems(selected);
+      const menu = [];
+      if (docActions.length) {
+        menu.push(...docActions, { divider: true });
+      }
+      menu.push(
+        {
+          label: state.sidebarCollapsed ? "Показать фильтры и ведомость" : "Свернуть фильтры и ведомость",
+          icon: ICONS.filter,
+          onClick: () => setSidebarCollapsed(!state.sidebarCollapsed),
+        },
+        {
+          label: "Сбросить фильтры",
+          icon: ICONS.close,
+          disabled: countActiveFilters() === 0 && !state.search,
+          onClick: () => resetAllFilters(),
+        },
+      );
+      return menu;
+    },
   });
 
   toolbarRight.append(searchCtrl.el, moreBtn);
@@ -1152,6 +1217,14 @@ export function bootstrapMoney(section) {
         selectRowById(item.id);
       });
 
+      tr.addEventListener("contextmenu", (event) => {
+        selectRowById(item.id);
+        const menuItems = buildDocumentActionMenuItems(item);
+        if (!menuItems.length) return;
+        event.preventDefault();
+        ctxMenu.open(event, menuItems);
+      });
+
       tr.append(tdDate, tdOp, tdAmount, tdCp, tdAcc);
       frag.append(tr);
     }
@@ -1298,12 +1371,118 @@ export function bootstrapMoney(section) {
     }
   }
 
-  // Keyboard navigation: arrows / Home / End (read-only: Enter does NOT open documents) + Ctrl+F search focus
+  async function runDocumentAction(item, command) {
+    if (!item || actionBusy) return;
+    const access = getMoneyActionAccess();
+    if (command === "unpost" && !access.canUnpost) return;
+    if (command === "toggleDeletionMark" && !access.canDeletionMark) return;
+    if (command === "unpost" && (!item.posted || item.deletionMark)) return;
+
+    const docLabel = `${moneyDocTypeLabel(item.docType)}${item.number ? ` № ${item.number}` : ""} от ${formatShortDate(item.date)}`;
+    const sumLabel = `${formatSignedJournalAmount(item)} ₽`;
+    const details = [
+      docLabel,
+      item.counterpartyName ? `Контрагент / получатель: ${item.counterpartyName}` : "",
+      `Сумма: ${sumLabel}`,
+    ].filter(Boolean).join("\n");
+
+    const isUnpost = command === "unpost";
+    const willMarkDeleted = command === "toggleDeletionMark" && !item.deletionMark;
+    const confirmed = await dgConfirmDialog({
+      title: isUnpost
+        ? "Отменить проведение документа?"
+        : willMarkDeleted
+          ? "Пометить документ на удаление?"
+          : "Снять пометку на удаление?",
+      text: isUnpost
+        ? `${details}\n\nДвижения документа по кассе/счёту будут отменены.`
+        : willMarkDeleted
+          ? `${details}\n\nЕсли документ проведён, его проведение в 1С также будет отменено.`
+          : `${details}\n\nПометка на удаление будет снята (документ останется непроведённым).`,
+      confirmLabel: isUnpost
+        ? "Отменить проведение"
+        : willMarkDeleted
+          ? "Пометить на удаление"
+          : "Снять пометку",
+      danger: isUnpost || willMarkDeleted,
+    });
+    if (!confirmed) return;
+
+    actionBusy = true;
+    setFeedback("");
+    try {
+      const response = await fetch(ACTION_ENDPOINT, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          docId: item.id,
+          docType: item.docType,
+          command,
+        }),
+      });
+      if (!response.ok) {
+        const err = await response.json().catch(() => null);
+        throw new Error(err?.message || "Не удалось выполнить действие с документом.");
+      }
+      const payload = await response.json();
+      item.posted = Boolean(payload?.posted);
+      item.deletionMark = Boolean(payload?.deletionMark);
+
+      // Invalidate cached statements on and after document date (opening/closing balances shift)
+      const docDay = String(item.date || "").slice(0, 10);
+      for (const cacheKey of [...statementCache.keys()]) {
+        const [cachedDay] = cacheKey.split("|");
+        if (!docDay || cachedDay >= docDay) {
+          statementCache.delete(cacheKey);
+        }
+      }
+
+      if (payload?.updatedStatement && payload.updatedStatement.accountId) {
+        const st = {
+          date: payload.updatedStatement.date,
+          accountId: payload.updatedStatement.accountId,
+          accountName: payload.updatedStatement.accountName || item.accountName || "",
+          accountKind: payload.updatedStatement.accountKind || item.accountKind || "cash",
+          openingBalance: Number(payload.updatedStatement.openingBalance) || 0,
+          income: Number(payload.updatedStatement.income) || 0,
+          expense: Number(payload.updatedStatement.expense) || 0,
+          closingBalance: Number(payload.updatedStatement.closingBalance) || 0,
+        };
+        const stKey = statementKeyFor(st.date, st.accountId, st.accountKind);
+        statementCache.set(stKey, st);
+        if (selectedId === item.id) {
+          activeStatementKey = stKey;
+          activeStatement = st;
+          statementLoading = false;
+          statementError = "";
+          renderStatement();
+        }
+      } else if (selectedId === item.id) {
+        scheduleStatementForItem(item, { immediate: true });
+      }
+
+      renderJournalRows();
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : "Не удалось выполнить действие с документом.");
+    } finally {
+      actionBusy = false;
+    }
+  }
+
+  // Keyboard navigation: arrows / Home / End (read-only Enter), Del for deletion mark if allowed, Ctrl+F search
   attachPcListKeyboardNav({
     isActive: () => active && !section.hidden,
     moveSelection: (dir) => moveSelection(dir),
     openSelected: () => false,
     openOnF2: false,
+    onDelete: () => {
+      const access = getMoneyActionAccess();
+      if (!access.canDeletionMark) return false;
+      const selected = items.find((row) => row.id === selectedId);
+      if (!selected) return false;
+      void runDocumentAction(selected, "toggleDeletionMark");
+      return true;
+    },
   });
 
   document.addEventListener("keydown", (event) => {

@@ -3238,13 +3238,18 @@
               <span class="user-positions-nav__label">Заказ-наряды</span>
               <span class="user-positions-nav__badge" id="user-position-badge-repairs">Базовые</span>
             </button>
+            <button type="button" class="user-positions-nav__item" role="tab" id="user-position-tab-money" data-position-section="money" aria-controls="user-position-panel-money" aria-selected="false">
+              <svg class="user-positions-nav__icon" aria-hidden="true" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7.2" /><path d="M8 6.2h2.7a2 2 0 1 1 0 4H8V6.2ZM8 10.2v4.2M6.8 10.2h3.9M6.8 12.4h3.9" /></svg>
+              <span class="user-positions-nav__label">Деньги</span>
+              <span class="user-positions-nav__badge" id="user-position-badge-money">Просмотр</span>
+            </button>
             <p class="user-positions-nav__note" id="user-position-sections-note">Права на открытие разделов выдаются в карточке пользователя. Настройки должности применяются к открытым ему разделам.</p>
             <button type="button" class="pos-link-btn user-positions-nav__toggle-all" id="user-position-show-all-sections" hidden>Показать все разделы</button>
           </nav>
 
           <div class="user-positions-panels">
             <div class="user-positions-no-sections" id="user-position-no-sections" hidden>
-              <p>У сотрудников с этой должностью не включены вкладки «Проценка» и «Заказ-наряды».</p>
+              <p>У сотрудников с этой должностью не включены вкладки «Проценка», «Заказ-наряды» и «Деньги».</p>
               <button type="button" class="btn btn-light" id="user-position-no-sections-show-all">Показать все разделы</button>
             </div>
             <section class="user-positions-panel" id="user-position-panel-pricing" role="tabpanel" aria-labelledby="user-position-tab-pricing" data-position-panel="pricing">
@@ -3493,6 +3498,27 @@
                     <label><input name="goodsColPerformer" type="checkbox">Механик</label>
                     <label><input name="goodsColSeller" type="checkbox">Продавец / Добавлен</label>
                   </div>
+                </div>
+              </fieldset>
+            </section>
+
+            <section class="user-positions-panel" id="user-position-panel-money" role="tabpanel" aria-labelledby="user-position-tab-money" data-position-panel="money" hidden>
+              <div class="pos-section-head">
+                <div>
+                  <h3>Деньги (Банк и касса)</h3>
+                  <p>Просмотр журнала документов и ведомости по счетам и кассам доступен всегда при открытой вкладке «Деньги». Ниже задаются разрешения на отмену проведения и пометку на удаление.</p>
+                </div>
+              </div>
+
+              <fieldset class="pos-card">
+                <legend>Операции с документами</legend>
+                <div class="pos-toggle">
+                  <label class="pos-toggle__label"><input name="moneyCanUnpost" type="checkbox"><span>Разрешить отмену проведения</span></label>
+                  <p class="pos-toggle__desc">Позволяет отменять проведение поступлений, расходов и перемещений денег в журнале «Банк и касса».</p>
+                </div>
+                <div class="pos-toggle">
+                  <label class="pos-toggle__label"><input name="moneyCanDeletionMark" type="checkbox"><span>Разрешить пометку на удаление / снятие пометки</span></label>
+                  <p class="pos-toggle__desc">Позволяет помечать денежные документы на удаление (и снимать пометку) через контекстное меню, «Ещё» или клавишу Del.</p>
                 </div>
               </fieldset>
             </section>
@@ -3924,7 +3950,7 @@ OEM-артикул: 09117557 | Chevrolet</pre></div>
 
     <script type="module" src="/theme-ui.js?v=ny-3"></script>
     <script type="module" src="/app.js?v=partial-import-3"></script>
-    <script type="module" src="/applicability.js?v=money-1"></script>
+    <script type="module" src="/applicability.js?v=money-2"></script>
     <script type="module" src="/applicability-proxy-settings.js"></script>
     <script type="module" src="/vk-notifications-settings.js"></script>
     <script type="module" src="/order-notifications-ui.js?v=positions-sections-1"></script>

@@ -288,13 +288,16 @@ test("Money -> Bank and Cash UI: 1C journal, live statement cache, filters, coll
     const token = (await (await post("/api/nomenclature/connection", {}, { Cookie: adminCookie })).json()).token;
     const workerHeaders = { Authorization: `Bearer ${token}` };
 
-    const initialPoll = await fetch(`${origin}${integration}/requests?stock=53&waitSeconds=0`, { headers: workerHeaders });
+    const initialPoll = await fetch(`${origin}${integration}/requests?stock=54&waitSeconds=0`, { headers: workerHeaders });
     assert.equal(initialPoll.status, 200);
+
+    const docsState = ALL_DOCS.map((d) => ({ ...d }));
+    const statementsState = new Map([...STATEMENTS.entries()].map(([k, v]) => [k, { ...v }]));
 
     const workerLoop = (async () => {
       while (workerRunning) {
         try {
-          const poll = await fetch(`${origin}${integration}/requests?stock=53&waitSeconds=1`, { headers: workerHeaders });
+          const poll = await fetch(`${origin}${integration}/requests?stock=54&waitSeconds=1`, { headers: workerHeaders });
           if (!poll.ok) break;
           const { request: job } = await poll.json();
           if (!job?.options?.personnel) continue;
@@ -321,11 +324,13 @@ test("Money -> Bank and Cash UI: 1C journal, live statement cache, filters, coll
               ],
             };
           } else if (req.view === "moneyJournal") {
+            const prevDocs = ALL_DOCS.splice(0, ALL_DOCS.length, ...docsState);
+            void prevDocs;
             result = filterDocs(req);
           } else if (req.view === "moneyStatement") {
             result = {
               view: "moneyStatement",
-              ...(STATEMENTS.get(`${req.date}|${req.accountId}`) || {
+              ...(statementsState.get(`${req.date}|${req.accountId}`) || {
                 date: req.date,
                 accountId: req.accountId,
                 accountName: "",
@@ -335,6 +340,30 @@ test("Money -> Bank and Cash UI: 1C journal, live statement cache, filters, coll
                 expense: 0,
                 closingBalance: 0,
               }),
+            };
+          } else if (req.view === "moneyDocumentAction") {
+            const target = docsState.find((d) => d.id === req.docId);
+            assert.ok(target, "target doc exists");
+            const stKey = `${target.date.slice(0, 10)}|${target.accountId}`;
+            const st = statementsState.get(stKey);
+            if (req.command === "unpost") {
+              if (target.posted && st && target.direction === "expense") {
+                st.expense = Math.max(0, st.expense - Math.abs(target.amount));
+                st.closingBalance = Math.round((st.openingBalance + st.income - st.expense) * 100) / 100;
+              }
+              target.posted = false;
+            } else if (req.command === "toggleDeletionMark") {
+              target.deletionMark = !target.deletionMark;
+              if (target.deletionMark) target.posted = false;
+            }
+            result = {
+              view: "moneyDocumentAction",
+              id: target.id,
+              docType: target.docType,
+              command: req.command,
+              posted: target.posted,
+              deletionMark: target.deletionMark,
+              ...(st ? { updatedStatement: { ...st } } : {}),
             };
           } else {
             continue;
@@ -488,6 +517,49 @@ test("Money -> Bank and Cash UI: 1C journal, live statement cache, filters, coll
     await page.click("#money-filters-reset");
     await page.waitForFunction(() => document.querySelectorAll("#money-journal-rows tr[data-doc-id]").length === 6);
 
+    // Admin actions: right-click row 1 -> Unpost & Mark for deletion (with 0 extra moneyStatement requests!)
+    const statementsBeforeActions = processedJobs.filter((j) => j.view === "moneyStatement").length;
+    await page.locator(`#money-journal-rows tr[data-doc-id="${doc1Id}"]`).click({ button: "right" });
+    await page.locator('.dg-ctx-menu button[data-money-action="unpost"]').click();
+    await page.locator("dialog.dg-confirm-dialog[open] .dg-btn--danger").click();
+    await page.locator(`#money-journal-rows tr[data-doc-id="${doc1Id}"].is-unposted`).waitFor({ timeout: 5000 });
+    // Updated statement arrived inside action response: closingBalance changed from 12 530,96 -> 12 630,96
+    const stAfterUnpost = await page.locator("#money-statement").textContent();
+    assert.match(stAfterUnpost, /12\s*630,96/);
+    assert.equal(
+      processedJobs.filter((j) => j.view === "moneyStatement").length,
+      statementsBeforeActions,
+      "Expected 0 extra moneyStatement requests after unpost",
+    );
+
+    // Mark for deletion via right-click, then unmark via right-click
+    await page.locator(`#money-journal-rows tr[data-doc-id="${doc1Id}"]`).click({ button: "right" });
+    await page.locator('.dg-ctx-menu button[data-money-action="toggleDeletionMark"]').click();
+    await page.locator("dialog.dg-confirm-dialog[open] .dg-btn--danger").click();
+    await page.locator(`#money-journal-rows tr[data-doc-id="${doc1Id}"].is-deleted`).waitFor({ timeout: 5000 });
+
+    await page.locator(`#money-journal-rows tr[data-doc-id="${doc1Id}"]`).click({ button: "right" });
+    await page.locator('.dg-ctx-menu button[data-money-action="toggleDeletionMark"]', { hasText: "Снять пометку" }).click();
+    await page.locator("dialog.dg-confirm-dialog[open] .dg-btn--primary").click();
+    await page.locator(`#money-journal-rows tr[data-doc-id="${doc1Id}"]:not(.is-deleted)`).waitFor({ timeout: 5000 });
+
+    // Verify "Деньги" tab inside Settings -> Должности UI
+    await page.click("#settings-toggle");
+    await page.click("#settings-tab-users");
+    await page.click("#user-positions-open");
+    await page.click("#user-positions-add");
+    await page.fill('#user-positions-form input[name="name"]', "Кассир с отменой");
+    await page.click("#user-position-tab-money");
+    await page.locator("#user-position-panel-money").waitFor({ state: "visible" });
+    assert.equal(await page.locator("#user-position-badge-money").textContent(), "Просмотр");
+    await page.check('#user-position-panel-money input[name="moneyCanUnpost"]');
+    assert.equal(await page.locator("#user-position-badge-money").textContent(), "Отмена");
+    await page.screenshot({ path: join(screenshotDir, "money-position-settings.png"), fullPage: false });
+    await page.click('#user-positions-form button[type="submit"]');
+    await page.locator("#user-positions-list", { hasText: "Кассир с отменой" }).waitFor({ timeout: 5000 });
+    await page.click("#user-positions-close");
+    await page.click("#settings-close");
+
     // --- 2. Tablet 960x600 ---
     await page.setViewportSize({ width: 960, height: 600 });
     await page.waitForTimeout(200);
@@ -498,6 +570,50 @@ test("Money -> Bank and Cash UI: 1C journal, live statement cache, filters, coll
     assert.deepEqual(jsErrors, [], `Unexpected desktop/tablet JS errors: ${jsErrors.join("; ")}`);
     assert.deepEqual(moneyApiErrors, [], `Unexpected /api/money errors: ${moneyApiErrors.join("; ")}`);
     await desktopCtx.close();
+
+    // --- 2b. Restricted employee with "money" permission (view-only: canUnpost=false, canDeletionMark=false) ---
+    const posCreate = await post("/api/users/positions", {
+      name: "Кассир просмотр",
+      hideArticle: false,
+      hideBrand: false,
+      moneySettings: { canUnpost: false, canDeletionMark: false },
+    }, { Cookie: adminCookie });
+    assert.equal(posCreate.status, 201);
+    const viewOnlyPosId = (await posCreate.json()).position.id;
+    const empCreate = await post("/api/users", {
+      fio: "Кассир Просмотр",
+      password: "emp-password",
+      permissions: ["money"],
+      positionId: viewOnlyPosId,
+    }, { Cookie: adminCookie });
+    assert.equal(empCreate.status, 201);
+
+    const empCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const empPage = await empCtx.newPage();
+    empPage.setDefaultTimeout(8000);
+    await empPage.route("**/*", async (route) => {
+      const url = route.request().url();
+      return url.startsWith(origin) ? route.continue() : route.abort();
+    });
+    const empErrors = [];
+    empPage.on("pageerror", (e) => empErrors.push(e.message));
+
+    await empPage.goto(origin, { waitUntil: "domcontentloaded" });
+    await empPage.fill("#auth-fio", "Кассир Просмотр");
+    await empPage.fill("#auth-password", "emp-password");
+    await empPage.click("#auth-login-button");
+    await empPage.waitForSelector("#money-journal-rows tr[data-doc-id]", { timeout: 15000 });
+
+    // Right-click must NOT open unpost/delete context menu, "Ещё" must NOT contain them, Del must NOT open dialog
+    await empPage.locator(`#money-journal-rows tr[data-doc-id="${doc2Id}"]`).click({ button: "right" });
+    assert.equal(await empPage.locator('.dg-ctx-menu:not([hidden]) button[data-money-action]').count(), 0);
+    await empPage.click("#money-more");
+    assert.equal(await empPage.locator('.dg-more-menu__list:not([hidden]) button', { hasText: /Отменить проведение|Пометить на удаление/ }).count(), 0);
+    await empPage.keyboard.press("Escape");
+    await empPage.keyboard.press("Delete");
+    assert.equal(await empPage.locator("dialog[open]").count(), 0);
+    assert.deepEqual(empErrors, [], `Unexpected employee JS errors: ${empErrors.join("; ")}`);
+    await empCtx.close();
 
     // --- 3. Mobile 390x844 ---
     const mobileCtx = await browser.newContext({

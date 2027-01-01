@@ -51,6 +51,7 @@ export function setupUserPositions(messageFor) {
   const noSectionsShowAllBtn = form.querySelector("#user-position-no-sections-show-all");
   const pricingBadge = form.querySelector("#user-position-badge-pricing");
   const repairsBadge = form.querySelector("#user-position-badge-repairs");
+  const moneyBadge = form.querySelector("#user-position-badge-money");
   const repairsCustomBadge = form.querySelector("#user-position-repairs-custom");
   const repairsPresetButtons = [...form.querySelectorAll("[data-repairs-preset]")];
   const pricingCustomBadge = form.querySelector("#user-position-pricing-custom");
@@ -65,6 +66,8 @@ export function setupUserPositions(messageFor) {
   const pricingCanViewOrderNotifications = form.elements.namedItem("pricingCanViewOrderNotifications");
   const pricingCanUseSearchHistory = form.elements.namedItem("pricingCanUseSearchHistory");
   const pricingCanUseGarage = form.elements.namedItem("pricingCanUseGarage");
+  const moneyCanUnpost = form.elements.namedItem("moneyCanUnpost");
+  const moneyCanDeletionMark = form.elements.namedItem("moneyCanDeletionMark");
 
   const hideArticle = form.elements.namedItem("hideArticle");
   const hideBrand = form.elements.namedItem("hideBrand");
@@ -237,6 +240,47 @@ export function setupUserPositions(messageFor) {
     ].filter(Boolean);
     const tags = [...extras, ...locked];
     return tags.length ? `Черновики (${tags.join(", ")})` : "Черновики в заказах";
+  }
+
+  function normalizeMoneySettings(raw) {
+    return {
+      canUnpost: raw?.canUnpost === true,
+      canDeletionMark: raw?.canDeletionMark === true,
+    };
+  }
+
+  function applyMoneyForm(raw) {
+    const m = normalizeMoneySettings(raw);
+    if (moneyCanUnpost) moneyCanUnpost.checked = m.canUnpost;
+    if (moneyCanDeletionMark) moneyCanDeletionMark.checked = m.canDeletionMark;
+    syncMoneyBadge();
+  }
+
+  function readMoneyForm() {
+    return {
+      canUnpost: Boolean(moneyCanUnpost?.checked),
+      canDeletionMark: Boolean(moneyCanDeletionMark?.checked),
+    };
+  }
+
+  function formatMoneySummary(raw) {
+    const m = normalizeMoneySettings(raw);
+    if (m.canUnpost && m.canDeletionMark) return "Отмена проведения и удаление";
+    if (m.canUnpost) return "Отмена проведения";
+    if (m.canDeletionMark) return "Пометка на удаление";
+    return "Только просмотр";
+  }
+
+  function syncMoneyBadge() {
+    if (!moneyBadge) return;
+    const m = readMoneyForm();
+    moneyBadge.textContent = m.canUnpost && m.canDeletionMark
+      ? "Полный"
+      : m.canUnpost
+        ? "Отмена"
+        : m.canDeletionMark
+          ? "Удаление"
+          : "Просмотр";
   }
 
   function applyPricingForm(settings) {
@@ -582,11 +626,11 @@ export function setupUserPositions(messageFor) {
 
   function getPositionSectionScope(positionId) {
     if (!positionId) {
-      return { assignedCount: 0, restricted: false, visibleSections: new Set(["pricing", "repairs"]) };
+      return { assignedCount: 0, restricted: false, visibleSections: new Set(["pricing", "repairs", "money"]) };
     }
     const assigned = users.filter((u) => !u.isAdmin && u.positionId === positionId);
     if (!assigned.length) {
-      return { assignedCount: 0, restricted: false, visibleSections: new Set(["pricing", "repairs"]) };
+      return { assignedCount: 0, restricted: false, visibleSections: new Set(["pricing", "repairs", "money"]) };
     }
     const visibleSections = new Set();
     if (assigned.some((u) => Array.isArray(u.permissions) && u.permissions.includes("markup"))) {
@@ -594,6 +638,9 @@ export function setupUserPositions(messageFor) {
     }
     if (assigned.some((u) => Array.isArray(u.permissions) && u.permissions.includes("repairs"))) {
       visibleSections.add("repairs");
+    }
+    if (assigned.some((u) => Array.isArray(u.permissions) && u.permissions.includes("money"))) {
+      visibleSections.add("money");
     }
     return { assignedCount: assigned.length, restricted: true, visibleSections };
   }
@@ -630,7 +677,7 @@ export function setupUserPositions(messageFor) {
       if (!hasHiddenSections) {
         sectionsNote.textContent = defaultSectionsNote;
       } else if (!showAllSections && shown.size === 0) {
-        sectionsNote.textContent = `У сотрудников с этой должностью (${scope.assignedCount} чел.) не включены «Проценка» и «Заказ-наряды».`;
+        sectionsNote.textContent = `У сотрудников с этой должностью (${scope.assignedCount} чел.) не включены «Проценка», «Заказ-наряды» и «Деньги».`;
       } else if (!showAllSections) {
         sectionsNote.textContent = `Показаны разделы, включённые у сотрудников с этой должностью (${scope.assignedCount} чел.).`;
       } else {
@@ -671,6 +718,7 @@ export function setupUserPositions(messageFor) {
     form.hidden = false;
     name.value = item?.name ?? "";
     applyPricingForm(item?.pricingSettings ?? DEFAULT_PRICING_SETTINGS);
+    applyMoneyForm(item?.moneySettings);
     hideArticle.checked = item?.hideArticle ?? false;
     hideBrand.checked = item?.hideBrand ?? false;
     showAllOpenRepairs.checked = item?.showAllOpenRepairs ?? false;
@@ -758,6 +806,9 @@ export function setupUserPositions(messageFor) {
       const scope = getPositionSectionScope(item.id);
       const showPricingChip = !scope.restricted || scope.visibleSections.has("pricing");
       const showRepairsChip = !scope.restricted || scope.visibleSections.has("repairs");
+      const showMoneyChip = !scope.restricted
+        ? Boolean(item.moneySettings?.canUnpost || item.moneySettings?.canDeletionMark)
+        : scope.visibleSections.has("money");
 
       if (showPricingChip) {
         const pricingNormalized = normalizePricingSettings(item.pricingSettings);
@@ -791,10 +842,17 @@ export function setupUserPositions(messageFor) {
         sections.append(repairsLine);
       }
 
-      if (!showPricingChip && !showRepairsChip) {
+      if (showMoneyChip) {
+        const moneyLine = document.createElement("span");
+        moneyLine.className = "user-positions-chip user-positions-chip--repairs panel__meta";
+        moneyLine.textContent = `Деньги: ${formatMoneySummary(item.moneySettings)}`;
+        sections.append(moneyLine);
+      }
+
+      if (!showPricingChip && !showRepairsChip && !showMoneyChip) {
         const noneLine = document.createElement("span");
         noneLine.className = "user-positions-chip user-positions-chip--repairs panel__meta";
-        noneLine.textContent = "У сотрудников не включены «Проценка» и «Заказ-наряды»";
+        noneLine.textContent = "У сотрудников не включены «Проценка», «Заказ-наряды» и «Деньги»";
         sections.append(noneLine);
       }
 
@@ -1045,6 +1103,10 @@ export function setupUserPositions(messageFor) {
     input?.addEventListener("change", syncRepairsBadge);
   }
 
+  for (const input of [moneyCanUnpost, moneyCanDeletionMark]) {
+    input?.addEventListener("change", syncMoneyBadge);
+  }
+
   for (const { input } of goodsColumnInputs) {
     input?.addEventListener("change", () => {
       syncGoodsColumnsControls();
@@ -1110,6 +1172,7 @@ export function setupUserPositions(messageFor) {
         orderRestrictions: readOrderRestrictionsForm(),
       },
       pricingSettings: readPricingForm(),
+      moneySettings: readMoneyForm(),
     });
   });
 
