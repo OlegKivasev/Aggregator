@@ -537,6 +537,18 @@ test("Company tab: Employees 1C tree & Mechanic Salary (60%/40%) with hover brea
           if (!poll.ok) break;
           const { request: job } = await poll.json();
           if (!job?.options?.personnel) continue;
+          // 1C worker parses job JSON with ПрочитатьJSON(Чтение) (Structure mode): every JSON object key must be a valid 1C identifier.
+          const assert1CStructKeys = (val, path = "options") => {
+            if (Array.isArray(val)) {
+              val.forEach((item, i) => assert1CStructKeys(item, `${path}[${i}]`));
+            } else if (val && typeof val === "object") {
+              for (const [k, v] of Object.entries(val)) {
+                assert.match(k, /^[A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё0-9_]*$/, `Invalid 1C Structure key ${JSON.stringify(k)} at ${path}`);
+                assert1CStructKeys(v, `${path}.${k}`);
+              }
+            }
+          };
+          assert1CStructKeys(job.options);
           const req = job.options.personnel;
           processedJobs.push(req);
           let result;
@@ -1195,6 +1207,7 @@ test("Company tab: Employees 1C tree & Mechanic Salary (60%/40%) with hover brea
     // Check desktop & mobile (390px) overflow on Salary
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
     await page.setViewportSize({ width: 390, height: 844 });
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     if (process.env.COMPANY_SCREENSHOT_DIR) {
       await page.screenshot({ path: join(process.env.COMPANY_SCREENSHOT_DIR, "salary-mobile.png"), fullPage: true });
     }

@@ -31,13 +31,18 @@ export interface PersonnelSalaryWorkedDayItem {
   amount: number;
 }
 
+export interface PersonnelOfficialSalaryEntry {
+  employeeId: string;
+  monthlyAmount: number;
+}
+
 export type PersonnelRequest =
   | { view: "grossProfitRanking"; from: string; to: string; clientType: PersonnelClientType }
   | { view: "grossProfitDetails"; employeeId: string; from: string; to: string; clientType: PersonnelClientType }
   | { view: "employees" }
-  | { view: "salaryRanking"; from: string; to: string; clientType: PersonnelClientType; officialSalaries?: Record<string, number> }
-  | { view: "salaryDetails"; employeeId: string; from: string; to: string; clientType: PersonnelClientType; officialSalaries?: Record<string, number> }
-  | { view: "salaryPayoutContext"; employeeId: string; from: string; to: string; officialSalaries?: Record<string, number> }
+  | { view: "salaryRanking"; from: string; to: string; clientType: PersonnelClientType; officialSalaries?: PersonnelOfficialSalaryEntry[] }
+  | { view: "salaryDetails"; employeeId: string; from: string; to: string; clientType: PersonnelClientType; officialSalaries?: PersonnelOfficialSalaryEntry[] }
+  | { view: "salaryPayoutContext"; employeeId: string; from: string; to: string; officialSalaries?: PersonnelOfficialSalaryEntry[] }
   | { view: "salaryPayoutHistory"; from: string; to: string }
   | { view: "moneyLookups" }
   | {
@@ -86,7 +91,7 @@ export type PersonnelRequest =
       comment: string;
       issuerName: string;
       issuerUserId?: string;
-      officialSalaries?: Record<string, number>;
+      officialSalaries?: PersonnelOfficialSalaryEntry[];
     }
   | { view: "dailyReportsLookups" }
   | {

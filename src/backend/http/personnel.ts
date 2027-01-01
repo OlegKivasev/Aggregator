@@ -83,7 +83,10 @@ export async function servePersonnel(
     }
 
     const officialMap = officialStore ? officialStore.getAll() : {};
-    const hasOfficial = Object.keys(officialMap).length > 0;
+    const officialEntries = Object.entries(officialMap)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([employeeId, monthlyAmount]) => ({ employeeId, monthlyAmount }));
+    const hasOfficial = officialEntries.length > 0;
     if (
       hasOfficial
       && (read.view === "salaryRanking"
@@ -91,7 +94,7 @@ export async function servePersonnel(
         || read.view === "salaryPayoutContext"
         || read.view === "createSalaryPayout")
     ) {
-      read = { ...read, officialSalaries: officialMap };
+      read = { ...read, officialSalaries: officialEntries };
     }
 
     const started = performance.now();
