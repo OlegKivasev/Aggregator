@@ -498,7 +498,32 @@ test("Playwright E2E: Daily Reports PC (1440x900), Tablet (960x600), Phone (390x
 
     await page.screenshot({ path: join(screenshotDir, "dr-pc-list.png") });
 
-    // Right-click 26.12.2026 -> Отменить проведение (0 extra list queries!)
+    // Left-click single selection, Ctrl+Click multi-selection, and verify 0 errors before right-click PKM!
+    await page.click(`#daily-reports-function tbody tr[data-doc-id="${doc2Id}"]`);
+    const selAfterSingle = await page.evaluate(() => ({
+      selected: [...document.querySelectorAll("#daily-reports-function tbody tr.is-selected")].map((r) => r.dataset.docId),
+      feedback: document.querySelector("#daily-reports-function .dr-feedback:not([hidden])")?.textContent || "",
+    }));
+    assert.deepEqual(selAfterSingle.selected, [doc2Id], "Single left-click must select clicked row");
+    assert.equal(selAfterSingle.feedback, "", "No error banner after left-click selection");
+
+    await page.click(`#daily-reports-function tbody tr[data-doc-id="${doc3Id}"]`, { modifiers: ["Control"] });
+    const selAfterCtrl = await page.evaluate(() =>
+      [...document.querySelectorAll("#daily-reports-function tbody tr.is-selected")].map((r) => r.dataset.docId),
+    );
+    assert.deepEqual(selAfterCtrl, [doc2Id, doc3Id], "Ctrl+Click must select multiple rows");
+
+    // Double-click existing document -> NO row inside should be pre-selected yellow!
+    await page.dblclick(`#daily-reports-function tbody tr[data-doc-id="${doc1Id}"]`);
+    await page.waitForSelector(".dr-doc-view:not([hidden]) .dr-rows-table tbody tr");
+    const preSelectedInside = await page.evaluate(() =>
+      document.querySelectorAll(".dr-doc-view .dr-rows-table tbody tr.is-selected").length,
+    );
+    assert.equal(preSelectedInside, 0, "Opening an existing document must NOT pre-select row 1 in yellow");
+    await page.click('.dr-doc-toolbar button:has-text("← К списку")');
+    await page.waitForSelector(".dr-list-view:not([hidden])");
+
+    // Right-click 26.12.2026 AFTER left-clicking -> Отменить проведение (0 extra list queries!)
     const listCallsBeforeAction = counters.list;
     await page.click(`#daily-reports-function tbody tr[data-doc-id="${doc2Id}"]`, { button: "right" });
     await page.click('.dg-ctx-menu__item:has-text("Отменить проведение")');

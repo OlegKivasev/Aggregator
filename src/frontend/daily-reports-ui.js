@@ -600,17 +600,15 @@ export function bootstrapDailyReports(section, { onSwitchCompanySection } = {}) 
       const tr = event.target.closest("tr[data-doc-id]");
       if (!tr) return;
       const docId = tr.dataset.docId;
-      const orderedIds = listState.items.map((x) => x.id);
-      const next = applyPcRowSelectionClick(event, {
-        rowId: docId,
-        orderedIds,
-        selectedIds: listState.selectedIds,
-        activeId: listState.activeId,
-        containerEl: listGrid.tbody,
+      const orderedKeys = listState.items.map((x) => x.id);
+      const res = applyPcRowSelectionClick(event, {
+        key: docId,
+        orderedKeys,
+        selectedSet: listState.selectedIds,
+        anchorKey: listState.activeId || null,
       });
-      if (!next) return;
-      listState.selectedIds = next.selectedIds;
-      listState.activeId = next.activeId;
+      if (res.textSelected) return;
+      listState.activeId = res.anchorKey || docId;
       syncSelectedRowClasses();
     });
 
@@ -1095,7 +1093,7 @@ export function bootstrapDailyReports(section, { onSwitchCompanySection } = {}) 
         })),
       };
       docDirty = false;
-      selectedDocRowIdx = docState.rows.length ? 0 : -1;
+      selectedDocRowIdx = -1;
       mode = "document";
       switchViewMode();
       renderDocumentView();
@@ -1554,9 +1552,9 @@ export function bootstrapDailyReports(section, { onSwitchCompanySection } = {}) 
             endTime: "",
             durationText: "",
           });
-          selectedDocRowIdx = docState.rows.length - 1;
+          selectedDocRowIdx = -1;
           docDirty = true;
-          renderWorkRows({ focusEmployeeRowIdx: selectedDocRowIdx });
+          renderWorkRows({ focusEmployeeRowIdx: docState.rows.length - 1 });
           syncHeaderDayUi();
         },
       });
@@ -1662,7 +1660,10 @@ export function bootstrapDailyReports(section, { onSwitchCompanySection } = {}) 
         const calc = computeRowDuration(row);
         if (!calc.valid) tr.classList.add("dr-work-row--invalid");
 
-        tr.addEventListener("mousedown", () => {
+        tr.addEventListener("mousedown", (ev) => {
+          // Clicking an input inside the row edits that field without turning the whole row yellow;
+          // clicking the row number or non-input cell selects the row for ↑/↓/Delete toolbar actions.
+          if (ev.target.closest("input, button, .dg-combo__menu")) return;
           if (selectedDocRowIdx !== idx) {
             selectedDocRowIdx = idx;
             for (const other of tbody.querySelectorAll("tr")) {
