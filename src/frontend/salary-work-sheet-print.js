@@ -1,6 +1,5 @@
-// Printable monochrome A4 Landscape Employee Work Sheet ("Лист учёта выполненных работ").
-// Designed for mechanics/employees to log completed jobs by hand, get senior mechanic sign-off,
-// and hand in to the shop for 1C entry & counter-signature.
+// Printable monochrome A4 Landscape Employee Work Sheet.
+// Minimal layout: employee name on top + 6-column table only.
 
 function escapeHtml(value) {
   return String(value ?? "")
@@ -28,24 +27,13 @@ function renderBlankRows(count) {
   return rows.join("");
 }
 
-function renderSheetPage(empName, empPosition, pageNum, totalPages, rowsCount) {
-  const pageTag = totalPages > 1 ? `Стр. ${pageNum} из ${totalPages}` : "Лист № ________";
-  const posPart = empPosition ? `<span class="emp-pos">(${escapeHtml(empPosition)})</span>` : "";
-
+function renderSheetPage(empName, rowsCount) {
   return `
     <section class="sheet-page">
       <header class="sheet-head">
-        <div class="sheet-head__left">
-          <div class="sheet-kicker">ЛИСТ УЧЁТА ВЫПОЛНЕННЫХ РАБОТ</div>
-          <div class="sheet-employee">
-            <span class="emp-label">Сотрудник:</span>
-            <strong class="emp-name">${escapeHtml(empName || "________________________________________")}</strong>
-            ${posPart}
-          </div>
-        </div>
-        <div class="sheet-head__right">
-          <div class="sheet-meta-line">${escapeHtml(pageTag)}</div>
-          <div class="sheet-meta-line">Период: ______________________</div>
+        <div class="sheet-employee">
+          <span class="emp-label">Сотрудник:</span>
+          <strong class="emp-name">${escapeHtml(empName || "________________________________________")}</strong>
         </div>
       </header>
 
@@ -55,7 +43,7 @@ function renderSheetPage(empName, empPosition, pageNum, totalPages, rowsCount) {
             <th class="col-date">Дата</th>
             <th class="col-car">Автомобиль</th>
             <th class="col-works">Выполненные работы</th>
-            <th class="col-amount">Сумма, ₽</th>
+            <th class="col-amount">Сумма</th>
             <th class="col-sig-senior">Подпись старшего механика</th>
             <th class="col-sig-shop">Подпись сотрудника (внёс в базу)</th>
           </tr>
@@ -64,30 +52,24 @@ function renderSheetPage(empName, empPosition, pageNum, totalPages, rowsCount) {
           ${renderBlankRows(rowsCount)}
         </tbody>
       </table>
-
-      <footer class="sheet-foot">
-        <span>Заполняется сотрудником → подпись старшего механика → внесение в базу и подпись в магазине</span>
-        <span>Итого по листу: ________________ ₽</span>
-      </footer>
     </section>
   `;
 }
 
-export function buildEmployeeWorkSheetHtml(employee, { doubleSided = false, rowsPerPage = 12 } = {}) {
+export function buildEmployeeWorkSheetHtml(employee, { doubleSided = false, rowsPerPage = 13 } = {}) {
   const empName = (employee?.name || "").trim();
-  const empPosition = (employee?.position || "").trim();
-  const safeRows = Number.isInteger(rowsPerPage) && rowsPerPage >= 6 && rowsPerPage <= 20 ? rowsPerPage : 12;
+  const safeRows = Number.isInteger(rowsPerPage) && rowsPerPage >= 6 && rowsPerPage <= 20 ? rowsPerPage : 13;
   const totalPages = doubleSided ? 2 : 1;
   const pages = [];
   for (let p = 1; p <= totalPages; p += 1) {
-    pages.push(renderSheetPage(empName, empPosition, p, totalPages, safeRows));
+    pages.push(renderSheetPage(empName, safeRows));
   }
 
   return `<!DOCTYPE html>
 <html lang="ru">
 <head>
   <meta charset="UTF-8" />
-  <title>Листок работ — ${escapeHtml(empName || "Сотрудник")}</title>
+  <title>${escapeHtml(empName || "Сотрудник")}</title>
   <style>
     @page {
       size: A4 landscape;
@@ -117,7 +99,7 @@ export function buildEmployeeWorkSheetHtml(employee, { doubleSided = false, rows
         max-width: calc(100vw - 24px);
         margin: 0 auto 14px;
         background: #ffffff;
-        padding: 8mm 9mm;
+        padding: 7mm 9mm;
         box-shadow: 0 4px 18px rgba(15, 23, 42, 0.14);
       }
     }
@@ -125,7 +107,7 @@ export function buildEmployeeWorkSheetHtml(employee, { doubleSided = false, rows
       .sheet-page {
         width: 297mm;
         height: 210mm;
-        padding: 8mm 9mm;
+        padding: 7mm 9mm;
         page-break-after: always;
         break-after: page;
         display: flex;
@@ -137,20 +119,7 @@ export function buildEmployeeWorkSheetHtml(employee, { doubleSided = false, rows
       }
     }
     .sheet-head {
-      display: flex;
-      justify-content: space-between;
-      align-items: flex-end;
-      gap: 10mm;
-      padding-bottom: 3mm;
-      margin-bottom: 3mm;
-      border-bottom: 1.4pt solid #111111;
-    }
-    .sheet-kicker {
-      font-size: 8.5pt;
-      font-weight: 700;
-      letter-spacing: 0.08em;
-      color: #333333;
-      margin-bottom: 1.5mm;
+      margin-bottom: 3.5mm;
     }
     .sheet-employee {
       font-size: 13pt;
@@ -159,26 +128,11 @@ export function buildEmployeeWorkSheetHtml(employee, { doubleSided = false, rows
     .emp-label {
       font-weight: 600;
       color: #222222;
-      margin-right: 1.5mm;
+      margin-right: 2mm;
     }
     .emp-name {
       font-weight: 800;
       color: #000000;
-    }
-    .emp-pos {
-      font-size: 9.5pt;
-      font-weight: 500;
-      color: #444444;
-      margin-left: 2mm;
-    }
-    .sheet-head__right {
-      text-align: right;
-      white-space: nowrap;
-      font-size: 9pt;
-      color: #222222;
-    }
-    .sheet-meta-line + .sheet-meta-line {
-      margin-top: 1.5mm;
     }
     .work-table {
       width: 100%;
@@ -201,7 +155,7 @@ export function buildEmployeeWorkSheetHtml(employee, { doubleSided = false, rows
       line-height: 1.2;
     }
     .work-table tbody td {
-      height: 12.6mm;
+      height: 13.2mm;
     }
     .col-date {
       width: 9%;
@@ -220,16 +174,6 @@ export function buildEmployeeWorkSheetHtml(employee, { doubleSided = false, rows
     }
     .col-sig-shop {
       width: 12%;
-    }
-    .sheet-foot {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 8mm;
-      margin-top: 2.5mm;
-      font-size: 8.5pt;
-      color: #333333;
-      font-weight: 600;
     }
   </style>
 </head>
@@ -293,9 +237,8 @@ export function openEmployeeWorkSheetPreview(employee) {
   }
 
   const empName = (employee?.name || "Сотрудник").trim();
-  const empPos = (employee?.position || "").trim();
   if (subtitle) {
-    subtitle.textContent = empPos ? `${empName} · ${empPos} · А4 альбомная` : `${empName} · А4 альбомная`;
+    subtitle.textContent = empName;
   }
 
   const renderPreview = () => {

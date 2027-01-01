@@ -1049,27 +1049,27 @@ test("salary receipt formatting: amountToWordsRu declensions, month labels, and 
   assert.match(fixedHtml, /должностной оклад: 50\s?000,00\u00A0₽\/мес\./);
   assert.match(fixedHtml, /Двадцать тысяч рублей 00 копеек/);
 
-  // Employee Work Sheet (A4 landscape, 6 required columns, XSS escaping, double-sided mode)
+  // Employee Work Sheet (A4 landscape, minimal: only employee name + 6 required columns, XSS escaping, double-sided mode)
   const wsHtml = buildEmployeeWorkSheetHtml({
     name: "Иванов <script>x</script> Алексей",
     position: "Автомеханик",
   });
   assert.match(wsHtml, /@page\s*\{[^}]*size:\s*A4 landscape;/);
-  assert.match(wsHtml, /ЛИСТ УЧЁТА ВЫПОЛНЕННЫХ РАБОТ/);
   assert.match(wsHtml, /Иванов &lt;script&gt;x&lt;\/script&gt; Алексей/);
   assert.doesNotMatch(wsHtml, /<script>x<\/script>/);
+  assert.doesNotMatch(wsHtml, /ЛИСТ УЧЁТА ВЫПОЛНЕННЫХ РАБОТ/);
+  assert.doesNotMatch(wsHtml, /Итого по листу/);
+  assert.doesNotMatch(wsHtml, /Период:/);
   assert.match(wsHtml, /<th class="col-date">Дата<\/th>/);
   assert.match(wsHtml, /<th class="col-car">Автомобиль<\/th>/);
   assert.match(wsHtml, /<th class="col-works">Выполненные работы<\/th>/);
-  assert.match(wsHtml, /<th class="col-amount">Сумма, ₽<\/th>/);
+  assert.match(wsHtml, /<th class="col-amount">Сумма<\/th>/);
   assert.match(wsHtml, /<th class="col-sig-senior">Подпись старшего механика<\/th>/);
   assert.match(wsHtml, /<th class="col-sig-shop">Подпись сотрудника \(внёс в базу\)<\/th>/);
   assert.equal((wsHtml.match(/class="sheet-page"/g) || []).length, 1);
 
   const wsDouble = buildEmployeeWorkSheetHtml({ name: "Петров Дмитрий" }, { doubleSided: true });
   assert.equal((wsDouble.match(/class="sheet-page"/g) || []).length, 2);
-  assert.match(wsDouble, /Стр\. 1 из 2/);
-  assert.match(wsDouble, /Стр\. 2 из 2/);
 });
 
 test("personnel HTTP API enforces auth, v26 worker gating, deduplication and Server-Timing", async () => {
