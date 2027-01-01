@@ -624,8 +624,8 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
   align-items: stretch;
   gap: 10px;
   padding: 12px 24px;
-  border-top: 1px solid var(--order-line);
-  background: var(--order-surface);
+  border-top: 1px solid var(--order-line, var(--dg-cell-rule, #dde5ee));
+  background: var(--order-surface, var(--dg-chrome, #f1f4f8));
 }
 
 .repair-order-footer__ledger {
@@ -677,10 +677,10 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
 .repair-order-subtotal-item dd { font-size: 15px; font-weight: 700; color: #314252; }
 .repair-order-total-item {
   padding-left: 20px;
-  border-left: 1px solid var(--order-line);
+  border-left: 1px solid var(--order-line, var(--dg-cell-rule, #dde5ee));
 }
 .repair-order-total-item:first-child { padding-left: 0; border-left: 0; }
-.repair-order-total-item dd { font-size: 21px; font-weight: 800; color: var(--order-ink); letter-spacing: -0.01em; }
+.repair-order-total-item dd { font-size: 21px; font-weight: 800; color: var(--order-ink, var(--dg-ink, #16232e)); letter-spacing: -0.01em; }
 .repair-order-due-item dd { font-size: 15px; font-weight: 750; color: #a32f27; }
 
 /* List-level draft badge */
@@ -1346,15 +1346,15 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
   gap: 8px 14px;
   margin-bottom: 10px;
   padding: 7px 12px;
-  border: 1px solid var(--order-line);
+  border: 1px solid var(--order-line, var(--dg-cell-rule, #dde5ee));
   border-radius: 8px;
-  background: var(--order-surface);
+  background: var(--order-surface, var(--dg-chrome, #f1f4f8));
 }
 
 .order-discount-bar__label {
   font-size: 12.5px;
   font-weight: 700;
-  color: var(--order-ink);
+  color: var(--order-ink, var(--dg-ink, #16232e));
 }
 
 .order-discount-bar__controls {
@@ -1381,7 +1381,7 @@ html:has(.repair-order[open]:not(.repair-order--workspace-tab)) { overflow: hidd
 .order-discount-inputs__unit {
   font-size: 11.5px;
   font-weight: 700;
-  color: var(--order-muted);
+  color: var(--order-muted, var(--dg-ink-muted, #5b6d82));
 }
 
 .order-edit-input--disc-pct { width: 54px; padding: 0 5px; }

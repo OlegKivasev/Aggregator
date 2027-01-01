@@ -144,10 +144,10 @@ test("Новый заказ-наряд: Договор + Пробег в одн�
     await form.locator(".dg-ctx-menu:not([hidden]) .dg-ctx-menu__item").first().click();
     assert.equal(await form.locator(".dg-doc-scroll tbody tr.dg-row").count(), 1);
 
-    // Возвращаем физлицо (в футере единый тумблер Наличными/Картой, по умолчанию Картой -> +5% на работы)
+    // Возвращаем физлицо (в едином футере .repair-order-footer тумблер Наличными/Картой, по умолчанию Картой -> +5% на работы)
     assert.equal(await form.locator('.dg-checkbox-field input[type="checkbox"]').count(), 0, "Cash checkbox must be removed from new work order header");
-    const payCashBtn = form.locator('.dg-footer .repair-order-payment [data-payment="cash"]');
-    const payCardBtn = form.locator('.dg-footer .repair-order-payment [data-payment="card"]');
+    const payCashBtn = form.locator('.repair-order-footer .repair-order-payment [data-payment="cash"]');
+    const payCardBtn = form.locator('.repair-order-footer .repair-order-payment [data-payment="card"]');
     // Для юрлица тумблер оплаты скрыт
     assert.equal(await payCashBtn.isVisible(), false, "Payment toggle must be hidden for legal entity");
 
@@ -215,6 +215,14 @@ test("Новый заказ-наряд: Договор + Пробег в одн�
     const workRowCard = form.locator(".dg-doc-scroll tbody tr.dg-row").first();
     assert.match((await workRowCard.locator('td[data-dg-edit-cell="price"]').textContent() || "").replace(/\u00a0/g, " "), /10 500,00/);
     assert.match((await workRowCard.locator('td[data-dg-edit-cell="sum"]').textContent() || "").replace(/\u00a0/g, " "), /21 000,00/);
+
+    // Единый нижний леджер (.repair-order-footer): показывает разбивку «Работы» и крупное «Всего» как в открытом заказ-наряде
+    const footerLedger = form.locator(".repair-order-footer .repair-order-footer__ledger");
+    assert.equal(await footerLedger.isVisible(), true);
+    const footerWorkSub = (await footerLedger.locator(".repair-order-subtotal-item", { hasText: "Работы" }).locator("dd").textContent() || "").replace(/\u00a0/g, " ");
+    const footerGrand = (await footerLedger.locator(".repair-order-total-item dd").textContent() || "").replace(/\u00a0/g, " ");
+    assert.match(footerWorkSub, /21 000,00/);
+    assert.match(footerGrand, /21 000,00/);
 
     assert.deepEqual(errors, []);
   } finally {

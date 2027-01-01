@@ -741,14 +741,17 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
     paymentCardBtn.type = "button";
     paymentCardBtn.dataset.payment = "card";
     paymentToggleGroup.append(paymentCashBtn, paymentCardBtn);
+    let onPaymentToggleLayoutChanged = () => {};
     const syncPaymentToggleUi = () => {
       if (!workOrder || customerIsLegal) {
         paymentToggleGroup.hidden = true;
+        onPaymentToggleLayoutChanged();
         return;
       }
       paymentToggleGroup.hidden = false;
       paymentCashBtn.setAttribute("aria-pressed", String(Boolean(model.cashPayment)));
       paymentCardBtn.setAttribute("aria-pressed", String(!model.cashPayment));
+      onPaymentToggleLayoutChanged();
     };
     paymentCashBtn.addEventListener("click", () => {
       if (customerIsLegal || model.cashPayment) return;
@@ -1290,20 +1293,203 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
     });
     const currentUserSeller = window.aggregatorAuthState?.user?.displayName || window.aggregatorAuthState?.user?.name || "—";
 
-    const footer = node("footer", undefined, "dg-footer");
-    const footerLeft = node("div", undefined, "dg-footer__left");
-    const footerCount = node("span", "Позиций: 0", "dg-footer__meta");
-    if (workOrder) footerLeft.append(paymentToggleGroup);
-    footerLeft.append(footerCount);
-    const footerRight = node("div", undefined, "dg-footer__right");
-    const footerTotal = node("span", "Всего: 0,00 ₽", "dg-footer__sum");
-    footerRight.append(footerTotal);
-    footer.append(footerLeft, footerRight);
+    const currencyMoney = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });
+    const footer = node("footer", undefined, "repair-order-footer dg-new-order-footer");
+    const footerLedger = node("div", undefined, "repair-order-footer__ledger");
+    if (workOrder) footerLedger.append(paymentToggleGroup);
+    const footerDiscountSlot = node("div", undefined, "dg-new-order-footer__discount-slot");
+    footerDiscountSlot.hidden = true;
+    const footerTotals = node("dl");
+    footerTotals.setAttribute("aria-live", "polite");
+    footerTotals.setAttribute("aria-atomic", "true");
+    footerLedger.append(footerDiscountSlot, footerTotals);
+    footer.append(footerLedger);
 
-    const calcSum = (arr) => arr.reduce((acc, r) => acc + amount((Number(r.quantity) || 0) * (Number(r.price) || 0)), 0);
+    const authUserCreate = window.aggregatorAuthState?.user;
+    const isFullAdminCreate = !authUserCreate || Boolean(authUserCreate.isAdmin);
+    const ordRestrCreate = authUserCreate?.repairSettings?.orderRestrictions;
+    const allowManualDiscountsCreate = isFullAdminCreate || ordRestrCreate?.allowManualDiscounts !== false;
+    const maxManualDiscountPctCreate = () => {
+      if (isFullAdminCreate) return 100;
+      const cash = Boolean(workOrder && !customerIsLegal && model.cashPayment);
+      const rawMax = cash
+        ? (typeof ordRestrCreate?.maxCashDiscountPercent === "number" ? ordRestrCreate.maxCashDiscountPercent : 20)
+        : (typeof ordRestrCreate?.maxCardDiscountPercent === "number" ? ordRestrCreate.maxCardDiscountPercent : 23);
+      return Math.max(0, Math.min(100, rawMax));
+    };
+
+    const calcGoodsRowGross = (r) => amount((Number(r?.quantity) || 0) * (Number(r?.price) || 0));
+    const calcGoodsRowDiscount = (r) => {
+      if (!r || r.noAccounting) return 0;
+      const gross = calcGoodsRowGross(r);
+      if (gross <= 0) return 0;
+      if (r.discountMode === "amount") return Math.min(gross, amount(Math.max(0, Number(r.discountAmount) || 0)));
+      const pct = Number(r.discountPercent) || 0;
+      if (pct > 0) return Math.min(gross, amount((gross * pct) / 100));
+      return Math.min(gross, amount(Math.max(0, Number(r.discountAmount) || 0)));
+    };
+    const calcGoodsRowNet = (r) => {
+      if (!r || r.noAccounting) return 0;
+      return Math.max(0, amount(calcGoodsRowGross(r) - calcGoodsRowDiscount(r)));
+    };
+    const calcGoodsSum = (arr) => arr.reduce((acc, r) => amount(acc + calcGoodsRowNet(r)), 0);
+    const calcWorksSum = (arr) => arr.reduce((acc, r) => amount(acc + amount((Number(r.quantity) || 0) * (Number(r.price) || 0))), 0);
+
+    const computeNewGoodsDiscountSummary = () => {
+      let discountableCount = 0;
+      let totalGross = 0;
+      let totalDiscountAmount = 0;
+      for (const r of model.goods) {
+        if (!r || !r.productId || r.noAccounting) continue;
+        discountableCount += 1;
+        const gross = calcGoodsRowGross(r);
+        totalGross = amount(totalGross + gross);
+        totalDiscountAmount = amount(totalDiscountAmount + calcGoodsRowDiscount(r));
+      }
+      const totalDiscountPercent = totalGross > 0 && totalDiscountAmount > 0
+        ? Math.round((totalDiscountAmount / totalGross) * 10000) / 100
+        : 0;
+      return { discountableCount, totalGross, totalDiscountAmount, totalDiscountPercent };
+    };
+
+    const applyNewGoodsDiscountPercent = (rawPct) => {
+      if (!allowManualDiscountsCreate) return;
+      const pct = Math.max(0, Math.min(maxManualDiscountPctCreate(), Math.round((Number(rawPct) || 0) * 100) / 100));
+      for (const r of model.goods) {
+        if (!r || !r.productId || r.noAccounting) continue;
+        const gross = calcGoodsRowGross(r);
+        r.discountPercent = pct;
+        r.discountAmount = amount((gross * pct) / 100);
+        r.discountMode = "percent";
+      }
+      renderRows();
+    };
+
+    const applyNewGoodsDiscountAmount = (rawAmt) => {
+      if (!allowManualDiscountsCreate) return;
+      const targets = [];
+      let totalGrossMinor = 0;
+      for (const r of model.goods) {
+        if (!r || !r.productId || r.noAccounting) continue;
+        const grossMinor = Math.round(calcGoodsRowGross(r) * 100);
+        if (grossMinor <= 0) continue;
+        totalGrossMinor += grossMinor;
+        targets.push({ r, grossMinor });
+      }
+      if (!targets.length || totalGrossMinor <= 0) return;
+      const maxAllowedMinor = Math.round((totalGrossMinor * maxManualDiscountPctCreate()) / 100);
+      const targetMinor = Math.min(maxAllowedMinor, Math.max(0, Math.round((Number(rawAmt) || 0) * 100)));
+      let distributedMinor = 0;
+      let largestIdx = 0;
+      const shares = targets.map((t, idx) => {
+        if (t.grossMinor > targets[largestIdx].grossMinor) largestIdx = idx;
+        const share = Math.min(t.grossMinor, Math.floor((targetMinor * t.grossMinor) / totalGrossMinor));
+        distributedMinor += share;
+        return share;
+      });
+      const remainder = targetMinor - distributedMinor;
+      if (remainder > 0) shares[largestIdx] = Math.min(targets[largestIdx].grossMinor, shares[largestIdx] + remainder);
+      targets.forEach((t, idx) => {
+        t.r.discountAmount = shares[idx] / 100;
+        t.r.discountPercent = t.grossMinor > 0 ? Math.round((shares[idx] / t.grossMinor) * 10000) / 100 : 0;
+        t.r.discountMode = "amount";
+      });
+      renderRows();
+    };
+
+    const renderNewFooterLedger = (gSum, wSum) => {
+      const hidePayment = !workOrder || customerIsLegal;
+      footerLedger.classList.toggle("repair-order-footer__ledger--single", hidePayment);
+
+      const discSummary = computeNewGoodsDiscountSummary();
+      const showDiscount = allowManualDiscountsCreate && discSummary.discountableCount > 0;
+      const activeInDiscount = footerDiscountSlot.contains(document.activeElement);
+      if (showDiscount) {
+        if (!activeInDiscount) {
+          const bar = node("div", undefined, "order-discount-bar");
+          bar.dataset.orderDiscountBar = "true";
+          const label = node("span", "Общая скидка на товары:", "order-discount-bar__label");
+          const controls = node("div", undefined, "order-discount-bar__controls");
+
+          const pctWrap = node("label", undefined, "order-discount-inputs__field");
+          const pctInput = document.createElement("input");
+          pctInput.className = "order-edit-input order-edit-input--disc-total-pct";
+          pctInput.type = "number";
+          pctInput.min = "0";
+          pctInput.max = String(maxManualDiscountPctCreate());
+          pctInput.step = "0.01";
+          pctInput.placeholder = "0";
+          pctInput.dataset.orderTotalDiscountPct = "true";
+          pctInput.setAttribute("aria-label", "Общая скидка, %");
+          pctInput.value = discSummary.totalDiscountPercent > 0 ? String(discSummary.totalDiscountPercent) : "";
+          pctInput.addEventListener("change", () => {
+            const val = pctInput.value.trim() === "" ? 0 : Math.max(0, Number(pctInput.value.replace(",", ".")) || 0);
+            applyNewGoodsDiscountPercent(val);
+          });
+          pctInput.addEventListener("keydown", (ev) => {
+            if (ev.key === "Enter") { ev.preventDefault(); pctInput.blur(); }
+          });
+          pctWrap.append(pctInput, node("span", "%", "order-discount-inputs__unit"));
+
+          const amtWrap = node("label", undefined, "order-discount-inputs__field");
+          const amtInput = document.createElement("input");
+          amtInput.className = "order-edit-input order-edit-input--disc-total-amt";
+          amtInput.type = "number";
+          amtInput.min = "0";
+          amtInput.step = "0.01";
+          amtInput.placeholder = "0";
+          amtInput.dataset.orderTotalDiscountAmt = "true";
+          amtInput.setAttribute("aria-label", "Общая скидка, ₽");
+          amtInput.value = discSummary.totalDiscountAmount > 0 ? String(discSummary.totalDiscountAmount) : "";
+          amtInput.addEventListener("change", () => {
+            const val = amtInput.value.trim() === "" ? 0 : Math.max(0, Number(amtInput.value.replace(",", ".")) || 0);
+            applyNewGoodsDiscountAmount(val);
+          });
+          amtInput.addEventListener("keydown", (ev) => {
+            if (ev.key === "Enter") { ev.preventDefault(); amtInput.blur(); }
+          });
+          amtWrap.append(amtInput, node("span", "₽", "order-discount-inputs__unit"));
+
+          controls.append(pctWrap, amtWrap);
+          if (discSummary.totalDiscountAmount > 0 || discSummary.totalDiscountPercent > 0) {
+            const resetBtn = node("button", "Сбросить", "order-edit-btn order-edit-btn--ghost order-edit-btn--sm");
+            resetBtn.type = "button";
+            resetBtn.dataset.orderTotalDiscountReset = "true";
+            resetBtn.addEventListener("click", () => applyNewGoodsDiscountPercent(0));
+            controls.append(resetBtn);
+          }
+          bar.append(label, controls);
+          footerDiscountSlot.replaceChildren(bar);
+        }
+        footerDiscountSlot.hidden = false;
+      } else {
+        footerDiscountSlot.hidden = true;
+        footerDiscountSlot.replaceChildren();
+      }
+
+      const items = [];
+      if (workOrder) {
+        if (model.goods.length > 0 || gSum > 0) {
+          items.push(["Товары", currencyMoney.format(gSum), "repair-order-subtotal-item"]);
+        }
+        if (model.works.length > 0 || wSum > 0) {
+          items.push(["Работы", currencyMoney.format(wSum), "repair-order-subtotal-item"]);
+        }
+      }
+      items.push(["Всего", currencyMoney.format(amount(gSum + wSum)), "repair-order-total-item"]);
+
+      const frag = document.createDocumentFragment();
+      for (const [labelText, valueText, className] of items) {
+        const row = node("div", undefined, className);
+        row.append(node("dt", labelText), node("dd", valueText));
+        frag.append(row);
+      }
+      footerTotals.replaceChildren(frag);
+    };
+
     const paintTabs = () => {
-      const gSum = calcSum(model.goods);
-      const wSum = calcSum(model.works);
+      const gSum = calcGoodsSum(model.goods);
+      const wSum = calcWorksSum(model.works);
       const tabSpecs = [
         {
           id: "goods",
@@ -1327,12 +1513,14 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
       tabsHost.replaceChildren(createTableSectionTabs(tabSpecs).el);
     };
     const syncTotals = () => {
-      const gSum = calcSum(model.goods);
-      const wSum = calcSum(model.works);
+      const gSum = calcGoodsSum(model.goods);
+      const wSum = calcWorksSum(model.works);
       paintTabs();
-      footerCount.textContent = `Позиций: ${model.goods.length + model.works.length}`;
-      footerTotal.textContent = `Всего: ${money.format(gSum + wSum)} ₽`;
+      renderNewFooterLedger(gSum, wSum);
       syncClipboardButtons();
+    };
+    onPaymentToggleLayoutChanged = () => {
+      if (footerTotals.isConnected) syncTotals();
     };
 
     const deleteOrderRows = (targets) => {
@@ -1530,7 +1718,9 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
             tdPrice.classList.toggle("dg-cell-required", allowPriceCellEdit && !(Number(rowObj.price) > 0));
           }
           if (tdSum && activeCell?.td !== tdSum) {
-            const s = amount((Number(rowObj.quantity) || 0) * (Number(rowObj.price) || 0));
+            const s = isWorksTab
+              ? amount((Number(rowObj.quantity) || 0) * (Number(rowObj.price) || 0))
+              : calcGoodsRowNet(rowObj);
             tdSum.textContent = money.format(s);
           }
         };
@@ -1775,6 +1965,10 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
             chk.setAttribute("aria-label", col.label);
             chk.addEventListener("change", () => {
               rowObj[col.key] = chk.checked;
+              if (col.key === "noAccounting") {
+                paintNums();
+                syncTotals();
+              }
             });
             tdChk.append(chk);
             tr.append(tdChk);
@@ -2136,6 +2330,8 @@ export function createOrder(workOrder, onCreated, { productPricing = null } = {}
           ...(r.performerId ? { performerId: r.performerId } : {}),
           ...(r.noWriteOff ? { noWriteOff: true } : {}),
           ...(r.noAccounting ? { noAccounting: true } : {}),
+          ...(!r.noAccounting && Number(r.discountPercent) > 0 ? { discountPercent: Number(r.discountPercent) } : {}),
+          ...(!r.noAccounting && Number(r.discountAmount) > 0 ? { discountAmount: Number(r.discountAmount) } : {}),
         }));
       const worksPayload = model.works
         .filter((r) => r.productId)

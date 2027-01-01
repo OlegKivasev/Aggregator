@@ -308,13 +308,19 @@ export function documentInput(body: unknown, purchasing: boolean) {
       const parseOrderRows = (raw: unknown) => {
         if (raw === undefined || raw === null) return [];
         return entries(raw, 500).map((entry) => {
-          const r = objectFields(entry, ["productId", "quantity", "price", "performerId"]);
+          const r = objectFields(entry, ["productId", "quantity", "price", "performerId", "noWriteOff", "noAccounting", "discountPercent", "discountAmount"]);
           const performerId = optId(r.performerId ?? "");
+          const discountPercent = r.discountPercent === undefined ? undefined : num(r.discountPercent, 0, 100);
+          const discountAmount = r.discountAmount === undefined ? undefined : num(r.discountAmount, 0, 1e12);
           return {
             productId: parseUuid(r.productId),
             quantity: num(r.quantity, 0.001, 1e6),
             price: num(r.price, 0, 1e12),
             ...(performerId ? { performerId } : {}),
+            ...(r.noWriteOff === true ? { noWriteOff: true } : {}),
+            ...(r.noAccounting === true ? { noAccounting: true } : {}),
+            ...(discountPercent !== undefined && discountPercent > 0 ? { discountPercent } : {}),
+            ...(discountAmount !== undefined && discountAmount > 0 ? { discountAmount } : {}),
           };
         });
       };

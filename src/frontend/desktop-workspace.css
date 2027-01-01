@@ -3093,58 +3093,116 @@ html:not(.desktop-workspace) .repairs-pc-filters-toggle {
     font-size: 12.5px;
   }
 
-  /* Compact Sticky 1C Bottom Ledger Footer */
-  html.desktop-workspace dialog.repair-order.repair-order--workspace-tab .repair-order-footer {
+  /* Compact Sticky 1C Bottom Ledger Footer (opened + new work/customer order) */
+  html.desktop-workspace dialog.repair-order.repair-order--workspace-tab .repair-order-footer,
+  html.desktop-workspace .dg-doc-form .repair-order-footer {
     position: sticky;
     bottom: 0;
     z-index: 8;
     padding: 7px 14px;
-    border-top: 1px solid var(--dw-border-strong);
-    background: #f4f6f9;
+    border-top: 1px solid #c1ccda;
+    background: #ecf1f7;
+    flex-shrink: 0;
+  }
+
+  html.desktop-workspace .dg-doc-form .repair-order-footer__ledger {
+    gap: 7px 16px;
+  }
+
+  html.desktop-workspace .dg-doc-form .dg-new-order-footer__discount-slot[hidden] {
+    display: none;
+  }
+
+  html.desktop-workspace .dg-doc-form .dg-new-order-footer__discount-slot {
+    margin: 0 0 0 auto;
+  }
+
+  html.desktop-workspace .dg-doc-form .order-discount-bar {
+    margin: 0;
+    gap: 6px 12px;
+    padding: 0 14px 0 0;
+    border: 0;
+    border-radius: 0;
+    border-right: 1px solid #c1ccda;
+    background: none;
+  }
+
+  html.desktop-workspace .dg-doc-form .order-discount-bar .order-edit-input {
+    text-align: right;
+    height: 28px;
+    font-size: 13px;
+    border: 1px solid #c1ccda;
+    border-radius: 6px;
+    background: #ffffff;
+    color: #16232e;
+    padding: 0 8px;
+  }
+
+  html.desktop-workspace .dg-doc-form .order-discount-bar .order-edit-btn {
+    min-height: 28px;
+    padding: 2px 6px;
   }
 
   html.desktop-workspace dialog.repair-order.repair-order--workspace-tab .repair-order-payment button,
-  html.desktop-workspace .dg-footer .repair-order-payment button {
+  html.desktop-workspace .dg-doc-form .repair-order-payment button {
     min-height: 28px;
     padding: 0 11px;
     border-radius: 5px;
     font-size: 12px;
   }
 
-  html.desktop-workspace dialog.repair-order.repair-order--workspace-tab .repair-order-footer dl {
-    gap: 6px 20px;
+  html.desktop-workspace dialog.repair-order.repair-order--workspace-tab .repair-order-footer dl,
+  html.desktop-workspace .dg-doc-form .repair-order-footer dl {
+    gap: 6px 14px;
     align-items: center;
   }
 
-  html.desktop-workspace dialog.repair-order.repair-order--workspace-tab .repair-order-footer dl > div {
+  html.desktop-workspace .dg-doc-form .repair-order-footer dl {
+    margin-left: auto;
+  }
+
+  html.desktop-workspace .dg-doc-form .dg-new-order-footer__discount-slot:not([hidden]) + dl {
+    margin-left: 0;
+  }
+
+  html.desktop-workspace dialog.repair-order.repair-order--workspace-tab .repair-order-footer dl > div,
+  html.desktop-workspace .dg-doc-form .repair-order-footer dl > div {
     display: inline-flex;
     align-items: baseline;
     gap: 6px;
   }
 
-  html.desktop-workspace dialog.repair-order.repair-order--workspace-tab .repair-order-footer dt {
+  html.desktop-workspace dialog.repair-order.repair-order--workspace-tab .repair-order-footer dt,
+  html.desktop-workspace .dg-doc-form .repair-order-footer dt {
     font-size: 12px;
     font-weight: 600;
+    color: var(--dg-ink-muted, #5b6d82);
   }
 
-  html.desktop-workspace dialog.repair-order.repair-order--workspace-tab .repair-order-footer dt::after {
+  html.desktop-workspace dialog.repair-order.repair-order--workspace-tab .repair-order-footer dt::after,
+  html.desktop-workspace .dg-doc-form .repair-order-footer dt::after {
     content: ":";
   }
 
-  html.desktop-workspace dialog.repair-order.repair-order--workspace-tab .repair-order-footer dd {
+  html.desktop-workspace dialog.repair-order.repair-order--workspace-tab .repair-order-footer dd,
+  html.desktop-workspace .dg-doc-form .repair-order-footer dd {
     margin: 0;
   }
 
   html.desktop-workspace dialog.repair-order.repair-order--workspace-tab .repair-order-subtotal-item dd,
-  html.desktop-workspace dialog.repair-order.repair-order--workspace-tab .repair-order-due-item dd {
+  html.desktop-workspace dialog.repair-order.repair-order--workspace-tab .repair-order-due-item dd,
+  html.desktop-workspace .dg-doc-form .repair-order-subtotal-item dd {
     font-size: 13.5px;
   }
 
-  html.desktop-workspace dialog.repair-order.repair-order--workspace-tab .repair-order-total-item {
+  html.desktop-workspace dialog.repair-order.repair-order--workspace-tab .repair-order-total-item,
+  html.desktop-workspace .dg-doc-form .repair-order-total-item {
     padding-left: 16px;
+    border-color: #c1ccda;
   }
 
-  html.desktop-workspace dialog.repair-order.repair-order--workspace-tab .repair-order-total-item dd {
+  html.desktop-workspace dialog.repair-order.repair-order--workspace-tab .repair-order-total-item dd,
+  html.desktop-workspace .dg-doc-form .repair-order-total-item dd {
     font-size: 16.5px;
     font-weight: 800;
   }
