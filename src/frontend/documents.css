@@ -630,13 +630,23 @@ dialog.repair-order.repair-order--workspace-tab .order-inline-search-input[type=
 .dg-shell .dg-table tbody tr.dg-row.is-draft > td {
   color: #5b6d82;
 }
-.dg-shell .dg-table tbody tr.dg-row.is-deleted > td {
+.dg-shell .dg-table tbody tr.dg-row.is-deleted > td,
+.dg-table tbody tr.dg-row.is-deleted > td,
+.dg-table tbody tr.is-deleted > td {
   color: #7c8b9c;
-}
-.dg-shell .dg-table tbody tr.dg-row.is-deleted > td.dg-col-number,
-.dg-shell .dg-table tbody tr.dg-row.is-deleted > td.dg-col-party {
   text-decoration: line-through;
   text-decoration-color: rgba(220, 38, 38, 0.55);
+}
+.dg-shell .dg-table tbody tr.dg-row.is-deleted > td :is(span, a, strong, b, em):not(.dg-status-icon):not(.dg-icon):not(.dg-receipt-status):not(.dg-payment-status):not(.dg-inv-dev-icon),
+.dg-table tbody tr.dg-row.is-deleted > td :is(span, a, strong, b, em):not(.dg-status-icon):not(.dg-icon):not(.dg-receipt-status):not(.dg-payment-status):not(.dg-inv-dev-icon),
+.dg-table tbody tr.is-deleted > td :is(span, a, strong, b, em):not(.dg-status-icon):not(.dg-icon):not(.dg-receipt-status):not(.dg-payment-status):not(.dg-inv-dev-icon) {
+  text-decoration: line-through;
+  text-decoration-color: rgba(220, 38, 38, 0.55);
+}
+.dg-shell .dg-table tbody tr.dg-row.is-deleted > td :is(button, input, select),
+.dg-table tbody tr.dg-row.is-deleted > td :is(button, input, select),
+.dg-table tbody tr.is-deleted > td :is(button, input, select) {
+  text-decoration: none;
 }
 .dg-table tbody tr.dg-row.is-selected,
 .dg-table tbody tr.dg-row.is-selected > :is(td, th),
@@ -2192,6 +2202,7 @@ dialog.repair-order.repair-order--workspace-tab .order-inline-search-input[type=
 .dg-related-table tbody tr.is-deleted > td {
   color: #94a3b8;
   text-decoration: line-through;
+  text-decoration-color: rgba(220, 38, 38, 0.55);
 }
 .dg-related-table tbody tr.is-draft > td {
   color: var(--dg-ink-secondary);

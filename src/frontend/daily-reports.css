@@ -121,12 +121,6 @@
   color: #6b7280;
 }
 
-.dg-shell .dg-table tbody tr.dg-row.dr-row--deleted td.dr-col-date,
-.dg-shell .dg-table tbody tr.dg-row.dr-row--deleted td.dr-col-employees {
-  text-decoration: line-through;
-  text-decoration-color: rgba(220, 38, 38, 0.55);
-}
-
 .dr-cell-date {
   display: inline-flex;
   align-items: center;
@@ -655,6 +649,14 @@ html:not(.desktop-workspace) .dr-mobile-filters {
 
   .dr-mcard--deleted {
     opacity: 0.78;
+  }
+
+  .dr-mcard--deleted .dr-mcard__date,
+  .dr-mcard--deleted .dr-mcard__weekday,
+  .dr-mcard--deleted .dr-mcard__hours,
+  .dr-mcard--deleted .dr-mcard__employees {
+    text-decoration: line-through;
+    text-decoration-color: rgba(220, 38, 38, 0.55);
   }
 
   .dr-mcard__head {

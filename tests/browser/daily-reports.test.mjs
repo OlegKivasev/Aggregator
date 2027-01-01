@@ -557,12 +557,28 @@ test("Playwright E2E: Daily Reports PC (1440x900), Tablet (960x600), Phone (390x
     await page.waitForSelector(`#daily-reports-function tbody tr[data-doc-id="${doc2Id}"] .dg-status-icon.is-draft`);
     assert.equal(counters.list, listCallsBeforeAction, "Unpost must update row locally with 0 extra list queries");
 
-    // Right-click 26.12.2026 -> Пометить на удаление
+    // Right-click 26.12.2026 -> Пометить на удаление (must cross out ALL text columns in the row!)
     await page.click(`#daily-reports-function tbody tr[data-doc-id="${doc2Id}"]`, { button: "right" });
     await page.click('.dg-ctx-menu__item:has-text("Пометить на удаление")');
     await page.click('.dg-confirm-dialog button:has-text("Пометить на удаление")');
     await page.waitForSelector(`#daily-reports-function tbody tr[data-doc-id="${doc2Id}"].dr-row--deleted`);
     assert.equal(counters.list, listCallsBeforeAction, "Deletion mark must update row locally with 0 extra list queries");
+    await page.mouse.move(10, 10);
+    // Click another row so deleted row isn't selected and inspect full-row strikethrough
+    await page.click(`#daily-reports-function tbody tr[data-doc-id="${doc1Id}"]`);
+    const deletedCells = await page.evaluate((id) => {
+      const tr = document.querySelector(`#daily-reports-function tbody tr[data-doc-id="${id}"]`);
+      return [...tr.querySelectorAll("td")].slice(1).map((td) => ({
+        text: td.textContent.trim(),
+        lineThrough: getComputedStyle(td).textDecorationLine.includes("line-through"),
+      }));
+    }, doc2Id);
+    assert.equal(deletedCells.length, 4, "Deleted row must have 4 data columns");
+    assert.ok(
+      deletedCells.every((c) => c.lineThrough),
+      `ALL data columns of a deleted row must be crossed out (UI Kit): ${JSON.stringify(deletedCells)}`,
+    );
+    await page.screenshot({ path: join(screenshotDir, "dr-pc-deleted-list.png") });
 
     // Create new Daily Report
     await page.click("#dr-create-btn");
@@ -587,26 +603,39 @@ test("Playwright E2E: Daily Reports PC (1440x900), Tablet (960x600), Phone (390x
     assert.equal(createAudit.hasPlanBtn, false, "Must NOT have Заполнить по плану button");
     assert.equal(createAudit.hasComment, false, "Must NOT have Комментарий field");
 
-    // Fill date 2027-01-02 (Saturday -> 9h norm) & add row -> auto-opens Employee editor!
+    // 1) Add row BEFORE choosing date -> time is empty; then pick weekday 2027-01-01 (Friday) -> auto-fills 08:00 - 18:00 (10:00)!
+    await page.click('.dr-doc-section button:has-text("Добавить")');
+    await page.waitForSelector(".dr-rows-table tbody tr td.dg-cell-editing input");
+    await page.press(".dr-rows-table tbody tr td.dg-cell-editing input", "Escape");
+    await page.fill('[data-dr-field="reportDate"]', "2027-01-01");
+    await page.dispatchEvent('[data-dr-field="reportDate"]', "change");
+    const weekdayRowDefaults = await page.evaluate(() => ({
+      start: document.querySelector(".dr-rows-table tbody tr:first-child td.dr-col-start")?.textContent?.trim(),
+      end: document.querySelector(".dr-rows-table tbody tr:first-child td.dr-col-end")?.textContent?.trim(),
+      dur: document.querySelector(".dr-rows-table tbody tr:first-child td.dr-col-dur")?.textContent?.trim(),
+    }));
+    assert.deepEqual(weekdayRowDefaults, { start: "08:00", end: "18:00", dur: "10:00" }, "Weekday (Fri) must auto-fill 08:00-18:00 (10:00)");
+
+    // Remove row 1, switch date to Saturday 2027-01-02 (weekend -> 09:00-18:00, 09:00) and add row!
+    await page.click(".dr-rows-table tbody tr:first-child .dr-row-remove-btn");
     await page.fill('[data-dr-field="reportDate"]', "2027-01-02");
     await page.dispatchEvent('[data-dr-field="reportDate"]', "change");
     await page.click('.dr-doc-section button:has-text("Добавить")');
     await page.waitForSelector(".dr-rows-table tbody tr td.dg-cell-editing input");
 
-    // Select employee -> auto-advances to startTime cell (empty by default per A3)!
+    // Select employee -> auto-advances to startTime cell prefilled with 09:00 (weekend default)!
     await page.click('.dg-combo__menu button:has-text("Слепышева Елена Сергеевна")');
     await page.waitForSelector('.dr-rows-table tbody tr input[aria-label="Начало работы, строка 1"]');
     const startVal = await page.inputValue('.dr-rows-table tbody tr input[aria-label="Начало работы, строка 1"]');
-    assert.equal(startVal, "", "New row time must be empty (A3)");
-
-    await page.fill('.dr-rows-table tbody tr input[aria-label="Начало работы, строка 1"]', "09:00");
+    assert.equal(startVal, "09:00", "Weekend (Sat) new row must default startTime to 09:00");
     await page.press('.dr-rows-table tbody tr input[aria-label="Начало работы, строка 1"]', "Enter");
     await page.waitForSelector('.dr-rows-table tbody tr input[aria-label="Окончание работы, строка 1"]');
-    await page.fill('.dr-rows-table tbody tr input[aria-label="Окончание работы, строка 1"]', "18:00");
+    const endVal = await page.inputValue('.dr-rows-table tbody tr input[aria-label="Окончание работы, строка 1"]');
+    assert.equal(endVal, "18:00", "Weekend (Sat) new row must default endTime to 18:00");
     await page.press('.dr-rows-table tbody tr input[aria-label="Окончание работы, строка 1"]', "Enter");
     await page.waitForSelector('.dr-rows-table tbody tr input[aria-label="За смену (ч), строка 1"]');
     const durVal = await page.inputValue('.dr-rows-table tbody tr input[aria-label="За смену (ч), строка 1"]');
-    assert.equal(durVal, "09:00", "Duration must auto-calculate to 09:00");
+    assert.equal(durVal, "09:00", "Weekend (Sat) new row must default duration to 09:00");
     await page.press('.dr-rows-table tbody tr input[aria-label="За смену (ч), строка 1"]', "Enter");
 
     await page.screenshot({ path: join(screenshotDir, "dr-pc-create.png") });

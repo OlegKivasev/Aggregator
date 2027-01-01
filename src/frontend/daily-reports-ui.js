@@ -121,6 +121,17 @@ function weekdayInfoForDate(isoDate) {
   };
 }
 
+function defaultWorkTimesForDate(isoDate) {
+  const info = weekdayInfoForDate(isoDate);
+  if (!info.weekdayNumber) {
+    return { startTime: "", endTime: "", durationText: "" };
+  }
+  if (info.weekdayNumber >= 6) {
+    return { startTime: "09:00", endTime: "18:00", durationText: "09:00" };
+  }
+  return { startTime: "08:00", endTime: "18:00", durationText: "10:00" };
+}
+
 function parseTimeToSeconds(hhmm) {
   if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(String(hhmm || ""))) return null;
   const [h, m] = hhmm.split(":").map(Number);
@@ -1455,10 +1466,27 @@ export function bootstrapDailyReports(section, { onSwitchCompanySection } = {}) 
     };
     syncHeaderDayUi();
 
+    let rerenderWorkRows = null;
+
     reportDateInput.addEventListener("change", () => {
       docState.reportDate = reportDateInput.value;
       reportDateInput.classList.remove("is-missing");
       docDirty = true;
+      const defaults = defaultWorkTimesForDate(docState.reportDate);
+      let filledAny = false;
+      if (defaults.startTime) {
+        for (const r of docState.rows) {
+          if (!r.startTime && !r.endTime && !r.durationText) {
+            r.startTime = defaults.startTime;
+            r.endTime = defaults.endTime;
+            r.durationText = defaults.durationText;
+            filledAny = true;
+          }
+        }
+      }
+      if (filledAny && typeof rerenderWorkRows === "function") {
+        rerenderWorkRows();
+      }
       syncHeaderDayUi();
     });
     dateField.append(reportDateInput);
@@ -1574,19 +1602,7 @@ export function bootstrapDailyReports(section, { onSwitchCompanySection } = {}) 
         label: "Добавить",
         icon: ICONS.plus,
         variant: "primary",
-        onClick: () => {
-          docState.rows.push({
-            employeeId: "",
-            employeeName: "",
-            startTime: "",
-            endTime: "",
-            durationText: "",
-          });
-          selectedDocRowIdx = -1;
-          docDirty = true;
-          renderWorkRows({ focusEmployeeRowIdx: docState.rows.length - 1 });
-          syncHeaderDayUi();
-        },
+        onClick: () => addEmptyWorkRow(),
       });
       moveUpBtn = createTableActionButton({
         label: "Переместить строку вверх",
@@ -1604,7 +1620,7 @@ export function bootstrapDailyReports(section, { onSwitchCompanySection } = {}) 
         label: "Удалить строку",
         icon: ICONS.trash,
         iconOnly: true,
-        onClick: () => deleteDocRow(selectedDocRowIdx),
+        onClick: () => deleteDocRow(),
       });
       rowControlsLeft.push(addRowBtn, moveUpBtn, moveDownBtn, removeRowBtn);
     }
@@ -1703,12 +1719,13 @@ export function bootstrapDailyReports(section, { onSwitchCompanySection } = {}) 
 
     function addEmptyWorkRow() {
       closeActiveCell(true);
+      const defaults = defaultWorkTimesForDate(docState.reportDate);
       const nextRow = {
         employeeId: "",
         employeeName: "",
-        startTime: "",
-        endTime: "",
-        durationText: "",
+        startTime: defaults.startTime,
+        endTime: defaults.endTime,
+        durationText: defaults.durationText,
       };
       ensureRowUid(nextRow);
       docState.rows.push(nextRow);
@@ -1717,21 +1734,6 @@ export function bootstrapDailyReports(section, { onSwitchCompanySection } = {}) 
       docDirty = true;
       renderWorkRows({ focusEmployeeRowIdx: docState.rows.length - 1 });
       syncHeaderDayUi();
-    }
-
-    // Replace the "Добавить" & "Удалить" toolbar buttons' handlers to use addEmptyWorkRow / deleteDocRow()
-    const toolbarAddBtn = tblToolbar.left.querySelector(".dg-btn--primary");
-    if (toolbarAddBtn) {
-      toolbarAddBtn.onclick = null;
-      const freshAdd = toolbarAddBtn.cloneNode(true);
-      freshAdd.addEventListener("click", () => addEmptyWorkRow());
-      toolbarAddBtn.replaceWith(freshAdd);
-    }
-    if (removeRowBtn) {
-      const freshRm = removeRowBtn.cloneNode(true);
-      freshRm.addEventListener("click", () => deleteDocRow());
-      removeRowBtn.replaceWith(freshRm);
-      removeRowBtn = freshRm;
     }
 
     // Empty area right-click menu ("Добавить сотрудника")
@@ -2206,6 +2208,7 @@ export function bootstrapDailyReports(section, { onSwitchCompanySection } = {}) 
       }
     }
 
+    rerenderWorkRows = renderWorkRows;
     renderWorkRows();
   }
 
