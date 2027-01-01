@@ -137,8 +137,8 @@ export function rmkInput(body: unknown) {
     const mode = d.mode === undefined ? "sale" : str(d.mode, 20, true);
     if (mode !== "sale" && mode !== "return") fail();
     const cardDestination = d.cardDestination === undefined ? "Счет" : str(d.cardDestination, 30, true);
-    if (!["Счет", "Озон", "Сбербанк"].includes(cardDestination)) {
-      fail("Выберите корректный способ поступления оплаты картой (Счёт, Озон или Сбербанк).");
+    if (cardDestination !== "Счет") {
+      fail("Оплата картой поступает только на расчётный счёт.");
     }
     const rawItems = entries(d.items, MAX_CHECK_ITEMS);
     if (!rawItems.length) fail("Добавьте хотя бы один товар в чек.");
@@ -187,7 +187,7 @@ export function rmkInput(body: unknown) {
       cashAmount: number;
       cashReceived: number;
       cardAmount: number;
-      cardDestination: "Счет" | "Озон" | "Сбербанк";
+      cardDestination: "Счет";
       acquiringTerminalId: string;
       customerId: string;
       sourceCheckId: string;
@@ -206,7 +206,7 @@ export function rmkInput(body: unknown) {
       cashAmount: d.cashAmount === undefined ? 0 : decimal(d.cashAmount, 0, 1e9, 2),
       cashReceived: d.cashReceived === undefined ? 0 : decimal(d.cashReceived, 0, 1e9, 2),
       cardAmount: d.cardAmount === undefined ? 0 : decimal(d.cardAmount, 0, 1e9, 2),
-      cardDestination: cardDestination as "Счет" | "Озон" | "Сбербанк",
+      cardDestination: "Счет",
       acquiringTerminalId: optId(d.acquiringTerminalId),
       customerId: optId(d.customerId),
       sourceCheckId: optId(d.sourceCheckId),

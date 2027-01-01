@@ -211,8 +211,8 @@ export function documentInput(body: unknown, purchasing: boolean) {
     const documentId = d.documentId ? optId(d.documentId) : "";
     if (!baseDocumentId && !documentId) fail("Укажите заказ-основание или платёжный документ.");
     const paymentTarget = d.paymentTarget === undefined ? "" : str(d.paymentTarget, 30);
-    if (paymentTarget && !["Счет", "Озон", "Сбербанк"].includes(paymentTarget)) fail();
-    return { operation, kind: kind as "cashReceipt" | "bankReceipt", baseDocumentId, documentId, paymentTarget };
+    if (paymentTarget && paymentTarget !== "Счет") fail();
+    return { operation, kind: kind as "cashReceipt" | "bankReceipt", baseDocumentId, documentId, paymentTarget: "" };
   }
   if (!purchasing && operation === "paymentBalance") {
     const d = objectFields(body, ["operation", "kind", "accountId", "organizationId", "partyId"]);

@@ -131,18 +131,17 @@ test("RMK contract validates all operations and rejects malformed payloads", () 
     cashAmount: 0,
     cashReceived: 0,
     cardAmount: 523,
-    cardDestination: "Озон",
     items: [{ productId: prodId, qty: 1, price: 523, sum: 523 }],
     certificates: [{ id: certId, amount: 100 }],
   });
-  assert.equal(submit.cardDestination, "Озон");
+  assert.equal(submit.cardDestination, "Счет");
   assert.equal(submit.items.length, 1);
 
   assert.throws(() => rmkInput({ operation: "unknown" }));
   assert.throws(() => rmkInput({ operation: "submitCheck", items: [] }));
   assert.throws(() => rmkInput({
     operation: "submitCheck",
-    cardDestination: "НеизвестныйБанк",
+    cardDestination: "Озон",
     items: [{ productId: prodId, qty: 1, price: 100, sum: 100 }],
   }));
 

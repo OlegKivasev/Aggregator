@@ -390,15 +390,13 @@ test("Оплата из открытого З-П и З-Н (Поступлени�
     assert.match(await orderForm.locator(".repair-order-paid-item dd").textContent(), /2[\s\u00a0]000,00/);
     assert.match(await orderForm.locator(".repair-order-due-item dd").textContent(), /3[\s\u00a0]000,00/);
 
-    // Now create Поступление на счёт (Сбербанк) for remaining 3000 ₽ -> Провести (without close) -> click "← Назад"
+    // Now create Поступление на счёт directly for remaining 3000 ₽ -> Провести (without close) -> click "← Назад"
     const coReadsBeforeBank = coReads;
     await orderForm.locator('.dg-ro-toolbar button', { hasText: "Создать на основании" }).click();
     await orderForm.locator('[data-order-base-action="bankReceipt"]').click();
-    const targetDialog = page.locator("dialog.dg-payment-target-dialog[open]");
-    await targetDialog.waitFor({ state: "visible" });
-    await targetDialog.locator('[data-payment-target="Сбербанк"]').click();
     const bankTab = page.locator('#dw-payment-host .dg-payment-doc-tab[data-payment-kind="bankReceipt"]:not([hidden])');
     await bankTab.waitFor({ state: "visible" });
+    assert.equal(await page.locator("dialog.dg-payment-target-dialog").count(), 0);
     await bankTab.locator('[data-pay-save="post"]').click();
     await bankTab.locator('.dg-ro-banner[data-tone="success"]').waitFor({ state: "visible" });
     // В открытом сохранённом «Поступлении на счёт» есть «Ещё ▾» -> «Обновить» и «Пометить на удаление»
@@ -434,8 +432,6 @@ test("Оплата из открытого З-П и З-Н (Поступлени�
 
     await orderForm.locator('.dg-ro-toolbar button', { hasText: "Создать на основании" }).click();
     await orderForm.locator('[data-order-base-action="bankReceipt"]').click();
-    await targetDialog.waitFor({ state: "visible" });
-    await targetDialog.locator("button[data-payment-target]").first().click();
     const woBankTab = page.locator('#dw-payment-host .dg-payment-doc-tab[data-payment-kind="bankReceipt"]:not([hidden])');
     await woBankTab.waitFor({ state: "visible" });
     await woBankTab.locator('[data-pay-save="post-close"]').click();

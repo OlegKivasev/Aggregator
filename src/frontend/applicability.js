@@ -65,7 +65,7 @@ const nomenclatureTab = document.querySelector("#nomenclature-function-tab");
 const nomenclatureUi = bootstrapNomenclature({ productPricing });
 import { bootstrapReceipts } from "./documents.js";
 import { bootstrapInventory } from "./inventory-ui.js?v=inv-9";
-import { bootstrapRmk } from "./rmk-ui.js?v=rmk-shift-1";
+import { bootstrapRmk } from "./rmk-ui.js?v=rmk-shift-2";
 import { bootstrapBatteries, openBatteriesForProduct } from "./batteries-ui.js?v=bat-3";
 import { catalogueUrl, openProductCard } from "./product-card.js?v=pcard-redesign-3";
 import { attachPcRowSelectionGuard, hasActiveTextSelectionIn } from "./onec-ui-kit.js?v=dg-kit-29";

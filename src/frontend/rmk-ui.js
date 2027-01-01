@@ -1351,7 +1351,7 @@ export function bootstrapRmk(section) {
     right.append(top, bottom);
   }
 
-  // ==================== Пробитие чека (с выбором Счёт/Озон/Сбербанк для карты) ====================
+  // ==================== Пробитие чека ====================
   async function initiateSubmitCheck(calc) {
     if (state.submitting) return;
 
@@ -1376,11 +1376,7 @@ export function bootstrapRmk(section) {
       if (!opened) return;
     }
 
-    let cardDestination = "Счет";
-    if (state.mode === "sale" && state.payment.cardAmount > 0) {
-      cardDestination = await askCardDestinationDialog();
-      if (!cardDestination) return;
-    }
+    const cardDestination = "Счет";
 
     state.submitting = true;
     if (!state.idempotencyKey) {
@@ -1451,53 +1447,6 @@ export function bootstrapRmk(section) {
       showBanner("error", err.message);
       render();
     }
-  }
-
-  // ==================== Диалог выбора поступления оплаты картой (Счёт / Озон / Сбербанк) ====================
-  function askCardDestinationDialog() {
-    return new Promise((resolve) => {
-      dialogEl.className = "rmk-dialog rmk-dialog--compact";
-      const shell = el("div", "rmk-dialog__shell");
-      const header = el("header", "rmk-dialog__header");
-      header.append(el("h3", "rmk-dialog__title", "Куда поступит оплата картой?"));
-      const closeX = el("button", "rmk-btn rmk-btn--icon", "×");
-      closeX.type = "button";
-      closeX.onclick = () => finish(null);
-      header.append(closeX);
-
-      const body = el("div", "rmk-dialog__body");
-      body.append(el("p", "", "Выберите, куда поступит оплата картой (как в 1С РМК):"));
-      const grid = el("div", "rmk-card-dest-grid");
-      for (const [val, label] of [["Счет", "Счёт"], ["Озон", "Озон"], ["Сбербанк", "Сбербанк"]]) {
-        const b = el("button", `rmk-btn rmk-card-dest-btn${val === "Счет" ? " is-default" : ""}`, label);
-        b.type = "button";
-        b.onclick = () => finish(val);
-        grid.append(b);
-      }
-      body.append(grid);
-
-      const footer = el("footer", "rmk-dialog__footer");
-      const cancelBtn = el("button", "rmk-btn", "Отмена");
-      cancelBtn.type = "button";
-      cancelBtn.onclick = () => finish(null);
-      footer.append(cancelBtn);
-
-      shell.append(header, body, footer);
-      dialogEl.replaceChildren(shell);
-
-      let done = false;
-      const finish = (value) => {
-        if (done) return;
-        done = true;
-        dialogEl.close();
-        resolve(value);
-      };
-      dialogEl.oncancel = (e) => {
-        e.preventDefault();
-        finish(null);
-      };
-      dialogEl.showModal();
-    });
   }
 
   // ==================== Диалог остатков после продажи (АС_ОстаткиПослеПродажиРМК) ====================

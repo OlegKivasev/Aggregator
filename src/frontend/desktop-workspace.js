@@ -48,7 +48,7 @@ import {
   exitDesktopPaymentDocHost,
   getDesktopPaymentDocs,
   suspendActiveDesktopPaymentDoc,
-} from "./payment-documents-ui.js?v=pay-8";
+} from "./payment-documents-ui.js?v=pay-9";
 import { getPricingAccess } from "./pricing-access.js";
 
 const POINTER_FINE_MEDIA = "(hover: hover) and (pointer: fine)";

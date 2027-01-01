@@ -7416,12 +7416,6 @@ html.desktop-workspace #nomenclature-function #nomenclature-navigation-resize.is
   color: var(--dg-ink);
   font-variant-numeric: tabular-nums;
 }
-.dg-payment-target-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px;
-}
 
 
 /* ============================================================================

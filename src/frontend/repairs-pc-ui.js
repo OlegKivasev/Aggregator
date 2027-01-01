@@ -34,7 +34,7 @@ import {
   matchesVehicleSynonymQuery,
   syncTableEmptyState,
 } from "./onec-ui-kit.js?v=dg-kit-31";
-import { startCashReceiptFromOrder, startBankReceiptFromOrder } from "./payment-documents-ui.js?v=pay-8";
+import { startCashReceiptFromOrder, startBankReceiptFromOrder } from "./payment-documents-ui.js?v=pay-9";
 import { splitRepairVehicleName } from "./repair-vehicle-presentation.js";
 
 const ACTIVE_COL_PREFS_PREFIX = "autoservice.repairsActiveCols.v1";

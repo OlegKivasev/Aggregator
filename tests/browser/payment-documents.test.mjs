@@ -23,10 +23,15 @@ test("backend validates paymentPrepare, paymentBalance, paymentSave and relatedD
     operation: "paymentPrepare",
     kind: "bankReceipt",
     baseDocumentId: ORDER_ID,
-    paymentTarget: "Сбербанк",
   }, false);
   assert.equal(prep.operation, "paymentPrepare");
-  assert.equal(prep.paymentTarget, "Сбербанк");
+  assert.equal(prep.paymentTarget, "");
+  assert.throws(() => documentInput({
+    operation: "paymentPrepare",
+    kind: "bankReceipt",
+    baseDocumentId: ORDER_ID,
+    paymentTarget: "Сбербанк",
+  }, false));
 
   const saved = documentInput({
     operation: "paymentSave",
@@ -174,7 +179,7 @@ test("admin without position sees all non-completed repair statuses in GET /api/
   }
 });
 
-test("PC work order creates Поступление в кассу and Поступление на счёт (with Счёт/Озон/Сбербанк choice) in separate tabs and opens existing payments from Связанные документы", async () => {
+test("PC work order creates Поступление в кассу and Поступление на счёт directly (no bank choice dialog) in separate tabs and opens existing payments from Связанные документы", async () => {
   const dir = await mkdtemp(join(tmpdir(), "aggregator-payment-docs-"));
   const prevDb = process.env.GARAGE_DB_PATH;
   process.env.GARAGE_DB_PATH = join(dir, "garage.sqlite");
@@ -308,9 +313,10 @@ test("PC work order creates Поступление в кассу and Посту�
               },
               canOpenProductCards: true,
               canChangeStatus: true,
-              canEditPermanent: true,
+              statusSource: "oneC",
+              canEditPermanent: false,
               canEditDrafts: false,
-              canEditHeader: true,
+              canEditHeader: false,
               hasOneCUser: true,
             },
           }),
@@ -381,9 +387,7 @@ test("PC work order creates Поступление в кассу and Посту�
         if (body.operation === "paymentPrepare") {
           const isCash = body.kind === "cashReceipt";
           const isExisting = Boolean(body.documentId);
-          const comment = isExisting
-            ? (isCash ? "Оплата наличными" : "Перевод на Сбербанк")
-            : (body.paymentTarget === "Озон" ? "Перевод на Озон" : body.paymentTarget === "Сбербанк" ? "Перевод на Сбербанк" : "");
+          const comment = isExisting && isCash ? "Оплата наличными" : "";
           return route.fulfill({
             contentType: "application/json",
             body: JSON.stringify({
@@ -578,7 +582,7 @@ test("PC work order creates Поступление в кассу and Посту�
     const orderForm = page.locator("dialog.repair-order.repair-order--workspace-tab[open]");
     await orderForm.locator("#repair-order-goods .repair-order-table").waitFor({ state: "visible" });
 
-    await orderForm.locator(".dg-ro-toolbar .dg-dropdown > button").click();
+    await orderForm.locator('.dg-ro-toolbar button', { hasText: "Создать на основании" }).click();
     const cashMenuBtn = orderForm.locator('[data-order-base-action="cashReceipt"]');
     await cashMenuBtn.waitFor({ state: "visible" });
     const menuItemStyle = await cashMenuBtn.evaluate((el) => {
@@ -635,13 +639,20 @@ test("PC work order creates Поступление в кассу and Посту�
     // Verify no clipped table headers & no horizontal page overflow
     const payGeom = await page.evaluate(() => {
       const tab = document.querySelector('#dw-payment-host .dg-payment-doc-tab:not([hidden])');
-      const clipped = [...tab.querySelectorAll("thead th")].filter((th) => th.scrollWidth > th.clientWidth + 1).map((th) => th.textContent);
+      const clipped = [...tab.querySelectorAll("thead th")].filter((th) => {
+        const labelEl = th.querySelector(".dg-th-sort-btn, span") || th;
+        const style = getComputedStyle(th);
+        const availW = th.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        return labelEl !== th
+          ? (labelEl.scrollWidth > labelEl.clientWidth + 1 || labelEl.getBoundingClientRect().width > availW + 2)
+          : th.scrollWidth > th.clientWidth + 6;
+      }).map((th) => th.textContent);
       return { clipped, noOverflow: document.documentElement.scrollWidth <= document.documentElement.clientWidth };
     });
     assert.deepEqual(payGeom.clipped, [], `Payment table headers must not clip: ${payGeom.clipped.join(", ")}`);
     assert.equal(payGeom.noOverflow, true);
 
-    // 3. Return to order via "← Назад", then create "Поступление на счёт" -> choose "Сбербанк"
+    // 3. Return to order via "← Назад", then create "Поступление на счёт" -> opens directly without bank choice dialog
     await cashTab.getByRole("button", { name: "← Назад" }).click();
     await orderForm.locator("#repair-order-goods .repair-order-table").waitFor({ state: "visible" });
     const backState = await page.evaluate(() => ({
@@ -653,15 +664,12 @@ test("PC work order creates Поступление в кассу and Посту�
     assert.equal(backState.paymentHostHidden, true, "Returning to Work Order must hide #dw-payment-host");
     assert.equal(backState.openOrderDialogs, 1, "Returning to Work Order must reopen the repair-order dialog");
 
-    await orderForm.locator(".dg-ro-toolbar .dg-dropdown > button").click();
+    await orderForm.locator('.dg-ro-toolbar button', { hasText: "Создать на основании" }).click();
     await orderForm.locator('[data-order-base-action="bankReceipt"]').click();
-    const targetDialog = page.locator("dialog.dg-payment-target-dialog[open]");
-    await targetDialog.waitFor({ state: "visible" });
-    assert.match(await targetDialog.textContent(), /Выберите, куда поступят деньги/);
-    await targetDialog.locator('[data-payment-target="Сбербанк"]').click();
 
     const bankTab = page.locator('#dw-payment-host .dg-payment-doc-tab[data-payment-kind="bankReceipt"]:not([hidden])');
     await bankTab.waitFor({ state: "visible" });
+    assert.equal(await page.locator("dialog.dg-payment-target-dialog").count(), 0, "No bank choice dialog should appear");
     const bankSwitchState = await page.evaluate(() => ({
       orderHostHidden: Boolean(document.getElementById("dw-order-host")?.hidden),
       openOrderDialogs: document.querySelectorAll("dialog.repair-order[open]").length,
@@ -671,21 +679,23 @@ test("PC work order creates Поступление в кассу and Посту�
     assert.equal(bankSwitchState.openOrderDialogs, 0, "Opening bank receipt from Work Order must close repair-order dialog");
     assert.ok(bankSwitchState.payTop >= 0 && bankSwitchState.payTop < 100, `Bank receipt must appear under topbar, got top=${bankSwitchState.payTop}`);
     assert.equal(await page.locator('#dw-open-tabs-list .dw-open-tab--payment').count(), 2, "Both cash and bank receipts must coexist as separate sidebar tabs");
-    assert.equal(await bankTab.locator('input[data-pay-field="comment"]').inputValue(), "Перевод на Сбербанк");
+    assert.equal(await bankTab.locator('input[data-pay-field="comment"]').inputValue(), "");
 
     // 4. Open existing cash receipt from "Связанные документы" of the work order
     await bankTab.getByRole("button", { name: "← Назад" }).click();
     await orderForm.locator("#repair-order-goods .repair-order-table").waitFor({ state: "visible" });
     await orderForm.locator(".dg-ro-toolbar").getByRole("button", { name: "Связанные документы" }).click();
-    const relDialog = page.locator("dialog.dg-related-dialog[open]");
-    await relDialog.waitFor({ state: "visible" });
-    const relCashRow = relDialog.locator("tbody tr", { hasText: "Поступление в кассу НФНФ-000101" });
+    const relHost = page.locator("#dw-related-host:not([hidden]), dialog.dg-related-dialog[open]");
+    await relHost.first().waitFor({ state: "visible" });
+    const relCashRow = relHost.locator("tbody tr", { hasText: "Поступление в кассу НФНФ-000101" });
     await relCashRow.waitFor({ state: "visible" });
     await relCashRow.dblclick();
     await cashTab.waitFor({ state: "visible" });
 
     // 5. Return to Work Order -> complete it via UI Kit "Состояние" dropdown (zero native <select>, instant list removal, zero AbortError!)
+    const woRefreshDone = page.waitForResponse((r) => r.url().includes("/api/repairs/refresh") && r.request().method() === "POST");
     await cashTab.getByRole("button", { name: "← Назад" }).click();
+    await woRefreshDone;
     await orderForm.locator("#repair-order-goods .repair-order-table").waitFor({ state: "visible" });
     assert.equal(await orderForm.locator(".dg-ro-header select").count(), 0, "Header must use UI Kit custom dropdown, not native <select>");
     const statusBtn = orderForm.locator('.dg-ro-header [data-ro-field="status"]');

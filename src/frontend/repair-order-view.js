@@ -1,5 +1,5 @@
 import { stateButton, openRelatedDocsForDocument, openCustomerReturnFromOrder } from "./documents.js";
-import { startCashReceiptFromOrder, startBankReceiptFromOrder } from "./payment-documents-ui.js?v=pay-8";
+import { startCashReceiptFromOrder, startBankReceiptFromOrder } from "./payment-documents-ui.js?v=pay-9";
 import { openRepairHeader, projectedHeader } from "./repair-header.js?v=dg-ro-2";
 import { buildPcOrderHeader } from "./repair-order-pc-header.js?v=dg-ro-7";
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
@@ -4991,7 +4991,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
 
   const refreshOrderViewOnFocus = (view) => {
     if (!view || view.loadingInFlight || hasUnsavedOrderChanges(view)) return;
-    if (view.lastLoadedAt && Date.now() - view.lastLoadedAt < 250) return;
+    if (!view.stale && view.lastLoadedAt && Date.now() - view.lastLoadedAt < 250) return;
     view.stale = false;
     if (view.controller?.signal?.aborted) {
       view.controller = new AbortController();

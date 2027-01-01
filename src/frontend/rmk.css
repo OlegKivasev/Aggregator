@@ -854,23 +854,6 @@ dialog.rmk-dialog table {
   background: #f8fafc;
 }
 
-.rmk-card-dest-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-}
-
-.rmk-card-dest-btn {
-  height: 48px;
-  font-size: 14px;
-  font-weight: 700;
-}
-
-.rmk-card-dest-btn.is-default {
-  background: #fef08a;
-  border-color: #eab308;
-}
-
 .rmk-stock-popover {
   position: fixed;
   z-index: 90;

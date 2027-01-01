@@ -112,62 +112,6 @@ function computeTabSubtitle(model) {
   return parts.join(" · ");
 }
 
-/**
- * 1C-style choice dialog before creating «Поступление на счёт»
- * (mirrors АС_ПлатежиЗаказовКлиент.ПоказатьВыборПоступленияНаСчет).
- */
-export function askBankPaymentTarget() {
-  return new Promise((resolve) => {
-    const dialog = node("dialog", undefined, "dg-confirm-dialog dg-payment-target-dialog");
-    const box = node("div", undefined, "dg-confirm-dialog__box");
-    const head = node("div", undefined, "dg-confirm-dialog__head");
-    head.append(node("h3", "Поступление на счёт", "dg-confirm-dialog__title"));
-    const closeX = node("button", "×", "dg-confirm-dialog__close");
-    closeX.type = "button";
-    closeX.setAttribute("aria-label", "Закрыть");
-    head.append(closeX);
-
-    const body = node("div", "Выберите, куда поступят деньги.", "dg-confirm-dialog__body");
-    const actions = node("div", undefined, "dg-confirm-dialog__actions dg-payment-target-actions");
-
-    const finish = (choice) => {
-      if (dialog.open) dialog.close();
-      dialog.remove();
-      resolve(choice);
-    };
-
-    const options = [
-      { value: "Счет", label: "Счёт", primary: true },
-      { value: "Озон", label: "Озон", primary: false },
-      { value: "Сбербанк", label: "Сбербанк", primary: false },
-    ];
-    let firstBtn = null;
-    for (const opt of options) {
-      const btn = node("button", opt.label, opt.primary ? "dg-btn dg-btn--primary" : "dg-btn dg-btn--outline");
-      btn.type = "button";
-      btn.dataset.paymentTarget = opt.value;
-      btn.onclick = () => finish(opt.value);
-      if (!firstBtn) firstBtn = btn;
-      actions.append(btn);
-    }
-
-    closeX.onclick = () => finish(null);
-    dialog.addEventListener("cancel", (e) => {
-      e.preventDefault();
-      finish(null);
-    });
-    dialog.addEventListener("click", (e) => {
-      if (e.target === dialog) finish(null);
-    });
-
-    box.append(head, body, actions);
-    dialog.append(box);
-    document.body.append(dialog);
-    dialog.showModal();
-    firstBtn?.focus();
-  });
-}
-
 function createLookupPicker({
   field,
   initialId,
@@ -1579,14 +1523,11 @@ export async function startCashReceiptFromOrder(baseDocumentId, { onReturnToSour
 
 export async function startBankReceiptFromOrder(baseDocumentId, { onReturnToSource } = {}) {
   if (!baseDocumentId) return null;
-  const target = await askBankPaymentTarget();
-  if (!target) return null;
   try {
     const payload = await paymentApi({
       operation: "paymentPrepare",
       kind: "bankReceipt",
       baseDocumentId,
-      paymentTarget: target,
     });
     const key = `pay-new-${localSeq++}`;
     const tab = createPaymentTabController({ key, kind: "bankReceipt", initialPayload: payload, onReturnToSource });

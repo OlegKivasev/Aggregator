@@ -16,7 +16,7 @@ async function launchBrowser() {
   }
 }
 
-test("E2E RMK: Продажи -> РМК, открытие смены, каталог с О|З, HID-сканер (0 запросов на повтор), наличные/карта/Озон, остатки после продажи, закрытие смены + Отчёт о розн. продажах", async () => {
+test("E2E RMK: Продажи -> РМК, открытие смены, каталог с О|З, HID-сканер (0 запросов на повтор), наличные/карта сразу на счёт, остатки после продажи, закрытие смены + Отчёт о розн. продажах", async () => {
   const directory = await mkdtemp(join(tmpdir(), "aggregator-rmk-e2e-"));
   const previousPath = process.env.GARAGE_DB_PATH;
   process.env.GARAGE_DB_PATH = join(directory, "garage.sqlite");
@@ -391,10 +391,9 @@ test("E2E RMK: Продажи -> РМК, открытие смены, катал
     await page.locator("dialog.rmk-dialog").getByRole("button", { name: "Применить" }).click();
     assert.match(await page.locator(".rmk-right").textContent(), /Сертификат: −100,00 ₽/);
 
-    // Переход к оплате -> Карта (F7) -> Пробить чек -> Выбор "Озон"
+    // Переход к оплате -> Карта (F7) -> Пробить чек (без диалога выбора банка, сразу на счёт)
     await page.locator(".rmk-btn--pay").click();
     await page.locator(".rmk-btn--pay", { hasText: "Пробить чек" }).click();
-    await page.locator("dialog.rmk-dialog").getByRole("button", { name: "Озон" }).click();
 
     // Проверяем окно остатков после продажи (включая отсутствие горизонтального скролла)
     await page.locator("dialog.rmk-dialog .rmk-dialog__title", { hasText: "Остатки после продажи" }).waitFor({ state: "visible" });
@@ -408,7 +407,7 @@ test("E2E RMK: Продажи -> РМК, открытие смены, катал
     });
     assert.ok(postSaleOverflowX <= 1, `Unexpected horizontal scroll in post-sale stock dialog: ${postSaleOverflowX}px`);
     assert.equal(submittedPayloads.length, 1);
-    assert.equal(submittedPayloads[0].cardDestination, "Озон");
+    assert.equal(submittedPayloads[0].cardDestination, "Счет");
     assert.equal(submittedPayloads[0].customerId, cust1);
     assert.equal(submittedPayloads[0].certificates.length, 1);
 
