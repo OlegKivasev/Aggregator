@@ -139,6 +139,10 @@ const ICONS = {
     "M6.8 11.4h6.4",
     "M6.8 14h4.2",
   ],
+  reminders: [
+    "M10 3.2a4.6 4.6 0 0 0-4.6 4.6v2.8L4 12.6c-.2.3 0 .8.4.8h11.2c.4 0 .6-.5.4-.8l-1.4-2V7.8A4.6 4.6 0 0 0 10 3.2Z",
+    "M8.1 15.2a2 2 0 0 0 3.8 0",
+  ],
   money: [
     "M10 2.5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15Z",
     "M8 6h2.8a2.1 2.1 0 1 1 0 4.2H8V6Z",
@@ -328,6 +332,15 @@ const FUNCTION_META = {
     permissionTabButtonId: "personnel-function-tab",
     sectionId: "salary-function",
     icon: "salary",
+  },
+  reminders: {
+    key: "reminders",
+    title: "Напоминания",
+    tabButtonId: "reminders-function-tab",
+    sectionId: "reminders-function",
+    icon: "reminders",
+    bypassTabVisibility: true,
+    isAllowed: () => Boolean(window.aggregatorAuthState?.user),
   },
   personnel: { key: "personnel", title: "Валовая прибыль", tabButtonId: "personnel-function-tab", sectionId: "personnel-function", icon: "personnel" },
 };
@@ -531,6 +544,24 @@ const FORM_ITEMS = {
     icon: "personnel",
     keywords: "компания персонал валовая прибыль отчёты сотрудники",
   },
+  "fn:reminders": {
+    id: "fn:reminders",
+    functionKey: "reminders",
+    title: "Напоминания",
+    description: "Личные и назначенные администратором напоминания, расписания и контроль исполнения",
+    icon: "reminders",
+    keywords: "напоминания задачи поручения контроль расписание повтор срок",
+  },
+  "act:create-reminder": {
+    id: "act:create-reminder",
+    functionKey: "reminders",
+    title: "Создать напоминание",
+    description: "Быстро поставить личное или командное напоминание",
+    icon: "plus",
+    keywords: "создать напоминание новая задача поручение",
+    isAction: true,
+    run: () => window.__aggregatorRemindersBridge?.openCreate(),
+  },
   "act:settings": {
     id: "act:settings",
     functionKey: null,
@@ -645,6 +676,17 @@ const UNIFIED_SECTIONS = [
       {
         title: "Зарплата и аналитика",
         items: ["fn:salary", "fn:personnel"],
+      },
+    ],
+  },
+  {
+    id: "reminders",
+    title: "Напоминания",
+    icon: "reminders",
+    columns: [
+      {
+        title: "Задачи и напоминания",
+        items: ["fn:reminders", "act:create-reminder"],
       },
     ],
   },
@@ -3513,6 +3555,69 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
 
     const blocks = [header];
 
+    // Live Reminders widget on Home page
+    const remBridge = window.__aggregatorRemindersBridge;
+    if (remBridge && window.aggregatorAuthState?.user) {
+      const sum = remBridge.getSummary();
+      const remStrip = el("section", "dw-home-reminders");
+      const remHead = el("div", "dw-home-reminders__head");
+      const remTitle = el("h2", "dw-home-reminders__title");
+      remTitle.append(createIcon("reminders", "dw-home__col-icon"), el("span", "", "Напоминания"));
+      if (sum?.dueCount > 0) {
+        const badge = el("span", `rem-pill ${sum.overdueCount > 0 ? "rem-pill--overdue" : "rem-pill--active"}`, `Актуально: ${sum.dueCount}`);
+        remTitle.append(badge);
+      }
+      const remActions = el("div", "dw-home-reminders__actions");
+      const newRemBtn = el("button", "dg-btn dg-btn--primary", "+ Напоминание");
+      newRemBtn.type = "button";
+      newRemBtn.addEventListener("click", () => remBridge.openCreate());
+      const allRemBtn = el("button", "dg-btn", "Открыть все");
+      allRemBtn.type = "button";
+      allRemBtn.addEventListener("click", () => openFunction("reminders"));
+      remActions.append(newRemBtn, allRemBtn);
+      remHead.append(remTitle, remActions);
+
+      const remList = el("div", "dw-home-reminders__list");
+      remStrip.append(remHead, remList);
+      blocks.push(remStrip);
+
+      remBridge.fetchMine().then((mineItems) => {
+        if (!remList.isConnected) return;
+        remList.replaceChildren();
+        const topItems = mineItems.slice(0, 6);
+        if (topItems.length === 0) {
+          remList.append(el("div", "dw-home__subtitle", "Активных напоминаний нет."));
+          return;
+        }
+        for (const item of topItems) {
+          const card = el("div", `rem-card rem-card--priority-${item.priority}${item.myRecipient?.isOverdue ? " rem-card--overdue" : ""}`);
+          const topRow = el("div", "rem-card__top");
+          const t = el("h3", "rem-card__title", item.title);
+          t.addEventListener("click", () => remBridge.openDetail(item.id));
+          topRow.append(t, el("span", `rem-pill ${item.myRecipient?.isOverdue ? "rem-pill--overdue" : "rem-pill--active"}`, item.myRecipient?.isOverdue ? "Просрочено" : "Активно"));
+          card.append(topRow);
+          if (item.scheduleSummary) {
+            card.append(el("div", "rem-card__meta", item.scheduleSummary));
+          }
+          const actRow = el("div", "rem-card__actions");
+          if (item.canComplete && !item.requireComment) {
+            const ok = el("button", "rem-mini-btn rem-mini-btn--ok", "✓ Выполнено");
+            ok.type = "button";
+            ok.addEventListener("click", () => void remBridge.complete(item.id));
+            actRow.append(ok);
+          }
+          if (item.canSnooze) {
+            const sn = el("button", "rem-mini-btn", "+1ч");
+            sn.type = "button";
+            sn.addEventListener("click", () => void remBridge.snooze(item.id, { minutes: 60 }));
+            actRow.append(sn);
+          }
+          if (actRow.childElementCount) card.append(actRow);
+          remList.append(card);
+        }
+      }).catch(() => {});
+    }
+
     const favItems = allowedItems.filter((item) => favorites.has(item.id));
     if (favItems.length) {
       const strip = el("section", "dw-home__strip");
@@ -5297,6 +5402,10 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
       hydratingState = false;
     }
   };
+
+  document.addEventListener("aggregator-reminders-summary-changed", () => {
+    if (!homeView.hidden) renderHomeView();
+  });
 
   function syncSubtabSplitState(fnKey, state) {
     if (!splitGroups.length || splitSyncing) return;

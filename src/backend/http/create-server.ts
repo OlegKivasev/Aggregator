@@ -66,6 +66,8 @@ import { serveBatteries } from "./batteries.ts";
 import { autoCloseRmkShiftOnLogout, closeRmkShiftOnManualLogout, serveSalesRmk } from "./sales-rmk.ts";
 import { DocumentLockManager } from "../documents/document-lock-manager.ts";
 import { serveDocumentLocks } from "./document-locks.ts";
+import { ReminderService } from "../reminders/reminder-store.ts";
+import { serveReminders } from "./reminders.ts";
 import { serveCustomers } from "./customers.ts";
 import { serveSupplierCounterparties } from "./supplier-counterparties.ts";
 import { SupplierCounterparties } from "../purchasing/supplier-counterparties.ts";
@@ -204,6 +206,7 @@ function requiredPermission(url: URL, method = "GET"): UserPermission | "admin" 
   if (pathname === "/api/inventory/documents") return "admin";
   if (pathname.startsWith("/api/sales/")) return "sales";
   if (pathname.startsWith("/api/document-locks")) return null;
+  if (pathname === "/api/reminders" || pathname.startsWith("/api/reminders/")) return null;
   if (pathname === "/api/batteries" || pathname.startsWith("/api/batteries/")) return null;
   if (pathname === "/api/customers/vehicle-parts-init"
     || pathname === "/api/customers/vehicle-parts-sales"
@@ -230,7 +233,10 @@ function isAllowedRemoteReadOnlyRequest(url: URL, method = "GET"): boolean {
       || pathname === "/api/nomenclature/replacements/stock-analogs"
       || pathname === "/api/applicability/search"
       || pathname === "/api/nomenclature/lookups"
-      || pathname === "/api/document-locks/release";
+      || pathname === "/api/document-locks/release"
+      || pathname === "/api/reminders/due"
+      || pathname === "/api/reminders/events/read"
+      || /^\/api\/reminders\/[a-f0-9-]{36}\/(seen|snooze|complete)$/i.test(pathname);
   }
   if (upper === "DELETE") {
     return /^\/api\/nomenclature\/lookups\/[^/]+$/.test(pathname);
@@ -436,6 +442,9 @@ export function createAggregatorServer({
   const importedSupplierOrders = new ImportedSupplierOrders(getGarageDatabasePath());
   const salaryOfficialStore = new SalaryOfficialStore(getGarageDatabasePath());
   const documentLocks = new DocumentLockManager();
+  const reminders = new ReminderService(getGarageDatabasePath(), {
+    getAssigneesCatalog: () => (auth ? auth.listReminderAssignees() : { users: [], positions: [] }),
+  });
   const shutdownController = new AbortController();
   auth?.setAutoLogoutListener(async (event) => {
     await autoCloseRmkShiftOnLogout({
@@ -594,6 +603,16 @@ export function createAggregatorServer({
       documentLocks,
       auth?.enabled ? readCurrentUser ?? (() => null) : undefined,
       (token) => nomenclature.authenticate(token),
+    )) {
+      return;
+    }
+    if (await serveReminders(
+      request,
+      response,
+      url,
+      reminders,
+      auth?.enabled ? () => readCurrentUser?.() ?? authenticatedUser ?? null : undefined,
+      (error) => reportError({ operation: "reminders", category: classifyOperationalError(error) }),
     )) {
       return;
     }
@@ -1403,7 +1422,7 @@ export function createAggregatorServer({
     shutdownController.abort();
     auth?.setAutoLogoutListener(null);
     auth?.setBeforeManualLogoutListener(null);
-    garage.close(); cart.close(); cancellations.close(); repairs.close(); nomenclature.close(); supplierOrderNotes.close(); supplierCounterparties.close(); importedSupplierOrders.close(); salaryOfficialStore.close(); auth?.close();
+    garage.close(); cart.close(); cancellations.close(); repairs.close(); nomenclature.close(); supplierOrderNotes.close(); supplierCounterparties.close(); importedSupplierOrders.close(); salaryOfficialStore.close(); reminders.close(); auth?.close();
   });
   return server;
 }
