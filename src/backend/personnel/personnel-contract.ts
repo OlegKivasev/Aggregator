@@ -3,6 +3,33 @@ import { validCalendarDate } from "../nomenclature/incoming-contract.ts";
 
 export type PersonnelClientType = "all" | "individual" | "legal";
 export type PersonnelDocumentKind = "order" | "workOrder" | "retail";
+export type PersonnelSalaryCategory = "mechanic" | "shop" | "management";
+export type PersonnelSalaryPayModel = "percent" | "hourly" | "fixed";
+
+export interface PersonnelSalaryPayoutAllocation {
+  cashDeskId: string;
+  amount: number;
+}
+
+export interface PersonnelSalaryReceiptAllocation {
+  cashDeskId: string;
+  cashDeskName: string;
+  documentNumber: string;
+  amount: number;
+}
+
+export interface PersonnelSalaryWorkedDayItem {
+  documentId: string;
+  documentNumber: string;
+  reportDate: string;
+  weekdayName: string;
+  startTime: string;
+  endTime: string;
+  hours: number;
+  hoursText: string;
+  hourlyRate: number;
+  amount: number;
+}
 
 export type PersonnelRequest =
   | { view: "grossProfitRanking"; from: string; to: string; clientType: PersonnelClientType }
@@ -52,6 +79,7 @@ export type PersonnelRequest =
       employeeId: string;
       cashDeskId: string;
       amount: number;
+      allocations?: PersonnelSalaryPayoutAllocation[];
       periodMonth: string;
       from: string;
       to: string;
@@ -136,6 +164,13 @@ export interface PersonnelSalaryEmployee {
   id: string;
   name: string;
   rank: number;
+  category?: PersonnelSalaryCategory;
+  payModel?: PersonnelSalaryPayModel;
+  position?: string;
+  hourlyRate?: number;
+  monthlySalary?: number;
+  workedHours?: number;
+  workedDaysCount?: number;
   liveClients: number;
   workOrdersCount: number;
   worksCount: number;
@@ -153,7 +188,13 @@ export interface PersonnelSalaryEmployee {
 export interface PersonnelSalaryEmployeeSummary {
   id: string;
   name: string;
+  category?: PersonnelSalaryCategory;
+  payModel?: PersonnelSalaryPayModel;
   position?: string;
+  hourlyRate?: number;
+  monthlySalary?: number;
+  workedHours?: number;
+  workedDaysCount?: number;
   organizationName?: string;
   organizationInn?: string;
   liveClients: number;
@@ -222,6 +263,11 @@ export interface PersonnelSalaryBalance {
   paidAmount: number;
   availableAmount: number;
   overpaymentAmount: number;
+  payModel?: PersonnelSalaryPayModel;
+  hourlyRate?: number;
+  monthlySalary?: number;
+  workedHours?: number;
+  workedDaysCount?: number;
 }
 
 export interface PersonnelSalaryReceipt {
@@ -230,8 +276,14 @@ export interface PersonnelSalaryReceipt {
   organizationName: string;
   organizationInn: string;
   cashDeskName: string;
+  allocations?: PersonnelSalaryReceiptAllocation[];
   employeeName: string;
   employeePosition: string;
+  payModel?: PersonnelSalaryPayModel;
+  hourlyRate?: number;
+  monthlySalary?: number;
+  workedHours?: number;
+  workedDaysCount?: number;
   periodFrom: string;
   periodTo: string;
   periodMonth: string;
@@ -487,6 +539,7 @@ export type PersonnelResult =
       items: PersonnelSalaryWorkItem[];
       clients?: PersonnelGrossProfitClient[];
       payouts?: PersonnelSalaryPayoutItem[];
+      workedDays?: PersonnelSalaryWorkedDayItem[];
     }
   | {
       view: "salaryPayoutContext";
@@ -495,7 +548,17 @@ export type PersonnelResult =
       defaultPeriodMonth: string;
       defaultCashDeskId: string;
       organization: { id: string; name: string; inn: string };
-      employee: { id: string; name: string; position: string };
+      employee: {
+        id: string;
+        name: string;
+        position: string;
+        category?: PersonnelSalaryCategory;
+        payModel?: PersonnelSalaryPayModel;
+        hourlyRate?: number;
+        monthlySalary?: number;
+        workedHours?: number;
+        workedDaysCount?: number;
+      };
       balance: PersonnelSalaryBalance;
       cashDesks: PersonnelSalaryCashDesk[];
     }
@@ -535,6 +598,7 @@ export type PersonnelResult =
   | {
       view: "createSalaryPayout";
       payout: PersonnelSalaryPayoutItem;
+      payouts?: PersonnelSalaryPayoutItem[];
       receipt: PersonnelSalaryReceipt;
       balance: PersonnelSalaryBalance;
     }
@@ -1009,9 +1073,33 @@ export function parseCreateSalaryPayoutRequest(
     throw new NomenclatureError(400, "invalid_personnel_query", "Некорректный идентификатор сотрудника.");
   }
   const employeeId = parseUuid(rawId);
-  const data = objectFields(body, ["cashDeskId", "amount", "periodMonth", "from", "to", "comment"]);
-  const cashDeskId = parseUuid(data.cashDeskId);
-  const amount = finiteNumber(data.amount, "amount", 0.01, 1e9);
+  const data = objectFields(body, ["cashDeskId", "amount", "allocations", "periodMonth", "from", "to", "comment"]);
+  let allocations: PersonnelSalaryPayoutAllocation[] | undefined;
+  let cashDeskId: string;
+  let totalAmount: number;
+
+  if (data.allocations !== undefined) {
+    if (!Array.isArray(data.allocations) || data.allocations.length === 0 || data.allocations.length > 20) {
+      throw new NomenclatureError(400, "invalid_personnel_query", "Укажите от 1 до 20 касс для списания зарплаты.");
+    }
+    const seenDesks = new Set<string>();
+    allocations = data.allocations.map((entry) => {
+      const row = objectFields(entry, ["cashDeskId", "amount"]);
+      const deskId = parseUuid(row.cashDeskId);
+      if (seenDesks.has(deskId)) {
+        throw new NomenclatureError(400, "invalid_personnel_query", "Одна и та же касса указана дважды — объедините сумму в одну строку.");
+      }
+      seenDesks.add(deskId);
+      const amt = Math.round(finiteNumber(row.amount, "amount", 0.01, 1e9) * 100) / 100;
+      return { cashDeskId: deskId, amount: amt };
+    });
+    cashDeskId = allocations[0].cashDeskId;
+    totalAmount = Math.round(allocations.reduce((s, a) => s + a.amount, 0) * 100) / 100;
+  } else {
+    cashDeskId = parseUuid(data.cashDeskId);
+    totalAmount = Math.round(finiteNumber(data.amount, "amount", 0.01, 1e9) * 100) / 100;
+  }
+
   if (!validCalendarDate(data.from) || !validCalendarDate(data.to) || data.from > data.to) {
     throw new NomenclatureError(400, "invalid_personnel_query", "Укажите корректный период расчёта зарплаты.");
   }
@@ -1025,7 +1113,8 @@ export function parseCreateSalaryPayoutRequest(
     view: "createSalaryPayout",
     employeeId,
     cashDeskId,
-    amount: Math.round(amount * 100) / 100,
+    amount: totalAmount,
+    ...(allocations ? { allocations } : {}),
     periodMonth: data.periodMonth,
     from: data.from,
     to: data.to,
@@ -1298,7 +1387,9 @@ export function parsePersonnelResult(value: unknown): PersonnelResult {
     const seenIds = new Set<string>();
     const employees: PersonnelSalaryEmployee[] = data.employees.map((entry) => {
       const row = objectFields(entry, [
-        "id", "name", "rank", "liveClients", "workOrdersCount", "worksCount",
+        "id", "name", "rank",
+        "category", "payModel", "position", "hourlyRate", "monthlySalary", "workedHours", "workedDaysCount",
+        "liveClients", "workOrdersCount", "worksCount",
         "worksTotal", "salaryAmount", "companyAmount", "salaryPercent", "companyPercent",
         "previousOverpayment", "paidAmount", "availableAmount", "overpaymentAmount",
       ]);
@@ -1307,10 +1398,19 @@ export function parsePersonnelResult(value: unknown): PersonnelResult {
         throw new NomenclatureError(400, "invalid_personnel", "Повторяющийся сотрудник в списке зарплат.");
       }
       seenIds.add(id);
+      const category = parseOptionalSalaryCategory(row.category);
+      const payModel = parseOptionalSalaryPayModel(row.payModel);
       return {
         id,
         name: cleanString(row.name, "name", 250, false),
         rank: finiteNumber(row.rank, "rank", 1, 100_000),
+        ...(category !== undefined ? { category } : {}),
+        ...(payModel !== undefined ? { payModel } : {}),
+        ...(row.position !== undefined ? { position: cleanString(row.position, "position", 200) } : {}),
+        ...(row.hourlyRate !== undefined ? { hourlyRate: finiteNumber(row.hourlyRate, "hourlyRate", 0, 1e9) } : {}),
+        ...(row.monthlySalary !== undefined ? { monthlySalary: finiteNumber(row.monthlySalary, "monthlySalary", 0, 1e9) } : {}),
+        ...(row.workedHours !== undefined ? { workedHours: finiteNumber(row.workedHours, "workedHours", 0, 1e6) } : {}),
+        ...(row.workedDaysCount !== undefined ? { workedDaysCount: finiteNumber(row.workedDaysCount, "workedDaysCount", 0, 1e5) } : {}),
         liveClients: finiteNumber(row.liveClients, "liveClients", 0, 1e9),
         workOrdersCount: finiteNumber(row.workOrdersCount, "workOrdersCount", 0, 1e9),
         worksCount: finiteNumber(row.worksCount, "worksCount", 0, 1e9),
@@ -1329,21 +1429,31 @@ export function parsePersonnelResult(value: unknown): PersonnelResult {
   }
 
   if (view === "salaryDetails") {
-    const data = objectFields(value, ["view", "from", "to", "clientType", "employee", "items", "clients", "payouts"]);
+    const data = objectFields(value, ["view", "from", "to", "clientType", "employee", "items", "clients", "payouts", "workedDays"]);
     if (!validCalendarDate(data.from) || !validCalendarDate(data.to) || data.from > data.to) {
       throw new NomenclatureError(400, "invalid_personnel", "Некорректный период детализации зарплаты.");
     }
     const clientType = parseClientType(data.clientType);
     const empRaw = objectFields(data.employee, [
-      "id", "name", "position", "organizationName", "organizationInn",
+      "id", "name",
+      "category", "payModel", "position", "hourlyRate", "monthlySalary", "workedHours", "workedDaysCount",
+      "organizationName", "organizationInn",
       "liveClients", "workOrdersCount", "worksCount",
       "worksTotal", "salaryAmount", "companyAmount", "salaryPercent", "companyPercent",
       "previousOverpayment", "paidAmount", "availableAmount", "overpaymentAmount",
     ]);
+    const empCategory = parseOptionalSalaryCategory(empRaw.category);
+    const empPayModel = parseOptionalSalaryPayModel(empRaw.payModel);
     const employee: PersonnelSalaryEmployeeSummary = {
       id: parseUuid(empRaw.id),
       name: cleanString(empRaw.name, "employee.name", 250, false),
+      ...(empCategory !== undefined ? { category: empCategory } : {}),
+      ...(empPayModel !== undefined ? { payModel: empPayModel } : {}),
       ...(empRaw.position !== undefined ? { position: cleanString(empRaw.position, "employee.position", 200) } : {}),
+      ...(empRaw.hourlyRate !== undefined ? { hourlyRate: finiteNumber(empRaw.hourlyRate, "employee.hourlyRate", 0, 1e9) } : {}),
+      ...(empRaw.monthlySalary !== undefined ? { monthlySalary: finiteNumber(empRaw.monthlySalary, "employee.monthlySalary", 0, 1e9) } : {}),
+      ...(empRaw.workedHours !== undefined ? { workedHours: finiteNumber(empRaw.workedHours, "employee.workedHours", 0, 1e6) } : {}),
+      ...(empRaw.workedDaysCount !== undefined ? { workedDaysCount: finiteNumber(empRaw.workedDaysCount, "employee.workedDaysCount", 0, 1e5) } : {}),
       ...(empRaw.organizationName !== undefined ? { organizationName: cleanString(empRaw.organizationName, "employee.organizationName", 300) } : {}),
       ...(empRaw.organizationInn !== undefined ? { organizationInn: cleanString(empRaw.organizationInn, "employee.organizationInn", 30) } : {}),
       liveClients: finiteNumber(empRaw.liveClients, "employee.liveClients", 0, 1e9),
@@ -1427,6 +1537,34 @@ export function parsePersonnelResult(value: unknown): PersonnelResult {
       }
       payouts = data.payouts.map((entry) => parseSalaryPayoutItem(entry));
     }
+    let workedDays: PersonnelSalaryWorkedDayItem[] | undefined;
+    if (data.workedDays !== undefined) {
+      if (!Array.isArray(data.workedDays) || data.workedDays.length > 5_000) {
+        throw new NomenclatureError(400, "invalid_personnel", "Некорректный список отработанных дней.");
+      }
+      workedDays = data.workedDays.map((entry) => {
+        const row = objectFields(entry, [
+          "documentId", "documentNumber", "reportDate", "weekdayName",
+          "startTime", "endTime", "hours", "hoursText", "hourlyRate", "amount",
+        ]);
+        const reportDate = cleanString(row.reportDate ?? "", "workedDay.reportDate", 16);
+        if (reportDate && !validCalendarDate(reportDate)) {
+          throw new NomenclatureError(400, "invalid_personnel", "Некорректная дата отработанного дня.");
+        }
+        return {
+          documentId: row.documentId === "" || row.documentId === undefined ? "" : parseUuid(row.documentId),
+          documentNumber: cleanString(row.documentNumber ?? "", "workedDay.documentNumber", 50),
+          reportDate,
+          weekdayName: cleanString(row.weekdayName ?? "", "workedDay.weekdayName", 32),
+          startTime: cleanString(row.startTime ?? "", "workedDay.startTime", 10),
+          endTime: cleanString(row.endTime ?? "", "workedDay.endTime", 10),
+          hours: finiteNumber(row.hours, "workedDay.hours", 0, 240),
+          hoursText: cleanString(row.hoursText ?? "", "workedDay.hoursText", 30),
+          hourlyRate: finiteNumber(row.hourlyRate, "workedDay.hourlyRate", 0, 1e9),
+          amount: finiteNumber(row.amount, "workedDay.amount", 0, 1e12),
+        };
+      });
+    }
     return {
       view: "salaryDetails",
       from: data.from,
@@ -1436,6 +1574,7 @@ export function parsePersonnelResult(value: unknown): PersonnelResult {
       items,
       ...(clients === undefined ? {} : { clients }),
       ...(payouts === undefined ? {} : { payouts }),
+      ...(workedDays === undefined ? {} : { workedDays }),
     };
   }
 
@@ -1452,7 +1591,12 @@ export function parsePersonnelResult(value: unknown): PersonnelResult {
     }
     const defaultCashDeskId = data.defaultCashDeskId === "" ? "" : parseUuid(data.defaultCashDeskId);
     const orgRaw = objectFields(data.organization, ["id", "name", "inn"]);
-    const empRaw = objectFields(data.employee, ["id", "name", "position"]);
+    const empRaw = objectFields(data.employee, [
+      "id", "name", "position", "category", "payModel",
+      "hourlyRate", "monthlySalary", "workedHours", "workedDaysCount",
+    ]);
+    const ctxCategory = parseOptionalSalaryCategory(empRaw.category);
+    const ctxPayModel = parseOptionalSalaryPayModel(empRaw.payModel);
     const balance = parseSalaryBalance(data.balance);
     if (!Array.isArray(data.cashDesks) || data.cashDesks.length > 500) {
       throw new NomenclatureError(400, "invalid_personnel", "Некорректный список касс 1С.");
@@ -1487,6 +1631,12 @@ export function parsePersonnelResult(value: unknown): PersonnelResult {
         id: parseUuid(empRaw.id),
         name: cleanString(empRaw.name, "employee.name", 250, false),
         position: cleanString(empRaw.position ?? "", "employee.position", 200),
+        ...(ctxCategory !== undefined ? { category: ctxCategory } : {}),
+        ...(ctxPayModel !== undefined ? { payModel: ctxPayModel } : {}),
+        ...(empRaw.hourlyRate !== undefined ? { hourlyRate: finiteNumber(empRaw.hourlyRate, "employee.hourlyRate", 0, 1e9) } : {}),
+        ...(empRaw.monthlySalary !== undefined ? { monthlySalary: finiteNumber(empRaw.monthlySalary, "employee.monthlySalary", 0, 1e9) } : {}),
+        ...(empRaw.workedHours !== undefined ? { workedHours: finiteNumber(empRaw.workedHours, "employee.workedHours", 0, 1e6) } : {}),
+        ...(empRaw.workedDaysCount !== undefined ? { workedDaysCount: finiteNumber(empRaw.workedDaysCount, "employee.workedDaysCount", 0, 1e5) } : {}),
       },
       balance,
       cashDesks,
@@ -1701,12 +1851,22 @@ export function parsePersonnelResult(value: unknown): PersonnelResult {
   }
 
   if (view === "createSalaryPayout") {
-    const data = objectFields(value, ["view", "payout", "receipt", "balance"]);
+    const data = objectFields(value, ["view", "payout", "payouts", "receipt", "balance"]);
     const payout = parseSalaryPayoutItem(data.payout);
+    let payouts: PersonnelSalaryPayoutItem[] | undefined;
+    if (data.payouts !== undefined) {
+      if (!Array.isArray(data.payouts) || data.payouts.length === 0 || data.payouts.length > 50) {
+        throw new NomenclatureError(400, "invalid_personnel", "Некорректный список проведённых РКО.");
+      }
+      payouts = data.payouts.map((entry) => parseSalaryPayoutItem(entry));
+    }
     const balance = parseSalaryBalance(data.balance);
     const recRaw = objectFields(data.receipt, [
       "documentNumber", "documentDate", "organizationName", "organizationInn",
-      "cashDeskName", "employeeName", "employeePosition", "periodFrom", "periodTo", "periodMonth",
+      "cashDeskName", "allocations",
+      "employeeName", "employeePosition",
+      "payModel", "hourlyRate", "monthlySalary", "workedHours", "workedDaysCount",
+      "periodFrom", "periodTo", "periodMonth",
       "worksTotal", "salaryAmount", "companyAmount", "previousOverpayment", "paidBefore",
       "amount", "availableAfter", "overpaymentAfter", "issuerName", "reason", "comment",
     ]);
@@ -1717,14 +1877,36 @@ export function parsePersonnelResult(value: unknown): PersonnelResult {
     if (!validCalendarDate(recRaw.periodFrom) || !validCalendarDate(recRaw.periodTo) || !validCalendarDate(recRaw.periodMonth)) {
       throw new NomenclatureError(400, "invalid_personnel", "Некорректные даты периода квитанции.");
     }
+    let receiptAllocations: PersonnelSalaryReceiptAllocation[] | undefined;
+    if (recRaw.allocations !== undefined) {
+      if (!Array.isArray(recRaw.allocations) || recRaw.allocations.length > 50) {
+        throw new NomenclatureError(400, "invalid_personnel", "Некорректная разбивка касс в квитанции.");
+      }
+      receiptAllocations = recRaw.allocations.map((entry) => {
+        const line = objectFields(entry, ["cashDeskId", "cashDeskName", "documentNumber", "amount"]);
+        return {
+          cashDeskId: line.cashDeskId === "" || line.cashDeskId === undefined ? "" : parseUuid(line.cashDeskId),
+          cashDeskName: cleanString(line.cashDeskName ?? "", "receipt.allocation.cashDeskName", 200),
+          documentNumber: cleanString(line.documentNumber ?? "", "receipt.allocation.documentNumber", 50),
+          amount: finiteNumber(line.amount, "receipt.allocation.amount", 0.01),
+        };
+      });
+    }
+    const recPayModel = parseOptionalSalaryPayModel(recRaw.payModel);
     const receipt: PersonnelSalaryReceipt = {
-      documentNumber: cleanString(recRaw.documentNumber ?? "", "receipt.documentNumber", 50),
+      documentNumber: cleanString(recRaw.documentNumber ?? "", "receipt.documentNumber", 150),
       documentDate,
       organizationName: cleanString(recRaw.organizationName ?? "", "receipt.organizationName", 300),
       organizationInn: cleanString(recRaw.organizationInn ?? "", "receipt.organizationInn", 30),
-      cashDeskName: cleanString(recRaw.cashDeskName ?? "", "receipt.cashDeskName", 200),
+      cashDeskName: cleanString(recRaw.cashDeskName ?? "", "receipt.cashDeskName", 300),
+      ...(receiptAllocations ? { allocations: receiptAllocations } : {}),
       employeeName: cleanString(recRaw.employeeName, "receipt.employeeName", 250, false),
       employeePosition: cleanString(recRaw.employeePosition ?? "", "receipt.employeePosition", 200),
+      ...(recPayModel !== undefined ? { payModel: recPayModel } : {}),
+      ...(recRaw.hourlyRate !== undefined ? { hourlyRate: finiteNumber(recRaw.hourlyRate, "receipt.hourlyRate", 0, 1e9) } : {}),
+      ...(recRaw.monthlySalary !== undefined ? { monthlySalary: finiteNumber(recRaw.monthlySalary, "receipt.monthlySalary", 0, 1e9) } : {}),
+      ...(recRaw.workedHours !== undefined ? { workedHours: finiteNumber(recRaw.workedHours, "receipt.workedHours", 0, 1e6) } : {}),
+      ...(recRaw.workedDaysCount !== undefined ? { workedDaysCount: finiteNumber(recRaw.workedDaysCount, "receipt.workedDaysCount", 0, 1e5) } : {}),
       periodFrom: recRaw.periodFrom,
       periodTo: recRaw.periodTo,
       periodMonth: recRaw.periodMonth,
@@ -1740,7 +1922,13 @@ export function parsePersonnelResult(value: unknown): PersonnelResult {
       reason: cleanString(recRaw.reason ?? "", "receipt.reason", 300),
       comment: cleanString(recRaw.comment ?? "", "receipt.comment", 500),
     };
-    return { view: "createSalaryPayout", payout, receipt, balance };
+    return {
+      view: "createSalaryPayout",
+      payout,
+      ...(payouts ? { payouts } : {}),
+      receipt,
+      balance,
+    };
   }
 
   if (view === "dailyReportsLookups") {
@@ -1984,11 +2172,25 @@ function parseMoneyStatement(row: Record<string, unknown>): MoneyStatement {
   };
 }
 
+function parseOptionalSalaryCategory(value: unknown): PersonnelSalaryCategory | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (value === "mechanic" || value === "shop" || value === "management") return value;
+  throw new NomenclatureError(400, "invalid_personnel", "Некорректная категория сотрудника зарплаты.");
+}
+
+function parseOptionalSalaryPayModel(value: unknown): PersonnelSalaryPayModel | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (value === "percent" || value === "hourly" || value === "fixed") return value;
+  throw new NomenclatureError(400, "invalid_personnel", "Некорректная модель расчёта зарплаты.");
+}
+
 function parseSalaryBalance(entry: unknown): PersonnelSalaryBalance {
   const row = objectFields(entry, [
     "worksTotal", "salaryAmount", "companyAmount",
     "previousOverpayment", "paidAmount", "availableAmount", "overpaymentAmount",
+    "payModel", "hourlyRate", "monthlySalary", "workedHours", "workedDaysCount",
   ]);
+  const payModel = parseOptionalSalaryPayModel(row.payModel);
   return {
     worksTotal: finiteNumber(row.worksTotal, "balance.worksTotal"),
     salaryAmount: finiteNumber(row.salaryAmount, "balance.salaryAmount"),
@@ -1997,6 +2199,11 @@ function parseSalaryBalance(entry: unknown): PersonnelSalaryBalance {
     paidAmount: finiteNumber(row.paidAmount, "balance.paidAmount", 0),
     availableAmount: finiteNumber(row.availableAmount, "balance.availableAmount", 0),
     overpaymentAmount: finiteNumber(row.overpaymentAmount, "balance.overpaymentAmount", 0),
+    ...(payModel !== undefined ? { payModel } : {}),
+    ...(row.hourlyRate !== undefined ? { hourlyRate: finiteNumber(row.hourlyRate, "balance.hourlyRate", 0, 1e9) } : {}),
+    ...(row.monthlySalary !== undefined ? { monthlySalary: finiteNumber(row.monthlySalary, "balance.monthlySalary", 0, 1e9) } : {}),
+    ...(row.workedHours !== undefined ? { workedHours: finiteNumber(row.workedHours, "balance.workedHours", 0, 1e6) } : {}),
+    ...(row.workedDaysCount !== undefined ? { workedDaysCount: finiteNumber(row.workedDaysCount, "balance.workedDaysCount", 0, 1e5) } : {}),
   };
 }
 
@@ -2048,7 +2255,10 @@ export function validatePersonnelResponse(expected: PersonnelRequest, actual: Pe
     return;
   }
   if (expected.view === "createSalaryPayout" && actual.view === "createSalaryPayout") {
-    if (Math.abs(actual.payout.amount - expected.amount) > 0.01) {
+    const actualTotal = actual.payouts && actual.payouts.length > 0
+      ? actual.payouts.reduce((sum, p) => sum + p.amount, 0)
+      : actual.payout.amount;
+    if (Math.abs(actualTotal - expected.amount) > 0.01) {
       throw new NomenclatureError(400, "invalid_personnel", "Сумма проведённой выплаты не совпадает с запрошенной.");
     }
     return;

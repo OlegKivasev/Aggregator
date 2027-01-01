@@ -18,6 +18,8 @@ const empMech1 = randomUUID();
 const empMech2 = randomUUID();
 const empMechZero = randomUUID();
 const empShop1 = randomUUID();
+const empShopSeller = randomUUID();
+const empDirector = randomUUID();
 const empTest = randomUUID();
 const empDiana = randomUUID();
 const empAdmin = randomUUID();
@@ -117,11 +119,20 @@ function salaryRankingFixture(from, to, clientType, payoutsByEmployee = new Map(
   const b1 = balanceOf(empMech1, sal1);
   const b2 = balanceOf(empMech2, sal2);
   const b3 = balanceOf(empMechZero, 0);
+  const bShop = balanceOf(empShopSeller, 8700);
+  const bDir = balanceOf(empDirector, 50000);
 
   const employees = [
     {
       id: empMech1,
       name: "Иванов Алексей",
+      category: "mechanic",
+      payModel: "percent",
+      position: "Автомеханик",
+      hourlyRate: 0,
+      monthlySalary: 0,
+      workedHours: 0,
+      workedDaysCount: 0,
       rank: 1,
       liveClients: Math.max(1, Math.round(18 * factor)),
       workOrdersCount: Math.max(1, Math.round(22 * factor)),
@@ -134,9 +145,37 @@ function salaryRankingFixture(from, to, clientType, payoutsByEmployee = new Map(
       ...b1,
     },
     {
+      id: empDirector,
+      name: "Кивасёв Олег Владимирович",
+      category: "management",
+      payModel: "fixed",
+      position: "Директор",
+      hourlyRate: 0,
+      monthlySalary: 50000,
+      workedHours: 0,
+      workedDaysCount: 0,
+      rank: 2,
+      liveClients: 0,
+      workOrdersCount: 0,
+      worksCount: 0,
+      worksTotal: 0,
+      salaryAmount: 50000,
+      companyAmount: 0,
+      salaryPercent: 0,
+      companyPercent: 0,
+      ...bDir,
+    },
+    {
       id: empMech2,
       name: "Петров Дмитрий",
-      rank: 2,
+      category: "mechanic",
+      payModel: "percent",
+      position: "Автомеханик",
+      hourlyRate: 0,
+      monthlySalary: 0,
+      workedHours: 0,
+      workedDaysCount: 0,
+      rank: 3,
       liveClients: Math.max(1, Math.round(11 * factor)),
       workOrdersCount: Math.max(1, Math.round(14 * factor)),
       worksCount: Math.max(1, Math.round(26 * factor)),
@@ -148,9 +187,37 @@ function salaryRankingFixture(from, to, clientType, payoutsByEmployee = new Map(
       ...b2,
     },
     {
+      id: empShopSeller,
+      name: "Слепышева Елена Сергеевна",
+      category: "shop",
+      payModel: "hourly",
+      position: "Продавец",
+      hourlyRate: 300,
+      monthlySalary: 0,
+      workedHours: 29,
+      workedDaysCount: 3,
+      rank: 4,
+      liveClients: 0,
+      workOrdersCount: 0,
+      worksCount: 0,
+      worksTotal: 0,
+      salaryAmount: 8700,
+      companyAmount: 0,
+      salaryPercent: 0,
+      companyPercent: 0,
+      ...bShop,
+    },
+    {
       id: empMechZero,
       name: "Сидоров Павел",
-      rank: 3,
+      category: "mechanic",
+      payModel: "percent",
+      position: "Стажёр",
+      hourlyRate: 0,
+      monthlySalary: 0,
+      workedHours: 0,
+      workedDaysCount: 0,
+      rank: 5,
       liveClients: 0,
       workOrdersCount: 0,
       worksCount: 0,
@@ -169,25 +236,145 @@ function salaryRankingFixture(from, to, clientType, payoutsByEmployee = new Map(
     clientType,
     summary: {
       employeesCount: employees.length,
-      activeEmployeesCount: 2,
-      liveClients: employees[0].liveClients + employees[1].liveClients - 1,
-      workOrdersCount: employees[0].workOrdersCount + employees[1].workOrdersCount,
-      worksCount: employees[0].worksCount + employees[1].worksCount,
+      activeEmployeesCount: 4,
+      liveClients: employees[0].liveClients + employees[2].liveClients - 1,
+      workOrdersCount: employees[0].workOrdersCount + employees[2].workOrdersCount,
+      worksCount: employees[0].worksCount + employees[2].worksCount,
       worksTotal: works1 + works2,
-      salaryAmount: sal1 + sal2,
+      salaryAmount: sal1 + sal2 + 8700 + 50000,
       companyAmount: comp1 + comp2,
       salaryPercent: 60,
       companyPercent: 40,
       previousOverpayment: 0,
-      paidAmount: b1.paidAmount + b2.paidAmount + b3.paidAmount,
-      availableAmount: b1.availableAmount + b2.availableAmount + b3.availableAmount,
-      overpaymentAmount: b1.overpaymentAmount + b2.overpaymentAmount + b3.overpaymentAmount,
+      paidAmount: b1.paidAmount + b2.paidAmount + b3.paidAmount + bShop.paidAmount + bDir.paidAmount,
+      availableAmount: b1.availableAmount + b2.availableAmount + b3.availableAmount + bShop.availableAmount + bDir.availableAmount,
+      overpaymentAmount: b1.overpaymentAmount + b2.overpaymentAmount + b3.overpaymentAmount + bShop.overpaymentAmount + bDir.overpaymentAmount,
     },
     employees,
   };
 }
 
 function salaryDetailsFixture(employeeId, from, to, clientType, payoutsByEmployee = new Map()) {
+  const payouts = [...(payoutsByEmployee.get(employeeId) || [])];
+  const paidAmount = payouts.reduce((s, p) => s + p.amount, 0);
+
+  if (employeeId === empShopSeller) {
+    const salaryAmount = 8700;
+    const net = salaryAmount - paidAmount;
+    return {
+      view: "salaryDetails",
+      from,
+      to,
+      clientType,
+      employee: {
+        id: empShopSeller,
+        name: "Слепышева Елена Сергеевна",
+        category: "shop",
+        payModel: "hourly",
+        position: "Продавец",
+        hourlyRate: 300,
+        monthlySalary: 0,
+        workedHours: 29,
+        workedDaysCount: 3,
+        organizationName: "ООО «Автосервис»",
+        organizationInn: "6315000001",
+        liveClients: 0,
+        workOrdersCount: 0,
+        worksCount: 0,
+        worksTotal: 0,
+        salaryAmount,
+        companyAmount: 0,
+        salaryPercent: 0,
+        companyPercent: 0,
+        previousOverpayment: 0,
+        paidAmount,
+        availableAmount: net > 0 ? net : 0,
+        overpaymentAmount: net < 0 ? -net : 0,
+      },
+      items: [],
+      clients: [],
+      workedDays: [
+        {
+          documentId: randomUUID(),
+          documentNumber: "000015",
+          reportDate: "2026-12-05",
+          weekdayName: "Суббота",
+          startTime: "09:00",
+          endTime: "18:00",
+          hours: 9,
+          hoursText: "9",
+          hourlyRate: 300,
+          amount: 2700,
+        },
+        {
+          documentId: randomUUID(),
+          documentNumber: "000014",
+          reportDate: "2026-12-04",
+          weekdayName: "Пятница",
+          startTime: "08:00",
+          endTime: "18:00",
+          hours: 10,
+          hoursText: "10",
+          hourlyRate: 300,
+          amount: 3000,
+        },
+        {
+          documentId: randomUUID(),
+          documentNumber: "000013",
+          reportDate: "2026-12-03",
+          weekdayName: "Четверг",
+          startTime: "08:00",
+          endTime: "18:00",
+          hours: 10,
+          hoursText: "10",
+          hourlyRate: 300,
+          amount: 3000,
+        },
+      ],
+      payouts,
+    };
+  }
+
+  if (employeeId === empDirector) {
+    const salaryAmount = 50000;
+    const net = salaryAmount - paidAmount;
+    return {
+      view: "salaryDetails",
+      from,
+      to,
+      clientType,
+      employee: {
+        id: empDirector,
+        name: "Кивасёв Олег Владимирович",
+        category: "management",
+        payModel: "fixed",
+        position: "Директор",
+        hourlyRate: 0,
+        monthlySalary: 50000,
+        workedHours: 0,
+        workedDaysCount: 0,
+        organizationName: "ООО «Автосервис»",
+        organizationInn: "6315000001",
+        liveClients: 0,
+        workOrdersCount: 0,
+        worksCount: 0,
+        worksTotal: 0,
+        salaryAmount,
+        companyAmount: 0,
+        salaryPercent: 0,
+        companyPercent: 0,
+        previousOverpayment: 0,
+        paidAmount,
+        availableAmount: net > 0 ? net : 0,
+        overpaymentAmount: net < 0 ? -net : 0,
+      },
+      items: [],
+      clients: [],
+      workedDays: [],
+      payouts,
+    };
+  }
+
   const allItems = [
     {
       date: "2026-12-18T15:10:00",
@@ -264,8 +451,6 @@ function salaryDetailsFixture(employeeId, from, to, clientType, payoutsByEmploye
   const salaryAmount = Math.round(worksTotal * 0.6);
   const companyAmount = worksTotal - salaryAmount;
   const uniqueDocs = new Set(items.map((i) => i.documentId)).size;
-  const payouts = [...(payoutsByEmployee.get(employeeId) || [])];
-  const paidAmount = payouts.reduce((s, p) => s + p.amount, 0);
   const net = salaryAmount - paidAmount;
   return {
     view: "salaryDetails",
@@ -275,7 +460,13 @@ function salaryDetailsFixture(employeeId, from, to, clientType, payoutsByEmploye
     employee: {
       id: employeeId,
       name: employeeId === empMech2 ? "Петров Дмитрий" : "Иванов Алексей",
+      category: "mechanic",
+      payModel: "percent",
       position: "Автомеханик",
+      hourlyRate: 0,
+      monthlySalary: 0,
+      workedHours: 0,
+      workedDaysCount: 0,
       organizationName: "ООО «Автосервис»",
       organizationInn: "6315000001",
       liveClients: clients.length,
@@ -326,7 +517,7 @@ test("Company tab: Employees 1C tree & Mechanic Salary (60%/40%) with hover brea
     const token = (await (await post("/api/nomenclature/connection", {}, { Cookie: adminCookie })).json()).token;
     const workerHeaders = { Authorization: `Bearer ${token}` };
 
-    const initialPoll = await fetch(`${origin}${integration}/requests?stock=52&waitSeconds=0`, { headers: workerHeaders });
+    const initialPoll = await fetch(`${origin}${integration}/requests?stock=56&waitSeconds=0`, { headers: workerHeaders });
     assert.equal(initialPoll.status, 200);
 
     const payoutsByEmployee = new Map();
@@ -339,7 +530,7 @@ test("Company tab: Employees 1C tree & Mechanic Salary (60%/40%) with hover brea
     const workerLoop = (async () => {
       while (workerRunning) {
         try {
-          const poll = await fetch(`${origin}${integration}/requests?stock=52&waitSeconds=1`, { headers: workerHeaders });
+          const poll = await fetch(`${origin}${integration}/requests?stock=56&waitSeconds=1`, { headers: workerHeaders });
           if (!poll.ok) break;
           const { request: job } = await poll.json();
           if (!job?.options?.personnel) continue;
@@ -358,7 +549,17 @@ test("Company tab: Employees 1C tree & Mechanic Salary (60%/40%) with hover brea
               defaultPeriodMonth: `${req.to.slice(0, 7)}-01`,
               defaultCashDeskId: cashDeskMain,
               organization: { id: orgId, name: "ООО «Автосервис»", inn: "6315000001" },
-              employee: { id: det.employee.id, name: det.employee.name, position: det.employee.position },
+              employee: {
+                id: det.employee.id,
+                name: det.employee.name,
+                position: det.employee.position,
+                category: det.employee.category,
+                payModel: det.employee.payModel,
+                hourlyRate: det.employee.hourlyRate,
+                monthlySalary: det.employee.monthlySalary,
+                workedHours: det.employee.workedHours,
+                workedDaysCount: det.employee.workedDaysCount,
+              },
               balance: {
                 worksTotal: det.employee.worksTotal,
                 salaryAmount: det.employee.salaryAmount,
@@ -375,8 +576,14 @@ test("Company tab: Employees 1C tree & Mechanic Salary (60%/40%) with hover brea
             const deskSummary = new Map();
             const empSet = new Set();
             let totalAmount = 0;
+            const empNames = {
+              [empMech1]: ["Иванов Алексей", "Автомеханик"],
+              [empMech2]: ["Петров Дмитрий", "Автомеханик"],
+              [empShopSeller]: ["Слепышева Елена Сергеевна", "Продавец"],
+              [empDirector]: ["Кивасёв Олег Владимирович", "Директор"],
+            };
             for (const [eid, list] of payoutsByEmployee.entries()) {
-              const ename = eid === empMech2 ? "Петров Дмитрий" : "Иванов Алексей";
+              const [ename, epos] = empNames[eid] || ["Сотрудник", "Сотрудник"];
               for (const p of list) {
                 empSet.add(eid);
                 totalAmount = Math.round((totalAmount + p.amount) * 100) / 100;
@@ -393,7 +600,7 @@ test("Company tab: Employees 1C tree & Mechanic Salary (60%/40%) with hover brea
                   ...p,
                   employeeId: eid,
                   employeeName: ename,
-                  employeePosition: "Автомеханик",
+                  employeePosition: epos,
                   issuerName: "Администратор",
                 });
               }
@@ -412,31 +619,45 @@ test("Company tab: Employees 1C tree & Mechanic Salary (60%/40%) with hover brea
             };
           } else if (req.view === "createSalaryPayout") {
             const detBefore = salaryDetailsFixture(req.employeeId, req.from, req.to, "all", payoutsByEmployee);
-            const desk = cashDesks.find((d) => d.id === req.cashDeskId) || cashDesks[0];
-            desk.balance = Math.round((desk.balance - req.amount) * 100) / 100;
-            rkoSeq += 1;
-            const docNum = `РКО-000${rkoSeq}`;
-            const payoutItem = {
-              documentId: randomUUID(),
-              documentNumber: docNum,
-              documentName: `Расход из кассы ${docNum} от 25.12.2026`,
-              date: "2026-12-25T16:30:00",
-              periodMonth: req.periodMonth,
-              cashDeskId: desk.id,
-              cashDeskName: desk.name,
-              organizationName: "ООО «Автосервис»",
-              organizationInn: "6315000001",
-              amount: req.amount,
-              reason: "Выплата заработной платы",
-              comment: req.comment || "",
-            };
+            const allocs = Array.isArray(req.allocations) && req.allocations.length
+              ? req.allocations
+              : [{ cashDeskId: req.cashDeskId, amount: req.amount }];
+            const createdPayouts = [];
+            const receiptAllocations = [];
             const list = payoutsByEmployee.get(req.employeeId) || [];
-            list.unshift(payoutItem);
+            let totalCreated = 0;
+            for (const alloc of allocs) {
+              const desk = cashDesks.find((d) => d.id === alloc.cashDeskId) || cashDesks[0];
+              desk.balance = Math.round((desk.balance - alloc.amount) * 100) / 100;
+              rkoSeq += 1;
+              const docNum = `РКО-000${rkoSeq}`;
+              const payoutItem = {
+                documentId: randomUUID(),
+                documentNumber: docNum,
+                documentName: `Расход из кассы ${docNum} от 25.12.2026`,
+                date: "2026-12-25T16:30:00",
+                periodMonth: req.periodMonth,
+                cashDeskId: desk.id,
+                cashDeskName: desk.name,
+                organizationName: "ООО «Автосервис»",
+                organizationInn: "6315000001",
+                amount: alloc.amount,
+                reason: "Выплата заработной платы",
+                comment: req.comment || "",
+              };
+              list.unshift(payoutItem);
+              createdPayouts.push(payoutItem);
+              receiptAllocations.push({ cashDeskId: desk.id, cashDeskName: desk.name, documentNumber: docNum, amount: alloc.amount });
+              totalCreated = Math.round((totalCreated + alloc.amount) * 100) / 100;
+            }
             payoutsByEmployee.set(req.employeeId, list);
             const detAfter = salaryDetailsFixture(req.employeeId, req.from, req.to, "all", payoutsByEmployee);
+            const combinedDocNum = createdPayouts.map((p) => p.documentNumber).join(", ");
+            const combinedDesks = createdPayouts.map((p) => p.cashDeskName).join(", ");
             result = {
               view: "createSalaryPayout",
-              payout: payoutItem,
+              payout: createdPayouts[0],
+              payouts: createdPayouts,
               balance: {
                 worksTotal: detAfter.employee.worksTotal,
                 salaryAmount: detAfter.employee.salaryAmount,
@@ -447,13 +668,18 @@ test("Company tab: Employees 1C tree & Mechanic Salary (60%/40%) with hover brea
                 overpaymentAmount: detAfter.employee.overpaymentAmount,
               },
               receipt: {
-                documentNumber: docNum,
-                documentDate: payoutItem.date,
+                documentNumber: combinedDocNum,
+                documentDate: createdPayouts[0].date,
                 organizationName: "ООО «Автосервис»",
                 organizationInn: "6315000001",
-                cashDeskName: desk.name,
+                cashDeskName: combinedDesks,
                 employeeName: detAfter.employee.name,
                 employeePosition: detAfter.employee.position,
+                payModel: detAfter.employee.payModel,
+                hourlyRate: detAfter.employee.hourlyRate,
+                monthlySalary: detAfter.employee.monthlySalary,
+                workedHours: detAfter.employee.workedHours,
+                workedDaysCount: detAfter.employee.workedDaysCount,
                 periodFrom: req.from,
                 periodTo: req.to,
                 periodMonth: req.periodMonth,
@@ -462,12 +688,13 @@ test("Company tab: Employees 1C tree & Mechanic Salary (60%/40%) with hover brea
                 companyAmount: detAfter.employee.companyAmount,
                 previousOverpayment: detAfter.employee.previousOverpayment,
                 paidBefore: detBefore.employee.paidAmount,
-                amount: req.amount,
+                amount: totalCreated,
                 availableAfter: detAfter.employee.availableAmount,
                 overpaymentAfter: detAfter.employee.overpaymentAmount,
                 issuerName: req.issuerName || "Администратор",
-                reason: payoutItem.reason,
-                comment: payoutItem.comment,
+                reason: createdPayouts[0].reason,
+                comment: createdPayouts[0].comment,
+                allocations: receiptAllocations,
               },
             };
           } else continue;
@@ -591,10 +818,34 @@ test("Company tab: Employees 1C tree & Mechanic Salary (60%/40%) with hover brea
 
     const salRows = page.locator("#salary-ranking-body tr");
     await salRows.first().waitFor({ state: "visible" });
-    assert.equal(await salRows.count(), 3, "Displays all 3 mechanics including 0 ₽");
+    assert.equal(await salRows.count(), 5, "Default 'Все' displays all 5 employed staff (3 mechanics + 1 shop + 1 management)");
+
+    // Verify category switcher makes 0 extra network requests and updates rows/headers cleanly
+    const reqsBeforeCategorySwitch = personnelRequests.length;
+    await page.locator('[data-salary-category="shop"]').click();
+    assert.equal(await salRows.count(), 1, "Shop filter shows 1 hourly shop employee");
+    assert.match(await salRows.first().innerText(), /Слепышева Елена Сергеевна/);
+    assert.match(await salRows.first().innerText(), /29\s?ч/);
+    assert.match(await salRows.first().innerText(), /300\s?₽\/ч/);
+    assert.match(await salRows.first().innerText(), /8\s?700/);
+    assert.equal(await page.locator("#salary-client-type-group").isHidden(), true, "Client type filter hidden for Shop");
+
+    await page.locator('[data-salary-category="management"]').click();
+    assert.equal(await salRows.count(), 1, "Management filter shows 1 fixed-salary director");
+    assert.match(await salRows.first().innerText(), /Кивасёв Олег Владимирович/);
+    assert.match(await salRows.first().innerText(), /50\s?000/);
+    assert.equal(await page.locator("#salary-client-type-group").isHidden(), true, "Client type filter hidden for Management");
+
+    await page.locator('[data-salary-category="mechanic"]').click();
+    assert.equal(await salRows.count(), 3, "Mechanic filter shows 3 mechanics including 0 ₽");
+    assert.equal(await page.locator("#salary-client-type-group").isHidden(), false, "Client type filter visible for Mechanics");
+
+    await page.locator('[data-salary-category="all"]').click();
+    assert.equal(await salRows.count(), 5);
+    assert.equal(personnelRequests.length, reqsBeforeCategorySwitch, "Switching salary categories makes 0 network requests");
 
     // Verify 0 ₽ mechanic is visible
-    const zeroRowText = await salRows.nth(2).innerText();
+    const zeroRowText = await salRows.nth(4).innerText();
     assert.match(zeroRowText, /Сидоров Павел/);
     assert.match(zeroRowText, /0\s?₽/);
 
@@ -797,9 +1048,96 @@ test("Company tab: Employees 1C tree & Mechanic Salary (60%/40%) with hover brea
     await receiptDialog.waitFor({ state: "hidden" });
     assert.equal(personnelRequests.length, reqsBeforeHistorySearch);
 
-    // Switch back to "Начисления" tab before mobile check
+    // Switch back to "Начисления" tab, verify Shop employee (payouts + workedDays) & Multi-cash-desk split payout (5000 + 100)
     await page.locator('[data-salary-view="accruals"]').click();
     await salRows.first().waitFor({ state: "visible" });
+
+    // 6. Open Shop employee -> opens directly on "Выплаты", hides Works/WorkOrders/Clients, shows "Отработанные дни"
+    await page.locator(`#salary-ranking-body tr[data-employee-id="${empShopSeller}"] .personnel-employee-name`).click();
+    await salDialog.waitFor({ state: "visible" });
+    await page.waitForFunction(() => {
+      const tab = document.querySelector('[data-salary-detail-tab="workedDays"]');
+      return tab && !tab.hidden && tab.textContent && tab.textContent.includes("(3)");
+    });
+    assert.equal(await page.locator('[data-salary-detail-tab="works"]').isHidden(), true, "Shop employee hides Works tab");
+    assert.equal(await page.locator('[data-salary-detail-tab="workOrders"]').isHidden(), true, "Shop employee hides WorkOrders tab");
+    assert.equal(await page.locator('[data-salary-detail-tab="clients"]').isHidden(), true, "Shop employee hides Clients tab");
+    assert.equal(await page.locator("#salary-detail-client-type-group").isHidden(), true, "Shop employee hides clientType filter");
+    assert.equal(await page.locator('[data-salary-detail-tab="payouts"]').getAttribute("aria-selected"), "true", "Shop employee opens on Payouts tab");
+
+    // Switch to "Отработанные дни" tab and verify daily reports breakdown
+    await page.locator('[data-salary-detail-tab="workedDays"]').click();
+    const workedDaysRows = page.locator("#salary-detail-worked-days-rows tr");
+    await workedDaysRows.first().waitFor({ state: "visible" });
+    assert.equal(await workedDaysRows.count(), 3);
+    assert.match(await workedDaysRows.first().innerText(), /05\.12\.2026/);
+    assert.match(await workedDaysRows.first().innerText(), /09:00 — 18:00/);
+    assert.match(await workedDaysRows.first().innerText(), /2\s?700/);
+    if (process.env.COMPANY_SCREENSHOT_DIR) {
+      await page.screenshot({ path: join(process.env.COMPANY_SCREENSHOT_DIR, "salary-shop-worked-days.png") });
+    }
+
+    // 7. Multi-cash-desk split payout in ONE window: 5 000 ₽ from Касса основная + 100 ₽ from Сейф директора = 5 100 ₽
+    await page.locator("#salary-payout-open-btn").click();
+    await payoutDialog.waitFor({ state: "visible" });
+    await page.locator("#salary-payout-amount").waitFor({ state: "visible" });
+    assert.equal(await page.locator("#salary-payout-amount").inputValue(), "8700");
+    await page.locator("#salary-payout-amount").fill("5000");
+
+    // Add second cash desk row -> auto-selects "Сейф директора" and prefills remaining 3700 -> change to 100
+    await page.locator("#salary-payout-add-desk").click();
+    const allocRows = payoutDialog.locator(".salary-payout-alloc-row");
+    assert.equal(await allocRows.count(), 2);
+    assert.equal(await payoutDialog.locator("#salary-payout-add-desk").isDisabled(), true, "Disabled once all 2 cash desks are added");
+    const secondAmtInput = allocRows.nth(1).locator('input[type="number"]');
+    assert.equal(await secondAmtInput.inputValue(), "3700");
+    await secondAmtInput.fill("100");
+    await page.locator("#salary-payout-total-bar").waitFor({ state: "visible" });
+    assert.match(await page.locator("#salary-payout-total-bar").innerText(), /Итого к выдаче \(2 кассы\)/);
+    assert.match(await page.locator("#salary-payout-total-amount").innerText(), /5\s?100/);
+
+    if (process.env.COMPANY_SCREENSHOT_DIR) {
+      await page.screenshot({ path: join(process.env.COMPANY_SCREENSHOT_DIR, "salary-payout-multi-desk.png") });
+    }
+
+    // Submit multi-cash-desk payout -> posts 2 RKOs and opens ONE combined A4 receipt for 5 100 ₽
+    await page.locator("#salary-payout-submit").click();
+    await receiptDialog.waitFor({ state: "visible" });
+    await receiptFrame.locator(".copy").first().waitFor({ state: "visible" });
+    const multiReceiptText = await receiptFrame.locator("body").innerText();
+    assert.match(multiReceiptText, /РКО-000126, РКО-000127/);
+    assert.match(multiReceiptText, /Слепышева Елена Сергеевна/);
+    assert.match(multiReceiptText, /почасовая оплата: 29 ч × 300,00\s?₽\/ч/);
+    assert.match(multiReceiptText, /Касса основная.*РКО-000126/);
+    assert.match(multiReceiptText, /Сейф директора.*РКО-000127/);
+    assert.match(multiReceiptText, /5\s?100,00\s?₽/);
+    assert.match(multiReceiptText, /Пять тысяч сто рублей 00 копеек/);
+    if (process.env.COMPANY_SCREENSHOT_DIR) {
+      await page.screenshot({ path: join(process.env.COMPANY_SCREENSHOT_DIR, "salary-receipt-multi-desk.png") });
+    }
+    await page.locator("#salary-receipt-close-btn").click();
+    await receiptDialog.waitFor({ state: "hidden" });
+
+    // Close Shop employee modal and open Director (fixed monthly salary 50 000 ₽) -> ONLY "Выплаты" tab visible
+    await page.locator("#salary-dialog-close").click();
+    await salDialog.waitFor({ state: "hidden" });
+
+    await page.locator(`#salary-ranking-body tr[data-employee-id="${empDirector}"] .personnel-employee-name`).click();
+    await salDialog.waitFor({ state: "visible" });
+    await page.waitForFunction(() => {
+      const summary = document.querySelector("#salary-dialog-summary")?.textContent || "";
+      return summary.includes("50") && summary.includes("окладу");
+    });
+    assert.equal(await page.locator('[data-salary-detail-tab="works"]').isHidden(), true, "Director hides Works tab");
+    assert.equal(await page.locator('[data-salary-detail-tab="workOrders"]').isHidden(), true, "Director hides WorkOrders tab");
+    assert.equal(await page.locator('[data-salary-detail-tab="clients"]').isHidden(), true, "Director hides Clients tab");
+    assert.equal(await page.locator('[data-salary-detail-tab="workedDays"]').isHidden(), true, "Director hides WorkedDays tab");
+    assert.equal(await page.locator('[data-salary-detail-tab="payouts"]').getAttribute("aria-selected"), "true", "Director shows ONLY Payouts tab");
+    if (process.env.COMPANY_SCREENSHOT_DIR) {
+      await page.screenshot({ path: join(process.env.COMPANY_SCREENSHOT_DIR, "salary-director-modal.png") });
+    }
+    await page.locator("#salary-dialog-close").click();
+    await salDialog.waitFor({ state: "hidden" });
 
     // Check desktop & mobile (390px) overflow on Salary
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
@@ -808,6 +1146,13 @@ test("Company tab: Employees 1C tree & Mechanic Salary (60%/40%) with hover brea
       await page.screenshot({ path: join(process.env.COMPANY_SCREENSHOT_DIR, "salary-mobile.png"), fullPage: true });
     }
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1), false, "No mobile overflow on Salary");
+    const mobileBtnClipped = await page.evaluate(() => {
+      return [...document.querySelectorAll("#salary-function .personnel-controls__right .personnel-segmented__btn")]
+        .filter((b) => !b.closest("[hidden]"))
+        .map((b) => ({ text: b.textContent?.trim() || "", clipped: b.scrollWidth > b.clientWidth + 1 }))
+        .filter((x) => x.clipped);
+    });
+    assert.deepEqual(mobileBtnClipped, [], `Mobile salary toolbar buttons clipped: ${JSON.stringify(mobileBtnClipped)}`);
 
     assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join("; ")}`);
 

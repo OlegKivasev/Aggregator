@@ -71,6 +71,8 @@ export function stockRequiredVersion(query: string, sort: StockSort, options?: S
       || options.productEdit.description !== undefined
       || options.productEdit.noFractionalQuantity !== undefined
       || options.productEdit.invalid !== undefined);
+  if (options?.personnel && options.personnel.view === "createSalaryPayout"
+    && Array.isArray(options.personnel.allocations) && options.personnel.allocations.length > 1) return 56;
   if (options?.personnel && (options.personnel.view === "dailyReportsLookups"
     || options.personnel.view === "dailyReportsList"
     || options.personnel.view === "dailyReportGet"

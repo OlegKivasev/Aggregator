@@ -561,8 +561,9 @@
 
 .personnel-clients-count {
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: flex-end;
+  gap: 3px;
   min-width: 34px;
   padding: 3px 9px;
   border-radius: 7px;
@@ -1865,6 +1866,11 @@
   font-variant-numeric: tabular-nums;
 }
 
+.personnel-qty-cell .salary-accrued-note {
+  display: block;
+  margin-top: 2px;
+}
+
 .salary-margin--paid {
   color: #0f766e;
 }
@@ -2017,6 +2023,186 @@
 
 .salary-payout-fill-btn:hover {
   text-decoration: underline;
+}
+
+.salary-payout-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.salary-payout-add-desk-btn {
+  height: 28px !important;
+  min-height: 28px !important;
+  padding: 0 10px !important;
+  font-size: 12px !important;
+  font-weight: 700 !important;
+}
+
+.salary-payout-allocations {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.salary-payout-alloc-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 142px auto;
+  align-items: start;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid #d8e2ec;
+  border-radius: 9px;
+  background: #f8fafc;
+}
+
+.salary-payout-alloc-row__desk {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.salary-payout-alloc-row__desk .dg-select-btn {
+  width: 100%;
+  min-height: 36px;
+}
+
+.salary-payout-alloc-row__bal {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #0f766e;
+  font-variant-numeric: tabular-nums;
+}
+
+.salary-payout-alloc-row__bal.is-over {
+  color: #b91c1c;
+}
+
+.salary-payout-alloc-row__amount {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.salary-payout-alloc-row__remove {
+  width: 34px;
+  height: 36px;
+  border: 1px solid #dbe4ee;
+  border-radius: 7px;
+  background: #ffffff;
+  color: #64748b;
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.salary-payout-alloc-row__remove:hover {
+  background: #fef2f2;
+  color: #b91c1c;
+  border-color: #fecaca;
+}
+
+.salary-payout-total-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 2px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--dg-primary, #165b49) 8%, #ffffff);
+  border: 1px solid color-mix(in srgb, var(--dg-primary, #165b49) 24%, #ffffff);
+  font-size: 13px;
+  font-weight: 600;
+  color: #1e293b;
+}
+
+.salary-payout-total-bar strong {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--dg-primary, #165b49);
+  font-variant-numeric: tabular-nums;
+}
+
+.salary-emp-meta-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 3px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  width: fit-content;
+  border: 1px solid transparent;
+}
+
+.salary-emp-meta-pill--mechanic {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border-color: #dbeafe;
+}
+
+.salary-emp-meta-pill--shop {
+  background: #ecfdf5;
+  color: #047857;
+  border-color: #a7f3d0;
+}
+
+.salary-emp-meta-pill--management {
+  background: #fef3c7;
+  color: #92400e;
+  border-color: #fde68a;
+}
+
+.salary-category-switch .personnel-segmented__btn[aria-pressed="true"] {
+  background: var(--dg-primary, #165b49);
+  color: #ffffff;
+}
+
+@media (max-width: 760px) {
+  #salary-function .personnel-controls__right {
+    gap: 8px;
+  }
+  #salary-function .salary-view-switch {
+    flex: 1 1 calc(100% - 48px);
+    order: 0;
+  }
+  #salary-function .personnel-refresh {
+    order: 0;
+  }
+  #salary-function .salary-category-switch {
+    flex: 1 1 100%;
+    order: 1;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 2px;
+  }
+  #salary-function #salary-client-type-group {
+    flex: 1 1 100%;
+    order: 2;
+  }
+}
+
+@media (max-width: 640px) {
+  .salary-payout-alloc-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .salary-payout-alloc-row__desk {
+    grid-column: 1 / -1;
+  }
+  .salary-payout-alloc-row__amount {
+    grid-column: 1 / 2;
+  }
+  .salary-payout-alloc-row__remove {
+    min-height: 40px;
+    width: 40px;
+  }
 }
 
 .salary-payout-amount-input {

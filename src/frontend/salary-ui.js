@@ -1,13 +1,14 @@
 import {
   createUiKitSelect,
   showDocPostingOverlay,
-} from "./onec-ui-kit.js?v=dg-kit-29";
+  syncDocLoadingOverlay,
+} from "./onec-ui-kit.js?v=dg-kit-34";
 import {
   buildReceiptFromHistoryItem,
   buildReceiptFromPayout,
   formatMonthLabelRu,
   openSalaryReceiptPreview,
-} from "./salary-receipt-print.js?v=company-payout-5";
+} from "./salary-receipt-print.js?v=company-payout-6";
 
 const endpoint = "/api/personnel/salary";
 
@@ -90,12 +91,72 @@ function clientTypeLabel(type) {
   return "Все клиенты";
 }
 
-function pluralMechanics(count) {
-  const mod10 = count % 10;
-  const mod100 = count % 100;
-  if (mod10 === 1 && mod100 !== 11) return `${count} автомеханик`;
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${count} автомеханика`;
-  return `${count} автомехаников`;
+function pluralFormRu(count, one, few, many) {
+  const abs = Math.abs(count);
+  const mod10 = abs % 10;
+  const mod100 = abs % 100;
+  if (mod10 === 1 && mod100 !== 11) return `${count} ${one}`;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${count} ${few}`;
+  return `${count} ${many}`;
+}
+
+function pluralEmployeesByCategory(count, category) {
+  if (category === "mechanic") return pluralFormRu(count, "автомеханик", "автомеханика", "автомехаников");
+  if (category === "shop") return pluralFormRu(count, "сотрудник магазина", "сотрудника магазина", "сотрудников магазина");
+  if (category === "management") return pluralFormRu(count, "руководитель", "руководителя", "руководителей");
+  return pluralFormRu(count, "сотрудник", "сотрудника", "сотрудников");
+}
+
+function pluralDesksLabel(count) {
+  return pluralFormRu(count, "касса", "кассы", "касс");
+}
+
+function formatHours(value) {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "0";
+  const rounded = Math.round(value * 100) / 100;
+  return quantityFormatter.format(rounded);
+}
+
+function getEmployeeCategory(emp) {
+  if (emp?.category === "shop") return "shop";
+  if (emp?.category === "management") return "management";
+  return "mechanic";
+}
+
+function getEmployeePayModel(emp) {
+  if (emp?.payModel === "hourly") return "hourly";
+  if (emp?.payModel === "fixed") return "fixed";
+  if (emp?.payModel === "percent") return "percent";
+  const cat = getEmployeeCategory(emp);
+  if (cat === "shop") return "hourly";
+  if (cat === "management") return "fixed";
+  return "percent";
+}
+
+function employeeMetaPill(emp) {
+  const payModel = getEmployeePayModel(emp);
+  if (payModel === "hourly") {
+    const rate = Number(emp?.hourlyRate) || 0;
+    return {
+      cls: "salary-emp-meta-pill--shop",
+      text: rate > 0 ? `Магазин · ${formatMoney(rate)}/ч` : "Магазин",
+    };
+  }
+  if (payModel === "fixed") {
+    const oklad = Number(emp?.monthlySalary) || 0;
+    return {
+      cls: "salary-emp-meta-pill--management",
+      text: oklad > 0 ? `Управление · оклад ${formatMoney(oklad)}` : "Управление · оклад",
+    };
+  }
+  return {
+    cls: "salary-emp-meta-pill--mechanic",
+    text: `Автомеханик · ${emp?.salaryPercent ?? 60}%`,
+  };
+}
+
+function roundMoney2(value) {
+  return Math.round(value * 100) / 100;
 }
 
 function el(tag, className, text) {
@@ -266,21 +327,31 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
   const dateToInput = byId("salary-date-to");
   const presetButtons = [...section.querySelectorAll("[data-salary-preset]")];
   const viewTabButtons = [...section.querySelectorAll("[data-salary-view]")];
+  const categoryGroup = byId("salary-category-group");
+  const categoryButtons = [...section.querySelectorAll("[data-salary-category]")];
   const clientTypeGroup = byId("salary-client-type-group");
   const clientTypeButtons = [...section.querySelectorAll("[data-salary-client-type]")];
   const refreshButton = byId("salary-refresh");
   const ledger = byId("salary-ledger");
   const ledgerSalary = byId("salary-total-payout");
   const ledgerPercent = byId("salary-total-percent");
+  const ledgerAccruedLabel = byId("salary-total-accrued-label");
   const ledgerAccrued = byId("salary-total-accrued");
+  const ledgerWorksWrap = byId("salary-total-works-wrap");
   const ledgerWorksTotal = byId("salary-total-works");
+  const ledgerCompanyWrap = byId("salary-total-company-wrap");
   const ledgerCompany = byId("salary-total-company");
   const ledgerPaidWrap = byId("salary-total-paid-wrap");
   const ledgerPaid = byId("salary-total-paid");
+  const ledgerOrdersCell = byId("salary-ledger-orders-cell");
+  const ledgerOrdersLabel = byId("salary-total-orders-label");
   const ledgerOrders = byId("salary-total-orders");
   const ledgerOrdersSub = byId("salary-total-orders-sub");
+  const ledgerEmployeesLabel = byId("salary-total-employees-label");
   const ledgerEmployees = byId("salary-total-employees");
   const ledgerEmployeesSub = byId("salary-total-employees-sub");
+  const col2Label = byId("salary-col2-label");
+  const col3Label = byId("salary-col3-label");
   const feedback = byId("salary-feedback");
   const rankingFrame = byId("salary-ranking-frame");
   const rankingBody = byId("salary-ranking-body");
@@ -312,6 +383,7 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
   const dialogDateFrom = byId("salary-detail-date-from");
   const dialogDateTo = byId("salary-detail-date-to");
   const dialogPresetButtons = [...dialog.querySelectorAll("[data-salary-detail-preset]")];
+  const dialogClientTypeGroup = byId("salary-detail-client-type-group");
   const dialogClientTypeButtons = [...dialog.querySelectorAll("[data-salary-detail-client-type]")];
   const dialogRefresh = byId("salary-detail-refresh");
   const dialogTabButtons = [...dialog.querySelectorAll("[data-salary-detail-tab]")];
@@ -324,21 +396,24 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
   const dialogWorkOrdersRows = byId("salary-detail-work-orders-rows");
   const dialogClientsWrap = byId("salary-detail-clients-wrap");
   const dialogClientsRows = byId("salary-detail-clients-rows");
+  const dialogWorkedDaysWrap = byId("salary-detail-worked-days-wrap");
+  const dialogWorkedDaysRows = byId("salary-detail-worked-days-rows");
   const dialogPayoutsWrap = byId("salary-detail-payouts-wrap");
   const dialogPayoutsRows = byId("salary-detail-payouts-rows");
   const dialogFooter = byId("salary-dialog-footer");
   const payoutOpenBtn = byId("salary-payout-open-btn");
 
-  // Payout modal
+  // Payout modal (supports multi-cash-desk split in one window)
   const payoutDialog = byId("salary-payout-dialog");
   const payoutMeta = byId("salary-payout-meta");
   const payoutClose = byId("salary-payout-close");
   const payoutForm = byId("salary-payout-form");
   const payoutFeedback = byId("salary-payout-feedback");
   const payoutSummary = byId("salary-payout-summary");
-  const payoutCashDeskHost = byId("salary-payout-cashdesk-host");
-  const payoutCashDeskBalance = byId("salary-payout-cashdesk-balance");
-  const payoutAmountInput = byId("salary-payout-amount");
+  const payoutAllocationsHost = byId("salary-payout-allocations");
+  const payoutAddDeskBtn = byId("salary-payout-add-desk");
+  const payoutTotalBar = byId("salary-payout-total-bar");
+  const payoutTotalAmount = byId("salary-payout-total-amount");
   const payoutFillBtn = byId("salary-payout-fill-available");
   const payoutAdvanceNotice = byId("salary-payout-advance-notice");
   const payoutCashNotice = byId("salary-payout-cash-notice");
@@ -350,6 +425,7 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
 
   let active = false;
   let salaryView = "accruals";
+  let salaryCategory = "all";
   let clientType = "all";
   let sortKey = "availableAmount";
   let sortDir = "desc";
@@ -366,6 +442,7 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
   let detailData = null;
   let detailWorkOrders = [];
   let detailClients = [];
+  let detailWorkedDays = [];
   let detailPayouts = [];
   let detailEmployee = null;
   let detailClientType = "all";
@@ -373,8 +450,8 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
   let popoverAnchor = null;
   let payoutContext = null;
   let payoutContextController = null;
-  let selectedCashDeskId = "";
-  let cashDeskSelectCtrl = null;
+  let payoutAllocations = [];
+  let payoutAllocUid = 0;
   let payoutSubmitting = false;
 
   const initialPeriod = currentMonthRange();
@@ -415,13 +492,35 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
       row.append(el("dt", "", label), el("dd", "", value));
       dl.append(row);
     };
-    addRow("Всего заработал (100%)", formatMoney(employee.worksTotal));
-    addRow(
-      `Зарплата сотрудника (${employee.salaryPercent}%)`,
-      formatMoney(employee.salaryAmount),
-      "personnel-profit-popover__row--total" + (employee.salaryAmount < 0 ? " personnel-profit-popover__row--loss" : ""),
-    );
-    addRow(`Идёт компании (${employee.companyPercent}%)`, formatMoney(employee.companyAmount));
+    const payModel = getEmployeePayModel(employee);
+    if (payModel === "hourly") {
+      const hours = Number(employee.workedHours) || 0;
+      const days = Number(employee.workedDaysCount) || 0;
+      const rate = Number(employee.hourlyRate) || 0;
+      addRow("Отработано", `${formatHours(hours)} ч (${integerFormatter.format(days)} дн.)`);
+      addRow("Ставка", rate > 0 ? `${formatMoney(rate)} / ч` : "—");
+      addRow(
+        "Начислено за период",
+        formatMoney(employee.salaryAmount),
+        "personnel-profit-popover__row--total" + (employee.salaryAmount < 0 ? " personnel-profit-popover__row--loss" : ""),
+      );
+    } else if (payModel === "fixed") {
+      addRow("Должность", employee.position || "Руководитель");
+      addRow("Оклад в месяц", formatMoney(Number(employee.monthlySalary) || employee.salaryAmount));
+      addRow(
+        "Начислено за период",
+        formatMoney(employee.salaryAmount),
+        "personnel-profit-popover__row--total" + (employee.salaryAmount < 0 ? " personnel-profit-popover__row--loss" : ""),
+      );
+    } else {
+      addRow("Всего заработал (100%)", formatMoney(employee.worksTotal));
+      addRow(
+        `Зарплата сотрудника (${employee.salaryPercent}%)`,
+        formatMoney(employee.salaryAmount),
+        "personnel-profit-popover__row--total" + (employee.salaryAmount < 0 ? " personnel-profit-popover__row--loss" : ""),
+      );
+      addRow(`Идёт компании (${employee.companyPercent}%)`, formatMoney(employee.companyAmount));
+    }
     if ((employee.previousOverpayment || 0) > 0) {
       addRow("Переплата с прошлых периодов", `−${formatMoney(employee.previousOverpayment)}`);
     }
@@ -435,10 +534,12 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
         addRow("Доступно к выдаче", formatMoney(employee.availableAmount ?? employee.salaryAmount));
       }
     }
-    addRow(
-      "Заказы / работы",
-      `${integerFormatter.format(employee.workOrdersCount)} з/н · ${integerFormatter.format(employee.worksCount)} раб.`,
-    );
+    if (payModel === "percent") {
+      addRow(
+        "Заказы / работы",
+        `${integerFormatter.format(employee.workOrdersCount)} з/н · ${integerFormatter.format(employee.worksCount)} раб.`,
+      );
+    }
     popover.append(dl);
 
     popover.hidden = false;
@@ -518,6 +619,17 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
       return emp.availableAmount ?? emp.salaryAmount ?? 0;
     }
     if (key === "paidAmount") return emp.paidAmount || 0;
+    const payModel = getEmployeePayModel(emp);
+    if (key === "liveClients") {
+      if (payModel === "hourly") return emp.workedDaysCount || 0;
+      if (payModel === "fixed") return -1;
+      return emp.liveClients || 0;
+    }
+    if (key === "workOrdersCount") {
+      if (payModel === "hourly") return emp.workedHours || 0;
+      if (payModel === "fixed") return emp.monthlySalary || 0;
+      return emp.workOrdersCount || 0;
+    }
     return emp[key] ?? 0;
   }
 
@@ -533,7 +645,84 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
     });
   }
 
-  function renderLedger(summary) {
+  function syncCategoryControlsVisibility() {
+    const isHistory = salaryView === "history";
+    if (categoryGroup) categoryGroup.hidden = isHistory;
+    if (clientTypeGroup) {
+      clientTypeGroup.hidden = isHistory || salaryCategory === "shop" || salaryCategory === "management";
+    }
+    for (const btn of categoryButtons) {
+      btn.setAttribute("aria-pressed", String(btn.dataset.salaryCategory === salaryCategory));
+    }
+  }
+
+  function filteredRankingEmployees() {
+    const all = rankingData?.employees || [];
+    if (salaryCategory === "all") return all;
+    return all.filter((emp) => getEmployeeCategory(emp) === salaryCategory);
+  }
+
+  function computeFilteredSummary(employees) {
+    const base = rankingData?.summary || {};
+    const all = rankingData?.employees || [];
+    const isFullAll = salaryCategory === "all" && employees.length === all.length;
+
+    let worksTotal = 0;
+    let salaryAmount = 0;
+    let companyAmount = 0;
+    let previousOverpayment = 0;
+    let paidAmount = 0;
+    let availableAmount = 0;
+    let overpaymentAmount = 0;
+    let workOrdersCount = 0;
+    let worksCount = 0;
+    let liveClientsSum = 0;
+    let workedHours = 0;
+    let workedDaysCount = 0;
+    let monthlySalaryTotal = 0;
+    let activeEmployeesCount = 0;
+
+    for (const e of employees) {
+      worksTotal += Number(e.worksTotal) || 0;
+      salaryAmount += Number(e.salaryAmount) || 0;
+      companyAmount += Number(e.companyAmount) || 0;
+      previousOverpayment += Number(e.previousOverpayment) || 0;
+      paidAmount += Number(e.paidAmount) || 0;
+      availableAmount += Number(e.availableAmount ?? e.salaryAmount) || 0;
+      overpaymentAmount += Number(e.overpaymentAmount) || 0;
+      workOrdersCount += Number(e.workOrdersCount) || 0;
+      worksCount += Number(e.worksCount) || 0;
+      liveClientsSum += Number(e.liveClients) || 0;
+      workedHours += Number(e.workedHours) || 0;
+      workedDaysCount += Number(e.workedDaysCount) || 0;
+      if (getEmployeePayModel(e) === "fixed") {
+        monthlySalaryTotal += Number(e.monthlySalary) || Number(e.salaryAmount) || 0;
+      }
+      if ((Number(e.salaryAmount) || 0) > 0) activeEmployeesCount += 1;
+    }
+
+    return {
+      employeesCount: employees.length,
+      activeEmployeesCount,
+      liveClients: isFullAll ? (base.liveClients ?? liveClientsSum) : liveClientsSum,
+      workOrdersCount,
+      worksCount,
+      worksTotal: roundMoney2(worksTotal),
+      salaryAmount: roundMoney2(salaryAmount),
+      companyAmount: roundMoney2(companyAmount),
+      salaryPercent: base.salaryPercent ?? 60,
+      companyPercent: base.companyPercent ?? 40,
+      previousOverpayment: roundMoney2(previousOverpayment),
+      paidAmount: roundMoney2(paidAmount),
+      availableAmount: roundMoney2(availableAmount),
+      overpaymentAmount: roundMoney2(overpaymentAmount),
+      workedHours: roundMoney2(workedHours),
+      workedDaysCount,
+      monthlySalaryTotal: roundMoney2(monthlySalaryTotal),
+    };
+  }
+
+  function renderLedger(summary, hasNonMechanics) {
     ledger.hidden = false;
     const totalAvailable = summary.availableAmount ?? summary.salaryAmount;
     const totalPaid = summary.paidAmount || 0;
@@ -544,10 +733,29 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
     ledgerSalary.classList.toggle("personnel-ledger__value--profit", totalAvailable > 0);
     ledgerSalary.classList.toggle("personnel-ledger__value--loss", totalOverpayment > 0 && totalAvailable <= 0);
 
-    ledgerPercent.textContent = `${summary.salaryPercent}%`;
+    const isShopOnly = salaryCategory === "shop";
+    const isMgmtOnly = salaryCategory === "management";
+    const isMechOnly = salaryCategory === "mechanic" || (!hasNonMechanics && salaryCategory === "all");
+
+    if (isShopOnly) {
+      ledgerPercent.textContent = "почасовая";
+    } else if (isMgmtOnly) {
+      ledgerPercent.textContent = "оклад";
+    } else if (isMechOnly) {
+      ledgerPercent.textContent = `${summary.salaryPercent}%`;
+    } else {
+      ledgerPercent.textContent = "все группы";
+    }
+
+    if (ledgerAccruedLabel) ledgerAccruedLabel.textContent = "Начислено";
     if (ledgerAccrued) ledgerAccrued.textContent = formatMoney(summary.salaryAmount);
+
+    const showWorksCompany = isMechOnly || (salaryCategory === "all" && summary.worksTotal > 0);
+    if (ledgerWorksWrap) ledgerWorksWrap.hidden = !showWorksCompany;
+    if (ledgerCompanyWrap) ledgerCompanyWrap.hidden = !showWorksCompany;
     ledgerWorksTotal.textContent = formatMoney(summary.worksTotal);
     ledgerCompany.textContent = formatMoney(summary.companyAmount);
+
     const hasPayoutStats = totalPaid > 0 || (summary.previousOverpayment || 0) > 0 || totalOverpayment > 0;
     if (ledgerPaidWrap) {
       ledgerPaidWrap.hidden = !hasPayoutStats;
@@ -555,29 +763,88 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
         ledgerPaid.textContent = formatMoney(totalPaid);
       }
     }
-    ledgerOrders.textContent = integerFormatter.format(summary.workOrdersCount);
-    ledgerOrdersSub.textContent = `${integerFormatter.format(summary.liveClients)} кл. · ${integerFormatter.format(summary.worksCount)} работ`;
-    ledgerEmployees.textContent = pluralMechanics(summary.employeesCount);
+
+    if (ledgerOrdersCell) ledgerOrdersCell.hidden = false;
+    if (isShopOnly) {
+      if (ledgerOrdersLabel) ledgerOrdersLabel.textContent = "Отработано";
+      ledgerOrders.textContent = `${formatHours(summary.workedHours)} ч`;
+      ledgerOrdersSub.textContent = `${integerFormatter.format(summary.workedDaysCount)} смен (дней)`;
+    } else if (isMgmtOnly) {
+      if (ledgerOrdersLabel) ledgerOrdersLabel.textContent = "Оклад (мес.)";
+      ledgerOrders.textContent = formatMoney(summary.monthlySalaryTotal);
+      ledgerOrdersSub.textContent = "фиксированный оклад";
+    } else if (isMechOnly) {
+      if (ledgerOrdersLabel) ledgerOrdersLabel.textContent = "Заказ-наряды";
+      ledgerOrders.textContent = integerFormatter.format(summary.workOrdersCount);
+      ledgerOrdersSub.textContent = `${integerFormatter.format(summary.liveClients)} кл. · ${integerFormatter.format(summary.worksCount)} работ`;
+    } else {
+      if (ledgerOrdersLabel) ledgerOrdersLabel.textContent = "Заказы и смены";
+      ledgerOrders.textContent = `${integerFormatter.format(summary.workOrdersCount)} з/н`;
+      const parts = [];
+      if (summary.workedHours > 0) parts.push(`${formatHours(summary.workedHours)} ч маг.`);
+      if (summary.liveClients > 0) parts.push(`${integerFormatter.format(summary.liveClients)} кл.`);
+      if (!parts.length) parts.push(`${integerFormatter.format(summary.worksCount)} работ`);
+      ledgerOrdersSub.textContent = parts.join(" · ");
+    }
+
+    const catLabelMap = {
+      all: hasNonMechanics ? "Сотрудники" : "Автомеханики",
+      mechanic: "Автомеханики",
+      shop: "Магазин",
+      management: "Управление",
+    };
+    if (ledgerEmployeesLabel) ledgerEmployeesLabel.textContent = catLabelMap[salaryCategory] || "Сотрудники";
+    const pluralCat = salaryCategory === "all" && !hasNonMechanics ? "mechanic" : salaryCategory;
+    ledgerEmployees.textContent = pluralEmployeesByCategory(summary.employeesCount, pluralCat);
     ledgerEmployeesSub.textContent = `с начислением: ${integerFormatter.format(summary.activeEmployeesCount)}`;
   }
 
   function renderRanking() {
     hidePopover();
     if (!rankingData) return;
-    renderLedger(rankingData.summary);
+    syncCategoryControlsVisibility();
+
+    const allEmployees = rankingData.employees || [];
+    const hasNonMechanics = allEmployees.some((e) => getEmployeePayModel(e) !== "percent");
+    const filtered = filteredRankingEmployees();
+    const summary = computeFilteredSummary(filtered);
+    renderLedger(summary, hasNonMechanics);
     updateSortIndicators();
+
+    if (col2Label && col3Label) {
+      if (salaryCategory === "shop") {
+        col2Label.textContent = "Дни";
+        col3Label.textContent = "Часы и ставка";
+      } else if (salaryCategory === "management") {
+        col2Label.textContent = "Должность";
+        col3Label.textContent = "Оклад";
+      } else if (salaryCategory === "mechanic" || !hasNonMechanics) {
+        col2Label.textContent = "Живые клиенты";
+        col3Label.textContent = "Заказ-наряды";
+      } else {
+        col2Label.textContent = "Клиенты / дни";
+        col3Label.textContent = "Основание";
+      }
+    }
+
     rankingBody.replaceChildren();
 
-    const list = sortedEmployees(rankingData.employees);
+    const list = sortedEmployees(filtered);
     if (!list.length) {
       rankingFrame.hidden = false;
       const tr = document.createElement("tr");
       const td = document.createElement("td");
       td.colSpan = 6;
       const empty = el("div", "personnel-empty");
+      const emptyTitles = {
+        mechanic: "В группе «Автомеханики» нет трудоустроенных сотрудников",
+        shop: "В группе «Сотрудники магазина» нет трудоустроенных сотрудников",
+        management: "В группе «Управление» нет трудоустроенных сотрудников",
+        all: "Нет трудоустроенных сотрудников",
+      };
       empty.append(
-        el("strong", "", "В группе «Автомеханики» нет активных сотрудников"),
-        el("p", "", "Проверьте состав группы «Автомеханики» в справочнике «Сотрудники» в 1С."),
+        el("strong", "", emptyTitles[salaryCategory] || emptyTitles.all),
+        el("p", "", "Проверьте дату приёма и группу сотрудников в справочнике «Сотрудники» в 1С."),
       );
       td.append(empty);
       tr.append(td);
@@ -591,6 +858,7 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
     );
 
     list.forEach((employee) => {
+      const payModel = getEmployeePayModel(employee);
       const paidAmt = employee.paidAmount || 0;
       const prevOver = employee.previousOverpayment || 0;
       const availAmt = employee.availableAmount ?? employee.salaryAmount;
@@ -599,29 +867,63 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
       const tr = document.createElement("tr");
       tr.tabIndex = 0;
       tr.dataset.employeeId = employee.id;
+      tr.dataset.employeeCategory = getEmployeeCategory(employee);
+      tr.dataset.employeePayModel = payModel;
       if (isZeroAll) tr.classList.add("salary-row--zero");
       tr.setAttribute(
         "aria-label",
-        `${employee.name}: выдано ${formatMoney(paidAmt)}, к выдаче ${overAmt > 0 ? `переплата ${formatMoney(overAmt)}` : formatMoney(availAmt)}. Нажмите, чтобы открыть выполненные работы.`,
+        `${employee.name}: выдано ${formatMoney(paidAmt)}, к выдаче ${overAmt > 0 ? `переплата ${formatMoney(overAmt)}` : formatMoney(availAmt)}. Нажмите, чтобы открыть карточку зарплаты.`,
       );
 
-      // Employee Name (no competitive rank column)
+      // Employee Name + category/rate pill when multiple categories exist
       const empTd = el("td", "personnel-employee-cell");
       empTd.append(el("span", "personnel-employee-name", employee.name));
+      if (hasNonMechanics) {
+        const pill = employeeMetaPill(employee);
+        empTd.append(el("span", `salary-emp-meta-pill ${pill.cls}`, pill.text));
+      }
 
-      // Live Clients
+      // Col 2: Live Clients (mechanic) | Worked Days (shop) | Position (management)
       const clientsTd = el("td", "personnel-col-num personnel-clients-cell");
-      clientsTd.append(
-        el("span", "personnel-mobile-label", "Живые клиенты"),
-        el("span", "personnel-clients-count", integerFormatter.format(employee.liveClients)),
-      );
+      if (payModel === "hourly") {
+        clientsTd.append(
+          el("span", "personnel-mobile-label", "Отработано дней"),
+          el("span", "personnel-clients-count", `${integerFormatter.format(employee.workedDaysCount || 0)} `),
+        );
+        clientsTd.lastElementChild.append(el("span", "personnel-qty-unit", "дн."));
+      } else if (payModel === "fixed") {
+        clientsTd.append(
+          el("span", "personnel-mobile-label", "Должность"),
+          el("span", "personnel-qty-unit", employee.position || "Руководитель"),
+        );
+      } else {
+        clientsTd.append(
+          el("span", "personnel-mobile-label", "Живые клиенты"),
+          el("span", "personnel-clients-count", integerFormatter.format(employee.liveClients || 0)),
+        );
+      }
 
-      // Work orders & works count
+      // Col 3: Work orders (mechanic) | Hours + rate (shop) | Monthly salary (management)
       const ordersTd = el("td", "personnel-col-num personnel-qty-cell");
-      ordersTd.append(el("span", "personnel-mobile-label", "Заказ-наряды"));
-      const ordersWrap = el("span", "personnel-qty-value", `${integerFormatter.format(employee.workOrdersCount)} `);
-      ordersWrap.append(el("span", "personnel-qty-unit", "з/н"));
-      ordersTd.append(ordersWrap);
+      if (payModel === "hourly") {
+        ordersTd.append(el("span", "personnel-mobile-label", "Часы и ставка"));
+        const hoursWrap = el("span", "personnel-qty-value", `${formatHours(employee.workedHours || 0)} `);
+        hoursWrap.append(el("span", "personnel-qty-unit", "ч"));
+        ordersTd.append(hoursWrap);
+        if ((employee.hourlyRate || 0) > 0) {
+          ordersTd.append(el("span", "salary-accrued-note", `${formatMoney(employee.hourlyRate)}/ч`));
+        }
+      } else if (payModel === "fixed") {
+        ordersTd.append(el("span", "personnel-mobile-label", "Оклад"));
+        const okladWrap = el("span", "personnel-qty-value", formatMoney(employee.monthlySalary || employee.salaryAmount));
+        ordersTd.append(okladWrap);
+        ordersTd.append(el("span", "salary-accrued-note", "в месяц"));
+      } else {
+        ordersTd.append(el("span", "personnel-mobile-label", "Заказ-наряды"));
+        const ordersWrap = el("span", "personnel-qty-value", `${integerFormatter.format(employee.workOrdersCount || 0)} `);
+        ordersWrap.append(el("span", "personnel-qty-unit", "з/н"));
+        ordersTd.append(ordersWrap);
+      }
 
       // Paid amount (separate column)
       const paidTd = el("td", "personnel-col-num salary-paid-cell");
@@ -645,7 +947,7 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
       trigger.type = "button";
       trigger.setAttribute(
         "aria-label",
-        `К выдаче ${overAmt > 0 ? `переплата ${formatMoney(overAmt)}` : formatMoney(availAmt)}. Начислено ${formatMoney(employee.salaryAmount)}, выдано ${formatMoney(paidAmt)}, всего работы ${formatMoney(employee.worksTotal)}.`,
+        `К выдаче ${overAmt > 0 ? `переплата ${formatMoney(overAmt)}` : formatMoney(availAmt)}. Начислено ${formatMoney(employee.salaryAmount)}, выдано ${formatMoney(paidAmt)}.`,
       );
       const mainRow = el("span", "personnel-profit-main");
       const isFullyPaid = overAmt === 0 && availAmt <= 0.004 && (paidAmt > 0 || prevOver > 0);
@@ -661,7 +963,11 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
         ? "аванс"
         : isFullyPaid
           ? "выдано"
-          : `${employee.salaryPercent}%`;
+          : payModel === "hourly"
+            ? `${formatHours(employee.workedHours || 0)} ч`
+            : payModel === "fixed"
+              ? "оклад"
+              : `${employee.salaryPercent}%`;
       const pctNode = el(
         "span",
         "personnel-profit-margin" + (overAmt > 0 ? " salary-margin--advance" : isFullyPaid ? " salary-margin--paid" : ""),
@@ -776,39 +1082,88 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
 
   function renderDetailSummary(employee) {
     dialogSummary.replaceChildren();
+    const payModel = getEmployeePayModel(employee);
     const avail = employee.availableAmount ?? employee.salaryAmount ?? 0;
     const over = employee.overpaymentAmount || 0;
     const prevOver = employee.previousOverpayment || 0;
     const paid = employee.paidAmount || 0;
 
-    const stats = [
-      over > 0
-        ? {
-            label: "Переплата (на след. начисление)",
-            value: `−${formatMoney(over)}`,
-            cls: "is-loss",
-          }
-        : {
-            label: prevOver > 0 ? `Доступно (учтён аванс −${formatMoney(prevOver)})` : "Доступно к выдаче",
-            value: formatMoney(avail),
-            cls: avail > 0 ? "is-profit" : "",
-          },
-      {
-        label: `Начислено (${employee.salaryPercent}%) / работы (100%)`,
-        value: `${formatMoney(employee.salaryAmount)} из ${formatMoney(employee.worksTotal)}`,
-        cls: "",
-      },
-      {
-        label: "Выдано за период",
-        value: formatMoney(paid),
-        cls: "",
-      },
-      {
-        label: `Компании (${employee.companyPercent}%) · заказы`,
-        value: `${formatMoney(employee.companyAmount)} · ${integerFormatter.format(employee.workOrdersCount)} з/н`,
-        cls: "",
-      },
-    ];
+    const firstStat = over > 0
+      ? {
+          label: "Переплата (на след. начисление)",
+          value: `−${formatMoney(over)}`,
+          cls: "is-loss",
+        }
+      : {
+          label: prevOver > 0 ? `Доступно (учтён аванс −${formatMoney(prevOver)})` : "Доступно к выдаче",
+          value: formatMoney(avail),
+          cls: avail > 0 ? "is-profit" : "",
+        };
+
+    let stats;
+    if (payModel === "hourly") {
+      const hours = Number(employee.workedHours) || 0;
+      const days = Number(employee.workedDaysCount) || 0;
+      const rate = Number(employee.hourlyRate) || 0;
+      stats = [
+        firstStat,
+        {
+          label: `Начислено (${formatHours(hours)} ч × ${rate > 0 ? formatMoney(rate) : "—"}/ч)`,
+          value: formatMoney(employee.salaryAmount),
+          cls: "",
+        },
+        {
+          label: "Выдано за период",
+          value: formatMoney(paid),
+          cls: "",
+        },
+        {
+          label: "Отработано по отчётам",
+          value: `${integerFormatter.format(days)} дн. · ${formatHours(hours)} ч`,
+          cls: "",
+        },
+      ];
+    } else if (payModel === "fixed") {
+      const oklad = Number(employee.monthlySalary) || Number(employee.salaryAmount) || 0;
+      stats = [
+        firstStat,
+        {
+          label: "Начислено по окладу",
+          value: formatMoney(employee.salaryAmount),
+          cls: "",
+        },
+        {
+          label: "Выдано за период",
+          value: formatMoney(paid),
+          cls: "",
+        },
+        {
+          label: employee.position ? `Оклад · ${employee.position}` : "Должностной оклад",
+          value: `${formatMoney(oklad)} / мес.`,
+          cls: "",
+        },
+      ];
+    } else {
+      stats = [
+        firstStat,
+        {
+          label: `Начислено (${employee.salaryPercent}%) / работы (100%)`,
+          value: `${formatMoney(employee.salaryAmount)} из ${formatMoney(employee.worksTotal)}`,
+          cls: "",
+        },
+        {
+          label: "Выдано за период",
+          value: formatMoney(paid),
+          cls: "",
+        },
+        {
+          label: `Компании (${employee.companyPercent}%) · заказы`,
+          value: `${formatMoney(employee.companyAmount)} · ${integerFormatter.format(employee.workOrdersCount)} з/н`,
+          cls: "",
+        },
+      ];
+    }
+
     for (const stat of stats) {
       const box = el("div", "personnel-dialog__stat");
       box.append(el("span", "", stat.label), el("strong", stat.cls, stat.value));
@@ -816,6 +1171,26 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
     }
     if (payoutOpenBtn) {
       payoutOpenBtn.hidden = isReadOnlySession();
+    }
+  }
+
+  function allowedDetailTabsForPayModel(payModel) {
+    if (payModel === "hourly") return ["payouts", "workedDays"];
+    if (payModel === "fixed") return ["payouts"];
+    return ["works", "workOrders", "clients", "payouts"];
+  }
+
+  function syncDialogModeByPayModel(payModel) {
+    const allowed = new Set(allowedDetailTabsForPayModel(payModel));
+    if (!allowed.has(detailTab)) {
+      detailTab = payModel === "percent" ? "works" : "payouts";
+    }
+    for (const button of dialogTabButtons) {
+      const tab = button.dataset.salaryDetailTab;
+      button.hidden = !allowed.has(tab);
+    }
+    if (dialogClientTypeGroup) {
+      dialogClientTypeGroup.hidden = payModel !== "percent";
     }
   }
 
@@ -863,6 +1238,10 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
         button.textContent = detailData
           ? `Уникальные клиенты (${integerFormatter.format(detailClients.length)})`
           : "Уникальные клиенты";
+      } else if (tab === "workedDays") {
+        button.textContent = detailData
+          ? `Отработанные дни (${integerFormatter.format(detailWorkedDays.length)})`
+          : "Отработанные дни";
       } else if (tab === "payouts") {
         button.textContent = detailData
           ? `Выплаты (${integerFormatter.format(detailPayouts.length)})`
@@ -875,6 +1254,9 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
     } else if (detailTab === "workOrders") {
       dialogSearch.placeholder = "Поиск по заказ-наряду, работе, клиенту или дате";
       dialogSearch.setAttribute("aria-label", "Поиск заказ-нарядов");
+    } else if (detailTab === "workedDays") {
+      dialogSearch.placeholder = "Поиск по дате, дню недели или номеру отчёта";
+      dialogSearch.setAttribute("aria-label", "Поиск отработанных дней");
     } else if (detailTab === "payouts") {
       dialogSearch.placeholder = "Поиск по номеру РКО, кассе, сумме или комментарию";
       dialogSearch.setAttribute("aria-label", "Поиск выплат зарплаты");
@@ -884,11 +1266,17 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
     }
   }
 
-  function renderDetailWorks() {
-    if (!detailData) return;
+  function hideAllDetailTables() {
+    dialogTableWrap.hidden = true;
     dialogWorkOrdersWrap.hidden = true;
     dialogClientsWrap.hidden = true;
+    if (dialogWorkedDaysWrap) dialogWorkedDaysWrap.hidden = true;
     if (dialogPayoutsWrap) dialogPayoutsWrap.hidden = true;
+  }
+
+  function renderDetailWorks() {
+    if (!detailData) return;
+    hideAllDetailTables();
     const query = dialogSearch.value.trim().toLocaleLowerCase("ru-RU");
     const terms = query ? query.split(/\s+/).filter(Boolean) : [];
 
@@ -1017,9 +1405,7 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
 
   function renderDetailWorkOrders() {
     if (!detailData) return;
-    dialogTableWrap.hidden = true;
-    dialogClientsWrap.hidden = true;
-    if (dialogPayoutsWrap) dialogPayoutsWrap.hidden = true;
+    hideAllDetailTables();
     const query = dialogSearch.value.trim().toLocaleLowerCase("ru-RU");
     const terms = query ? query.split(/\s+/).filter(Boolean) : [];
 
@@ -1147,9 +1533,7 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
 
   function renderDetailClients() {
     if (!detailData) return;
-    dialogTableWrap.hidden = true;
-    dialogWorkOrdersWrap.hidden = true;
-    if (dialogPayoutsWrap) dialogPayoutsWrap.hidden = true;
+    hideAllDetailTables();
     const query = dialogSearch.value.trim().toLocaleLowerCase("ru-RU");
     const terms = query ? query.split(/\s+/).filter(Boolean) : [];
 
@@ -1256,11 +1640,106 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
     dialogFooter.append(totals);
   }
 
+  function renderDetailWorkedDays() {
+    if (!detailData || !dialogWorkedDaysWrap || !dialogWorkedDaysRows) return;
+    hideAllDetailTables();
+
+    const query = dialogSearch.value.trim().toLocaleLowerCase("ru-RU");
+    const terms = query ? query.split(/\s+/).filter(Boolean) : [];
+    const filtered = detailWorkedDays.filter((row) => {
+      if (!terms.length) return true;
+      const dateStr = formatDisplayDate(row.reportDate || row.date);
+      const docLabel = row.documentNumber ? `Ежедневный отчёт № ${row.documentNumber}` : "Ежедневный отчёт";
+      const haystack = `${dateStr} ${row.weekdayName || ""} ${row.startTime || ""} ${row.endTime || ""} ${docLabel} ${row.hoursText || row.hours} ${row.amount}`
+        .toLocaleLowerCase("ru-RU");
+      return terms.every((t) => haystack.includes(t));
+    });
+
+    dialogCount.textContent = filtered.length === detailWorkedDays.length
+      ? `Отработано дней: ${integerFormatter.format(detailWorkedDays.length)}`
+      : `Найдено ${integerFormatter.format(filtered.length)} из ${integerFormatter.format(detailWorkedDays.length)}`;
+
+    dialogWorkedDaysRows.replaceChildren();
+    if (!filtered.length) {
+      dialogWorkedDaysWrap.hidden = true;
+      setDialogStatus(
+        detailWorkedDays.length
+          ? "По вашему запросу смены не найдены."
+          : "За выбранный период нет проведённых ежедневных отчётов с этим сотрудником.",
+      );
+      dialogFooter.hidden = true;
+      return;
+    }
+
+    setDialogStatus("");
+    dialogWorkedDaysWrap.hidden = false;
+    let totalHours = 0;
+    let totalAmount = 0;
+
+    const fragment = document.createDocumentFragment();
+    for (const row of filtered) {
+      totalHours += Number(row.hours) || 0;
+      totalAmount += Number(row.amount) || 0;
+
+      const tr = document.createElement("tr");
+
+      const dateTd = document.createElement("td");
+      dateTd.dataset.col = "document";
+      const dateStr = formatDisplayDate(row.reportDate || row.date);
+      const weekday = row.weekdayName || "";
+      const docLabel = row.documentNumber ? `Ежедневный отчёт № ${row.documentNumber}` : "Ежедневный отчёт";
+      dateTd.append(
+        el("span", "personnel-doc-date", `${dateStr}${weekday ? ` · ${weekday}` : ""}`),
+        el("span", "personnel-doc-name", docLabel),
+      );
+
+      const timeTd = document.createElement("td");
+      const timeRange = row.startTime && row.endTime ? `${row.startTime} — ${row.endTime}` : "—";
+      timeTd.append(
+        el("span", "personnel-mobile-label", "Время работы"),
+        el("span", "", timeRange),
+      );
+
+      const hoursTd = el("td", "personnel-col-num");
+      hoursTd.append(
+        el("span", "personnel-mobile-label", "Часы"),
+        el("span", "personnel-price-main", `${row.hoursText || formatHours(row.hours)} ч`),
+      );
+
+      const rateTd = el("td", "personnel-col-num");
+      rateTd.append(
+        el("span", "personnel-mobile-label", "Ставка"),
+        el("span", "", row.hourlyRate > 0 ? `${formatMoney(row.hourlyRate)}/ч` : "—"),
+      );
+
+      const amtTd = el("td", "personnel-col-num");
+      amtTd.append(
+        el("span", "personnel-mobile-label", "Начислено"),
+        el("span", "personnel-sum-profit", formatMoney(row.amount)),
+      );
+
+      tr.append(dateTd, timeTd, hoursTd, rateTd, amtTd);
+      fragment.append(tr);
+    }
+    dialogWorkedDaysRows.append(fragment);
+
+    dialogFooter.hidden = false;
+    dialogFooter.replaceChildren();
+    const totals = el("div", "personnel-dialog__footer-totals");
+    const addTotal = (label, value, cls = "") => {
+      const span = el("span", "", `${label}: `);
+      span.append(el("strong", cls, value));
+      totals.append(span);
+    };
+    addTotal("Дней", integerFormatter.format(filtered.length));
+    addTotal("Итого часов", `${formatHours(roundMoney2(totalHours))} ч`);
+    addTotal("Начислено", formatMoney(roundMoney2(totalAmount)), "is-profit");
+    dialogFooter.append(totals);
+  }
+
   function renderDetailPayouts() {
     if (!detailData || !dialogPayoutsWrap || !dialogPayoutsRows) return;
-    dialogTableWrap.hidden = true;
-    dialogWorkOrdersWrap.hidden = true;
-    dialogClientsWrap.hidden = true;
+    hideAllDetailTables();
 
     const query = dialogSearch.value.trim().toLocaleLowerCase("ru-RU");
     const terms = query ? query.split(/\s+/).filter(Boolean) : [];
@@ -1370,6 +1849,8 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
       renderDetailClients();
     } else if (detailTab === "workOrders") {
       renderDetailWorkOrders();
+    } else if (detailTab === "workedDays") {
+      renderDetailWorkedDays();
     } else if (detailTab === "payouts") {
       renderDetailPayouts();
     } else {
@@ -1384,17 +1865,13 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
     syncDialogFilterState();
     if (!from || !to) {
       setDialogStatus("Укажите даты начала и окончания периода.");
-      dialogTableWrap.hidden = true;
-      dialogWorkOrdersWrap.hidden = true;
-      dialogClientsWrap.hidden = true;
+      hideAllDetailTables();
       dialogFooter.hidden = true;
       return;
     }
     if (from > to) {
       setDialogStatus("Дата начала периода не может быть больше даты окончания.");
-      dialogTableWrap.hidden = true;
-      dialogWorkOrdersWrap.hidden = true;
-      dialogClientsWrap.hidden = true;
+      hideAllDetailTables();
       dialogFooter.hidden = true;
       return;
     }
@@ -1405,30 +1882,38 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
     detailData = null;
     detailWorkOrders = [];
     detailClients = [];
+    detailWorkedDays = [];
     detailPayouts = [];
     syncDialogTabState();
 
+    const currentPayModel = getEmployeePayModel(detailEmployee);
     dialogRefresh.disabled = true;
-    dialogMeta.textContent = `${formatDisplayDate(from)} — ${formatDisplayDate(to)}, ${clientTypeLabel(detailClientType)}`;
+    dialogMeta.textContent = currentPayModel === "percent"
+      ? `${formatDisplayDate(from)} — ${formatDisplayDate(to)}, ${clientTypeLabel(detailClientType)}`
+      : `${formatDisplayDate(from)} — ${formatDisplayDate(to)}`;
     dialogCount.textContent = "";
     dialogRows.replaceChildren();
     dialogWorkOrdersRows.replaceChildren();
     dialogClientsRows.replaceChildren();
+    if (dialogWorkedDaysRows) dialogWorkedDaysRows.replaceChildren();
     if (dialogPayoutsRows) dialogPayoutsRows.replaceChildren();
-    dialogTableWrap.hidden = true;
-    dialogWorkOrdersWrap.hidden = true;
-    dialogClientsWrap.hidden = true;
-    if (dialogPayoutsWrap) dialogPayoutsWrap.hidden = true;
+    hideAllDetailTables();
     dialogFooter.hidden = true;
     setDialogStatus(
       detailTab === "clients"
         ? "Загружаем клиентов сотрудника из 1С…"
         : detailTab === "workOrders"
           ? "Загружаем заказ-наряды сотрудника из 1С…"
-          : detailTab === "payouts"
-            ? "Загружаем выплаты сотрудника из 1С…"
-            : "Загружаем выполненные работы из 1С…",
+          : detailTab === "workedDays"
+            ? "Загружаем отработанные дни сотрудника из 1С…"
+            : detailTab === "payouts"
+              ? "Загружаем выплаты сотрудника из 1С…"
+              : "Загружаем данные сотрудника из 1С…",
     );
+    syncDocLoadingOverlay(dialog, true, {
+      title: "Открытие расчёта сотрудника",
+      subtitle: "Загрузка данных из 1С…",
+    });
 
     try {
       const params = new URLSearchParams({ from, to, clientType: detailClientType });
@@ -1442,8 +1927,15 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
         throw new Error(payload?.message || "Не удалось загрузить детализацию зарплаты сотрудника.");
       }
       detailData = payload;
-      detailWorkOrders = buildSalaryWorkOrders(payload);
-      detailClients = buildUniqueClients(payload);
+      detailEmployee = { ...detailEmployee, ...payload.employee };
+      const resolvedPayModel = getEmployeePayModel(payload.employee);
+      syncDialogModeByPayModel(resolvedPayModel);
+      dialogMeta.textContent = resolvedPayModel === "percent"
+        ? `${formatDisplayDate(from)} — ${formatDisplayDate(to)}, ${clientTypeLabel(detailClientType)}`
+        : `${formatDisplayDate(from)} — ${formatDisplayDate(to)}`;
+      detailWorkOrders = resolvedPayModel === "percent" ? buildSalaryWorkOrders(payload) : [];
+      detailClients = resolvedPayModel === "percent" ? buildUniqueClients(payload) : [];
+      detailWorkedDays = Array.isArray(payload.workedDays) ? payload.workedDays : [];
       detailPayouts = Array.isArray(payload.payouts) ? payload.payouts : [];
       dialogTitle.textContent = payload.employee.name || detailEmployee.name;
       renderDetailSummary(payload.employee);
@@ -1451,18 +1943,16 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
       if (focusSearch) dialogSearch.focus();
     } catch (error) {
       if (controller.signal.aborted || !dialog.open) return;
-      dialogTableWrap.hidden = true;
-      dialogWorkOrdersWrap.hidden = true;
-      dialogClientsWrap.hidden = true;
-      if (dialogPayoutsWrap) dialogPayoutsWrap.hidden = true;
+      hideAllDetailTables();
       dialogFooter.hidden = true;
       setDialogStatus(
-        error instanceof Error ? error.message : "Не удалось загрузить работы сотрудника.",
+        error instanceof Error ? error.message : "Не удалось загрузить данные сотрудника.",
         () => loadEmployeeDetails(false),
       );
     } finally {
       if (detailController === controller) {
         dialogRefresh.disabled = false;
+        syncDocLoadingOverlay(dialog, false);
       }
     }
   }
@@ -1470,10 +1960,13 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
   async function openEmployeeDetails(employee) {
     hidePopover();
     detailEmployee = employee;
+    const payModel = getEmployeePayModel(employee);
     detailClientType = rankingData?.clientType ?? clientType;
-    detailTab = "works";
+    detailTab = payModel === "percent" ? "works" : "payouts";
     detailWorkOrders = [];
     detailClients = [];
+    detailWorkedDays = [];
+    detailPayouts = [];
 
     const from = rankingData?.from ?? dateFromInput.value;
     const to = rankingData?.to ?? dateToInput.value;
@@ -1481,6 +1974,7 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
     dialogDateTo.value = to;
 
     dialogTitle.textContent = employee.name;
+    syncDialogModeByPayModel(payModel);
     renderDetailSummary(employee);
     dialogSearch.value = "";
     syncDialogTabState();
@@ -1772,7 +2266,7 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
     for (const btn of viewTabButtons) {
       btn.setAttribute("aria-selected", String(btn.dataset.salaryView === salaryView));
     }
-    if (clientTypeGroup) clientTypeGroup.hidden = isHistory;
+    syncCategoryControlsVisibility();
     if (historyPanel) historyPanel.hidden = !isHistory;
     if (isHistory) {
       ledger.hidden = true;
@@ -1791,6 +2285,18 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
 
   for (const button of viewTabButtons) {
     button.addEventListener("click", () => setSalaryView(button.dataset.salaryView));
+  }
+
+  for (const button of categoryButtons) {
+    button.addEventListener("click", () => {
+      const nextCat = button.dataset.salaryCategory || "all";
+      if (nextCat === salaryCategory) return;
+      salaryCategory = nextCat;
+      syncCategoryControlsVisibility();
+      if (rankingData) {
+        renderRanking();
+      }
+    });
   }
 
   if (historySearch) {
@@ -1869,15 +2375,17 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
   dialog.addEventListener("close", () => {
     detailController?.abort();
     detailController = null;
+    syncDocLoadingOverlay(dialog, false);
     detailData = null;
     detailWorkOrders = [];
     detailClients = [];
+    detailWorkedDays = [];
     detailPayouts = [];
     detailEmployee = null;
     detailTab = "works";
   });
 
-  // --- Salary Payout Modal ("Выдать зарплату") ---
+  // --- Salary Payout Modal ("Выдать зарплату", supports multiple cash desks in one window) ---
   function setPayoutFeedback(message, tone = "error") {
     if (!payoutFeedback) return;
     payoutFeedback.replaceChildren();
@@ -1891,31 +2399,75 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
     payoutFeedback.append(el("span", "", message));
   }
 
-  function currentCashDesk() {
-    if (!payoutContext?.cashDesks?.length) return null;
-    return payoutContext.cashDesks.find((d) => d.id === selectedCashDeskId) || payoutContext.cashDesks[0] || null;
+  function destroyPayoutAllocationControls() {
+    for (const row of payoutAllocations) {
+      row.selectCtrl?.destroy?.();
+    }
+    payoutAllocations = [];
+    if (payoutAllocationsHost) payoutAllocationsHost.replaceChildren();
+  }
+
+  function parseAllocAmount(raw) {
+    const val = Number(String(raw ?? "").replace(",", "."));
+    return Number.isFinite(val) && val > 0 ? roundMoney2(val) : 0;
+  }
+
+  function deskById(id) {
+    if (!payoutContext?.cashDesks?.length || !id) return null;
+    return payoutContext.cashDesks.find((d) => d.id === id) || null;
   }
 
   function syncPayoutNotices() {
     if (!payoutContext) {
       if (payoutAdvanceNotice) payoutAdvanceNotice.hidden = true;
       if (payoutCashNotice) payoutCashNotice.hidden = true;
+      if (payoutTotalBar) payoutTotalBar.hidden = true;
       return;
     }
-    const val = Number(String(payoutAmountInput.value || "").replace(",", "."));
-    const amount = Number.isFinite(val) && val > 0 ? Math.round(val * 100) / 100 : 0;
+
     const avail = payoutContext.balance.availableAmount || 0;
     const existingOver = payoutContext.balance.overpaymentAmount || 0;
-    const desk = currentCashDesk();
+    let totalAmount = 0;
+    const seenDesks = new Set();
+    let hasDuplicateDesk = false;
+    const overBalanceDesks = [];
 
-    if (payoutCashDeskBalance) {
-      payoutCashDeskBalance.textContent = desk ? `Остаток: ${formatMoney(desk.balance)}` : "";
+    for (const row of payoutAllocations) {
+      const amount = parseAllocAmount(row.amountStr);
+      totalAmount = roundMoney2(totalAmount + amount);
+      const desk = deskById(row.cashDeskId);
+      if (row.cashDeskId) {
+        if (seenDesks.has(row.cashDeskId)) hasDuplicateDesk = true;
+        seenDesks.add(row.cashDeskId);
+      }
+      const isOverBalance = Boolean(desk && amount > desk.balance + 0.004);
+      if (row.balanceEl) {
+        row.balanceEl.textContent = desk ? `Остаток: ${formatMoney(desk.balance)}` : "";
+        row.balanceEl.classList.toggle("is-over", isOverBalance);
+      }
+      if (isOverBalance) {
+        overBalanceDesks.push({ name: desk.name, balance: desk.balance });
+      }
+    }
+
+    if (payoutTotalBar) {
+      const showTotal = payoutAllocations.length > 1;
+      payoutTotalBar.hidden = !showTotal;
+      if (showTotal) {
+        const labelSpan = payoutTotalBar.firstElementChild;
+        if (labelSpan) {
+          labelSpan.textContent = `Итого к выдаче (${pluralDesksLabel(payoutAllocations.length)}):`;
+        }
+        if (payoutTotalAmount) {
+          payoutTotalAmount.textContent = formatMoney(totalAmount);
+        }
+      }
     }
 
     if (payoutAdvanceNotice) {
-      if (amount > avail + 0.004) {
-        const extra = Math.round((amount - avail) * 100) / 100;
-        const totalOver = Math.round((existingOver + extra) * 100) / 100;
+      if (totalAmount > avail + 0.004) {
+        const extra = roundMoney2(totalAmount - avail);
+        const totalOver = roundMoney2(existingOver + extra);
         payoutAdvanceNotice.textContent = `Сумма превышает доступную на ${formatMoney(extra)} — переплата (${formatMoney(totalOver)}) автоматически зачтётся и уменьшит следующее начисление зарплаты.`;
         payoutAdvanceNotice.hidden = false;
       } else {
@@ -1924,8 +2476,16 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
     }
 
     if (payoutCashNotice) {
-      if (desk && amount > desk.balance + 0.004) {
-        payoutCashNotice.textContent = `Внимание: в кассе «${desk.name}» по данным 1С остаток ${formatMoney(desk.balance)} — меньше суммы выдачи.`;
+      if (hasDuplicateDesk) {
+        payoutCashNotice.textContent = "Одна и та же касса выбрана дважды — выберите разные кассы или объедините сумму в одной строке.";
+        payoutCashNotice.hidden = false;
+      } else if (overBalanceDesks.length === 1) {
+        const d = overBalanceDesks[0];
+        payoutCashNotice.textContent = `Внимание: в кассе «${d.name}» по данным 1С остаток ${formatMoney(d.balance)} — меньше суммы выдачи.`;
+        payoutCashNotice.hidden = false;
+      } else if (overBalanceDesks.length > 1) {
+        const listText = overBalanceDesks.map((d) => `«${d.name}» (${formatMoney(d.balance)})`).join(", ");
+        payoutCashNotice.textContent = `Внимание: по данным 1С остаток меньше суммы выдачи в кассах: ${listText}.`;
         payoutCashNotice.hidden = false;
       } else {
         payoutCashNotice.hidden = true;
@@ -1937,8 +2497,21 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
     if (!payoutSummary) return;
     payoutSummary.replaceChildren();
     const b = ctx.balance;
+    const payModel = getEmployeePayModel(ctx.employee || detailEmployee);
+    let accruedLabel = `Начислено за период (${b.salaryPercent || 60}%)`;
+    if (payModel === "hourly") {
+      const hours = Number(ctx.employee?.workedHours ?? detailEmployee?.workedHours) || 0;
+      const rate = Number(ctx.employee?.hourlyRate ?? detailEmployee?.hourlyRate) || 0;
+      accruedLabel = rate > 0
+        ? `Начислено за период (${formatHours(hours)} ч × ${formatMoney(rate)}/ч)`
+        : "Начислено за период (почасовая оплата)";
+    } else if (payModel === "fixed") {
+      const oklad = Number(ctx.employee?.monthlySalary ?? detailEmployee?.monthlySalary) || b.salaryAmount;
+      accruedLabel = `Начислено за период (оклад ${formatMoney(oklad)})`;
+    }
+
     const rows = [
-      { label: "Начислено за период (60%)", value: formatMoney(b.salaryAmount), cls: "" },
+      { label: accruedLabel, value: formatMoney(b.salaryAmount), cls: "" },
     ];
     if (b.previousOverpayment > 0) {
       rows.push({ label: "Переплата с прошлых периодов", value: `−${formatMoney(b.previousOverpayment)}`, cls: "is-loss" });
@@ -1961,35 +2534,114 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
     }
   }
 
-  function renderCashDeskSelect(ctx) {
-    if (!payoutCashDeskHost) return;
-    cashDeskSelectCtrl?.destroy?.();
-    cashDeskSelectCtrl = null;
-    payoutCashDeskHost.replaceChildren();
+  function renderPayoutAllocations() {
+    if (!payoutAllocationsHost) return;
+    for (const row of payoutAllocations) {
+      row.selectCtrl?.destroy?.();
+      row.selectCtrl = null;
+    }
+    payoutAllocationsHost.replaceChildren();
 
-    const desks = ctx.cashDesks || [];
+    const desks = payoutContext?.cashDesks || [];
     if (!desks.length) {
-      selectedCashDeskId = "";
-      payoutCashDeskHost.append(el("div", "salary-payout-empty-desks", "В 1С нет доступных активных касс."));
+      payoutAllocations = [];
+      payoutAllocationsHost.append(el("div", "salary-payout-empty-desks", "В 1С нет доступных активных касс."));
+      if (payoutAddDeskBtn) payoutAddDeskBtn.hidden = true;
+      if (payoutTotalBar) payoutTotalBar.hidden = true;
       return;
     }
-    selectedCashDeskId = ctx.defaultCashDeskId && desks.some((d) => d.id === ctx.defaultCashDeskId)
-      ? ctx.defaultCashDeskId
-      : desks[0].id;
 
-    cashDeskSelectCtrl = createUiKitSelect({
-      ariaLabel: "Выбор кассы списания",
-      options: desks.map((d) => ({
-        value: d.id,
-        label: `${d.name} (${formatMoney(d.balance)})`,
-      })),
-      value: selectedCashDeskId,
-      onChange: (nextVal) => {
-        selectedCashDeskId = nextVal;
+    const options = desks.map((d) => ({
+      value: d.id,
+      label: `${d.name} (${formatMoney(d.balance)})`,
+    }));
+
+    payoutAllocations.forEach((row, index) => {
+      const rowEl = el("div", "salary-payout-alloc-row");
+      rowEl.dataset.allocIndex = String(index);
+
+      const deskWrap = el("div", "salary-payout-alloc-row__desk");
+      const selectCtrl = createUiKitSelect({
+        ariaLabel: `Касса списания №${index + 1}`,
+        options,
+        value: row.cashDeskId,
+        onChange: (nextVal) => {
+          row.cashDeskId = nextVal;
+          syncPayoutNotices();
+        },
+      });
+      const balEl = el("span", "salary-payout-alloc-row__bal");
+      if (index === 0) balEl.id = "salary-payout-cashdesk-balance";
+      deskWrap.append(selectCtrl.el, balEl);
+
+      const amountWrap = el("div", "salary-payout-alloc-row__amount");
+      const input = document.createElement("input");
+      input.type = "number";
+      input.step = "0.01";
+      input.min = "0.01";
+      input.placeholder = "0";
+      input.className = "dg-input salary-payout-amount-input";
+      input.setAttribute("aria-label", `Сумма списания с кассы №${index + 1}`);
+      if (index === 0) input.id = "salary-payout-amount";
+      input.value = row.amountStr;
+      input.addEventListener("input", () => {
+        row.amountStr = input.value;
         syncPayoutNotices();
-      },
+      });
+      amountWrap.append(input);
+
+      rowEl.append(deskWrap, amountWrap);
+
+      if (payoutAllocations.length > 1) {
+        const removeBtn = el("button", "salary-payout-alloc-row__remove", "×");
+        removeBtn.type = "button";
+        removeBtn.title = "Убрать кассу";
+        removeBtn.setAttribute("aria-label", `Убрать кассу №${index + 1}`);
+        removeBtn.addEventListener("click", () => {
+          payoutAllocations = payoutAllocations.filter((item) => item.uid !== row.uid);
+          renderPayoutAllocations();
+          syncPayoutNotices();
+        });
+        rowEl.append(removeBtn);
+      }
+
+      row.selectCtrl = selectCtrl;
+      row.rowEl = rowEl;
+      row.amountInput = input;
+      row.balanceEl = balEl;
+      payoutAllocationsHost.append(rowEl);
     });
-    payoutCashDeskHost.append(cashDeskSelectCtrl.el);
+
+    if (payoutAddDeskBtn) {
+      payoutAddDeskBtn.hidden = desks.length <= 1;
+      payoutAddDeskBtn.disabled = payoutAllocations.length >= desks.length;
+    }
+    syncPayoutNotices();
+  }
+
+  function addPayoutCashDeskRow() {
+    const desks = payoutContext?.cashDesks || [];
+    if (payoutAllocations.length >= desks.length) return;
+    const usedIds = new Set(payoutAllocations.map((r) => r.cashDeskId));
+    const nextDesk = desks.find((d) => !usedIds.has(d.id)) || desks[0];
+    if (!nextDesk) return;
+
+    const avail = payoutContext.balance.availableAmount || 0;
+    const alreadyAllocated = payoutAllocations.reduce((sum, r) => sum + parseAllocAmount(r.amountStr), 0);
+    const remaining = roundMoney2(avail - alreadyAllocated);
+    const newRow = {
+      uid: ++payoutAllocUid,
+      cashDeskId: nextDesk.id,
+      amountStr: remaining > 0 ? String(remaining) : "",
+      selectCtrl: null,
+      rowEl: null,
+      amountInput: null,
+      balanceEl: null,
+    };
+    payoutAllocations.push(newRow);
+    renderPayoutAllocations();
+    newRow.amountInput?.focus();
+    newRow.amountInput?.select();
   }
 
   async function openPayoutDialog() {
@@ -2002,13 +2654,12 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
     const controller = new AbortController();
     payoutContextController = controller;
     payoutContext = null;
-    selectedCashDeskId = "";
+    destroyPayoutAllocationControls();
     setPayoutFeedback("");
     payoutMeta.textContent = `${detailEmployee.name} · ${formatDisplayDate(from)} — ${formatDisplayDate(to)}`;
     payoutSummary.replaceChildren(el("div", "salary-payout-loading", "Загружаем кассы и доступную зарплату из 1С…"));
-    payoutCashDeskHost.replaceChildren();
-    if (payoutCashDeskBalance) payoutCashDeskBalance.textContent = "";
-    payoutAmountInput.value = "";
+    if (payoutAddDeskBtn) payoutAddDeskBtn.hidden = true;
+    if (payoutTotalBar) payoutTotalBar.hidden = true;
     payoutMonthInput.value = to.slice(0, 7);
     payoutCommentInput.value = `Выплата заработной платы за ${formatDisplayDate(from)} — ${formatDisplayDate(to)}`;
     if (payoutAdvanceNotice) payoutAdvanceNotice.hidden = true;
@@ -2016,6 +2667,10 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
     payoutSubmitBtn.disabled = true;
 
     if (!payoutDialog.open) payoutDialog.showModal();
+    syncDocLoadingOverlay(payoutDialog, true, {
+      title: "Подготовка выдачи зарплаты",
+      subtitle: "Загружаем кассы и остатки из 1С…",
+    });
 
     try {
       const params = new URLSearchParams({ from, to });
@@ -2030,18 +2685,40 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
       }
       payoutContext = payload;
       renderPayoutSummary(payload);
-      renderCashDeskSelect(payload);
       payoutMonthInput.value = (payload.defaultPeriodMonth || to).slice(0, 7);
-      const suggested = payload.balance.availableAmount > 0 ? payload.balance.availableAmount : "";
-      payoutAmountInput.value = suggested ? String(suggested) : "";
-      payoutSubmitBtn.disabled = !(payload.cashDesks && payload.cashDesks.length > 0);
-      syncPayoutNotices();
-      payoutAmountInput.focus();
-      payoutAmountInput.select();
+      const desks = payload.cashDesks || [];
+      if (desks.length) {
+        const defaultDeskId = payload.defaultCashDeskId && desks.some((d) => d.id === payload.defaultCashDeskId)
+          ? payload.defaultCashDeskId
+          : desks[0].id;
+        const suggested = payload.balance.availableAmount > 0 ? String(payload.balance.availableAmount) : "";
+        payoutAllocations = [{
+          uid: ++payoutAllocUid,
+          cashDeskId: defaultDeskId,
+          amountStr: suggested,
+          selectCtrl: null,
+          rowEl: null,
+          amountInput: null,
+          balanceEl: null,
+        }];
+      } else {
+        payoutAllocations = [];
+      }
+      renderPayoutAllocations();
+      payoutSubmitBtn.disabled = desks.length === 0;
+      const firstInput = payoutAllocations[0]?.amountInput;
+      if (firstInput) {
+        firstInput.focus();
+        firstInput.select();
+      }
     } catch (error) {
       if (controller.signal.aborted || !payoutDialog.open) return;
       payoutSummary.replaceChildren();
       setPayoutFeedback(error instanceof Error ? error.message : "Не удалось загрузить данные для выдачи зарплаты.");
+    } finally {
+      if (payoutContextController === controller) {
+        syncDocLoadingOverlay(payoutDialog, false);
+      }
     }
   }
 
@@ -2054,6 +2731,9 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
   if (payoutCancelBtn) {
     payoutCancelBtn.addEventListener("click", () => payoutDialog?.close());
   }
+  if (payoutAddDeskBtn) {
+    payoutAddDeskBtn.addEventListener("click", () => addPayoutCashDeskRow());
+  }
   if (payoutDialog) {
     payoutDialog.addEventListener("click", (event) => {
       if (event.target === payoutDialog && !payoutSubmitting) payoutDialog.close();
@@ -2061,20 +2741,31 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
     payoutDialog.addEventListener("close", () => {
       payoutContextController?.abort();
       payoutContextController = null;
-      cashDeskSelectCtrl?.destroy?.();
-      cashDeskSelectCtrl = null;
+      syncDocLoadingOverlay(payoutDialog, false);
+      destroyPayoutAllocationControls();
       payoutContext = null;
     });
   }
-  if (payoutAmountInput) {
-    payoutAmountInput.addEventListener("input", syncPayoutNotices);
-  }
   if (payoutFillBtn) {
     payoutFillBtn.addEventListener("click", () => {
-      if (payoutContext?.balance?.availableAmount > 0) {
-        payoutAmountInput.value = String(payoutContext.balance.availableAmount);
+      const avail = payoutContext?.balance?.availableAmount || 0;
+      if (!(avail > 0) || !payoutAllocations.length) return;
+      if (payoutAllocations.length === 1) {
+        const row = payoutAllocations[0];
+        row.amountStr = String(avail);
+        if (row.amountInput) row.amountInput.value = row.amountStr;
         syncPayoutNotices();
-        payoutAmountInput.focus();
+        row.amountInput?.focus();
+      } else {
+        const lastRow = payoutAllocations[payoutAllocations.length - 1];
+        const otherSum = payoutAllocations
+          .slice(0, -1)
+          .reduce((sum, r) => sum + parseAllocAmount(r.amountStr), 0);
+        const rem = roundMoney2(avail - otherSum);
+        lastRow.amountStr = rem > 0 ? String(rem) : "";
+        if (lastRow.amountInput) lastRow.amountInput.value = lastRow.amountStr;
+        syncPayoutNotices();
+        lastRow.amountInput?.focus();
       }
     });
   }
@@ -2083,17 +2774,35 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
       event.preventDefault();
       if (payoutSubmitting || !payoutContext || !detailEmployee) return;
 
-      const amountRaw = Number(String(payoutAmountInput.value || "").replace(",", "."));
-      const amount = Number.isFinite(amountRaw) ? Math.round(amountRaw * 100) / 100 : 0;
-      if (!(amount > 0)) {
-        setPayoutFeedback("Укажите сумму выдачи больше 0.");
-        payoutAmountInput.focus();
-        return;
-      }
-      if (!selectedCashDeskId) {
+      if (!payoutAllocations.length) {
         setPayoutFeedback("Выберите кассу списания.");
         return;
       }
+
+      const seenDesks = new Set();
+      const allocations = [];
+      let totalAmount = 0;
+
+      for (const row of payoutAllocations) {
+        if (!row.cashDeskId) {
+          setPayoutFeedback("Выберите кассу списания в каждой строке.");
+          return;
+        }
+        if (seenDesks.has(row.cashDeskId)) {
+          setPayoutFeedback("Одна и та же касса выбрана дважды. Выберите разные кассы или объедините суммы.");
+          return;
+        }
+        seenDesks.add(row.cashDeskId);
+        const amount = parseAllocAmount(row.amountStr);
+        if (!(amount > 0)) {
+          setPayoutFeedback("Укажите сумму выдачи больше 0 в каждой выбранной кассе.");
+          row.amountInput?.focus();
+          return;
+        }
+        allocations.push({ cashDeskId: row.cashDeskId, amount });
+        totalAmount = roundMoney2(totalAmount + amount);
+      }
+
       const monthVal = (payoutMonthInput.value || "").trim();
       if (!/^\d{4}-\d{2}$/.test(monthVal)) {
         setPayoutFeedback("Укажите месяц начисления.");
@@ -2106,7 +2815,9 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
       payoutSubmitBtn.disabled = true;
       const overlay = showDocPostingOverlay(payoutDialog, {
         title: "Проведение выдачи зарплаты",
-        subtitle: "Списываем средства из кассы в 1С…",
+        subtitle: allocations.length > 1
+          ? `Списываем средства с ${pluralDesksLabel(allocations.length)} в 1С…`
+          : "Списываем средства из кассы в 1С…",
       });
 
       try {
@@ -2116,8 +2827,9 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              cashDeskId: selectedCashDeskId,
-              amount,
+              cashDeskId: allocations[0].cashDeskId,
+              amount: totalAmount,
+              allocations,
               periodMonth: `${monthVal}-01`,
               from: payoutContext.from,
               to: payoutContext.to,

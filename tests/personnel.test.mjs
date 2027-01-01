@@ -571,6 +571,261 @@ test("personnel contracts validate requests, versions, and 1C responses strictly
     { view: "salaryPayoutHistory", from: "2026-11-01", to: "2026-11-30" },
     historyRes,
   ));
+
+  // Multi-category employed salary (shop hourly + management fixed) & multi-cash-desk payout (worker v56)
+  const shopEmpId = randomUUID();
+  const mgmtEmpId = randomUUID();
+  const cashDesk2Id = randomUUID();
+  const payoutDoc2Id = randomUUID();
+  const dailyRepId = randomUUID();
+
+  const mixedRanking = parsePersonnelResult({
+    view: "salaryRanking",
+    from: "2026-12-01",
+    to: "2026-12-15",
+    clientType: "all",
+    summary: {
+      employeesCount: 2,
+      activeEmployeesCount: 2,
+      liveClients: 0,
+      workOrdersCount: 0,
+      worksCount: 0,
+      worksTotal: 0,
+      salaryAmount: 58700,
+      companyAmount: 0,
+      salaryPercent: 60,
+      companyPercent: 40,
+      previousOverpayment: 0,
+      paidAmount: 0,
+      availableAmount: 58700,
+      overpaymentAmount: 0,
+    },
+    employees: [
+      {
+        id: shopEmpId,
+        name: "Слепышева Елена Сергеевна",
+        category: "shop",
+        payModel: "hourly",
+        position: "Продавец",
+        hourlyRate: 300,
+        monthlySalary: 0,
+        workedHours: 29,
+        workedDaysCount: 3,
+        rank: 1,
+        liveClients: 0,
+        workOrdersCount: 0,
+        worksCount: 0,
+        worksTotal: 0,
+        salaryAmount: 8700,
+        companyAmount: 0,
+        salaryPercent: 0,
+        companyPercent: 0,
+        previousOverpayment: 0,
+        paidAmount: 0,
+        availableAmount: 8700,
+        overpaymentAmount: 0,
+      },
+      {
+        id: mgmtEmpId,
+        name: "Кивасёв Олег Владимирович",
+        category: "management",
+        payModel: "fixed",
+        position: "Директор",
+        hourlyRate: 0,
+        monthlySalary: 50000,
+        workedHours: 0,
+        workedDaysCount: 0,
+        rank: 2,
+        liveClients: 0,
+        workOrdersCount: 0,
+        worksCount: 0,
+        worksTotal: 0,
+        salaryAmount: 50000,
+        companyAmount: 0,
+        salaryPercent: 0,
+        companyPercent: 0,
+        previousOverpayment: 0,
+        paidAmount: 0,
+        availableAmount: 50000,
+        overpaymentAmount: 0,
+      },
+    ],
+  });
+  assert.equal(mixedRanking.employees[0].payModel, "hourly");
+  assert.equal(mixedRanking.employees[0].hourlyRate, 300);
+  assert.equal(mixedRanking.employees[1].payModel, "fixed");
+  assert.equal(mixedRanking.employees[1].monthlySalary, 50000);
+
+  const shopDetails = parsePersonnelResult({
+    view: "salaryDetails",
+    from: "2026-12-01",
+    to: "2026-12-15",
+    clientType: "all",
+    employee: {
+      id: shopEmpId,
+      name: "Слепышева Елена Сергеевна",
+      category: "shop",
+      payModel: "hourly",
+      position: "Продавец",
+      hourlyRate: 300,
+      monthlySalary: 0,
+      workedHours: 10,
+      workedDaysCount: 1,
+      liveClients: 0,
+      workOrdersCount: 0,
+      worksCount: 0,
+      worksTotal: 0,
+      salaryAmount: 3000,
+      companyAmount: 0,
+      salaryPercent: 0,
+      companyPercent: 0,
+    },
+    items: [],
+    clients: [],
+    workedDays: [
+      {
+        documentId: dailyRepId,
+        documentNumber: "000010",
+        reportDate: "2026-12-02",
+        weekdayName: "Среда",
+        startTime: "08:00",
+        endTime: "18:00",
+        hours: 10,
+        hoursText: "10",
+        hourlyRate: 300,
+        amount: 3000,
+      },
+    ],
+    payouts: [],
+  });
+  assert.equal(shopDetails.workedDays?.length, 1);
+  assert.equal(shopDetails.workedDays?.[0]?.hours, 10);
+
+  const multiPayoutReq = parseCreateSalaryPayoutRequest(
+    `/api/personnel/salary/employees/${shopEmpId}/payout`,
+    {
+      allocations: [
+        { cashDeskId, amount: 5000 },
+        { cashDeskId: cashDesk2Id, amount: 100 },
+      ],
+      periodMonth: "2026-12-01",
+      from: "2026-12-01",
+      to: "2026-12-15",
+      comment: "С двух касс",
+    },
+    "Кивасёв Олег Владимирович",
+  );
+  assert.equal(multiPayoutReq.amount, 5100);
+  assert.equal(multiPayoutReq.cashDeskId, cashDeskId);
+  assert.equal(multiPayoutReq.allocations?.length, 2);
+  assert.equal(
+    stockRequiredVersion("", { field: "id", direction: "asc" }, { availability: "all", priceType: null, personnel: multiPayoutReq }),
+    56,
+  );
+  // Duplicate cashDeskId in allocations rejected
+  assert.throws(() => parseCreateSalaryPayoutRequest(
+    `/api/personnel/salary/employees/${shopEmpId}/payout`,
+    {
+      allocations: [
+        { cashDeskId, amount: 5000 },
+        { cashDeskId, amount: 100 },
+      ],
+      periodMonth: "2026-12-01",
+      from: "2026-12-01",
+      to: "2026-12-15",
+    },
+    "Администратор",
+  ));
+
+  const multiPayoutRes = parsePersonnelResult({
+    view: "createSalaryPayout",
+    payout: {
+      documentId: payoutDocId,
+      documentNumber: "РКО-000126",
+      documentName: "Расход из кассы РКО-000126 от 25.12.2026",
+      date: "2026-12-25T16:30:00",
+      periodMonth: "2026-12-01",
+      cashDeskId,
+      cashDeskName: "Касса основная",
+      organizationName: "ООО Автосервис",
+      organizationInn: "6315000001",
+      amount: 5000,
+      reason: "Выплата заработной платы",
+      comment: "С двух касс",
+    },
+    payouts: [
+      {
+        documentId: payoutDocId,
+        documentNumber: "РКО-000126",
+        documentName: "Расход из кассы РКО-000126 от 25.12.2026",
+        date: "2026-12-25T16:30:00",
+        periodMonth: "2026-12-01",
+        cashDeskId,
+        cashDeskName: "Касса основная",
+        organizationName: "ООО Автосервис",
+        organizationInn: "6315000001",
+        amount: 5000,
+        reason: "Выплата заработной платы",
+        comment: "С двух касс",
+      },
+      {
+        documentId: payoutDoc2Id,
+        documentNumber: "РКО-000127",
+        documentName: "Расход из кассы РКО-000127 от 25.12.2026",
+        date: "2026-12-25T16:30:00",
+        periodMonth: "2026-12-01",
+        cashDeskId: cashDesk2Id,
+        cashDeskName: "Сейф директора",
+        organizationName: "ООО Автосервис",
+        organizationInn: "6315000001",
+        amount: 100,
+        reason: "Выплата заработной платы",
+        comment: "С двух касс",
+      },
+    ],
+    balance: {
+      worksTotal: 0,
+      salaryAmount: 8700,
+      companyAmount: 0,
+      previousOverpayment: 0,
+      paidAmount: 5100,
+      availableAmount: 3600,
+      overpaymentAmount: 0,
+    },
+    receipt: {
+      documentNumber: "РКО-000126, РКО-000127",
+      documentDate: "2026-12-25T16:30:00",
+      organizationName: "ООО Автосервис",
+      organizationInn: "6315000001",
+      cashDeskName: "Касса основная, Сейф директора",
+      employeeName: "Слепышева Елена Сергеевна",
+      employeePosition: "Продавец",
+      payModel: "hourly",
+      hourlyRate: 300,
+      workedHours: 29,
+      workedDaysCount: 3,
+      periodFrom: "2026-12-01",
+      periodTo: "2026-12-15",
+      periodMonth: "2026-12-01",
+      worksTotal: 0,
+      salaryAmount: 8700,
+      companyAmount: 0,
+      previousOverpayment: 0,
+      paidBefore: 0,
+      amount: 5100,
+      availableAfter: 3600,
+      overpaymentAfter: 0,
+      issuerName: "Кивасёв Олег Владимирович",
+      reason: "Выплата заработной платы",
+      comment: "С двух касс",
+      allocations: [
+        { cashDeskId, cashDeskName: "Касса основная", documentNumber: "РКО-000126", amount: 5000 },
+        { cashDeskId: cashDesk2Id, cashDeskName: "Сейф директора", documentNumber: "РКО-000127", amount: 100 },
+      ],
+    },
+  });
+  validatePersonnelResponse(multiPayoutReq, multiPayoutRes);
+  assert.throws(() => validatePersonnelResponse({ ...multiPayoutReq, amount: 5000 }, multiPayoutRes));
 });
 
 test("salary receipt formatting: amountToWordsRu declensions, month labels, and HTML escaping", () => {
@@ -643,6 +898,71 @@ test("salary receipt formatting: amountToWordsRu declensions, month labels, and 
   assert.match(htmlWithEmployeeCopy, /Экземпляр сотрудника/);
   assert.match(htmlWithEmployeeCopy, /<h1>Расчётный листок<\/h1>/);
   assert.match(htmlWithEmployeeCopy, /Линия отреза/);
+
+  // Hourly + multi-cash-desk receipt & Fixed monthly salary receipt
+  const hourlyMultiHtml = buildSalaryReceiptHtml({
+    documentNumber: "РКО-000126, РКО-000127",
+    documentDate: "2026-12-25T16:30:00",
+    organizationName: "ИП Кивасёв О.В.",
+    organizationInn: "6315000001",
+    cashDeskName: "Касса основная, Сейф директора",
+    employeeName: "Слепышева Елена Сергеевна",
+    employeePosition: "Продавец",
+    payModel: "hourly",
+    hourlyRate: 300,
+    workedHours: 29,
+    workedDaysCount: 3,
+    periodFrom: "2026-12-01",
+    periodTo: "2026-12-15",
+    periodMonth: "2026-12-01",
+    worksTotal: 0,
+    salaryAmount: 8700,
+    companyAmount: 0,
+    previousOverpayment: 0,
+    paidBefore: 0,
+    amount: 5100,
+    availableAfter: 3600,
+    overpaymentAfter: 0,
+    issuerName: "Кивасёв Олег Владимирович",
+    reason: "Выплата заработной платы",
+    comment: "",
+    allocations: [
+      { cashDeskName: "Касса основная", documentNumber: "РКО-000126", amount: 5000 },
+      { cashDeskName: "Сейф директора", documentNumber: "РКО-000127", amount: 100 },
+    ],
+  });
+  assert.match(hourlyMultiHtml, /почасовая оплата: 29 ч × 300,00\u00A0₽\/ч/);
+  assert.match(hourlyMultiHtml, /в т\.ч\. из кассы «Касса основная» \(РКО № РКО-000126\)/);
+  assert.match(hourlyMultiHtml, /в т\.ч\. из кассы «Сейф директора» \(РКО № РКО-000127\)/);
+  assert.match(hourlyMultiHtml, /Пять тысяч сто рублей 00 копеек/);
+
+  const fixedHtml = buildSalaryReceiptHtml({
+    documentNumber: "РКО-000128",
+    documentDate: "2026-12-25T16:30:00",
+    organizationName: "ИП Кивасёв О.В.",
+    organizationInn: "6315000001",
+    cashDeskName: "Сейф директора",
+    employeeName: "Кивасёв Олег Владимирович",
+    employeePosition: "Директор",
+    payModel: "fixed",
+    monthlySalary: 50000,
+    periodFrom: "2026-12-01",
+    periodTo: "2026-12-15",
+    periodMonth: "2026-12-01",
+    worksTotal: 0,
+    salaryAmount: 50000,
+    companyAmount: 0,
+    previousOverpayment: 0,
+    paidBefore: 0,
+    amount: 20000,
+    availableAfter: 30000,
+    overpaymentAfter: 0,
+    issuerName: "Кивасёв Олег Владимирович",
+    reason: "Выплата заработной платы",
+    comment: "",
+  });
+  assert.match(fixedHtml, /должностной оклад: 50\s?000,00\u00A0₽\/мес\./);
+  assert.match(fixedHtml, /Двадцать тысяч рублей 00 копеек/);
 });
 
 test("personnel HTTP API enforces auth, v26 worker gating, deduplication and Server-Timing", async () => {

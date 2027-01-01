@@ -131,7 +131,12 @@ export function buildReceiptFromHistoryItem(item) {
     organizationInn: item?.organizationInn || "",
     cashDeskName: item?.cashDeskName || "",
     employeeName: item?.employeeName || "",
-    employeePosition: item?.employeePosition || "Автомеханик",
+    employeePosition: item?.employeePosition || "Сотрудник",
+    payModel: item?.payModel || "",
+    hourlyRate: Number(item?.hourlyRate) || 0,
+    monthlySalary: Number(item?.monthlySalary) || 0,
+    workedHours: Number(item?.workedHours) || 0,
+    workedDaysCount: Number(item?.workedDaysCount) || 0,
     periodFrom: "",
     periodTo: "",
     periodMonth: item?.periodMonth || "",
@@ -158,6 +163,7 @@ export function buildReceiptFromPayout(payout, employeeSummary, periodFrom, peri
   const availableAfter = Number(employeeSummary?.availableAmount) || 0;
   const overpaymentAfter = Number(employeeSummary?.overpaymentAmount) || 0;
   const paidBefore = Math.max(0, Math.round((paidTotal - payout.amount) * 100) / 100);
+  const payModel = employeeSummary?.payModel || "percent";
 
   return {
     documentNumber: payout.documentNumber || "",
@@ -166,7 +172,12 @@ export function buildReceiptFromPayout(payout, employeeSummary, periodFrom, peri
     organizationInn: payout.organizationInn || employeeSummary?.organizationInn || "",
     cashDeskName: payout.cashDeskName || "",
     employeeName: employeeSummary?.name || "",
-    employeePosition: employeeSummary?.position || "Автомеханик",
+    employeePosition: employeeSummary?.position || (payModel === "hourly" ? "Продавец" : payModel === "fixed" ? "Руководитель" : "Автомеханик"),
+    payModel,
+    hourlyRate: Number(employeeSummary?.hourlyRate) || 0,
+    monthlySalary: Number(employeeSummary?.monthlySalary) || 0,
+    workedHours: Number(employeeSummary?.workedHours) || 0,
+    workedDaysCount: Number(employeeSummary?.workedDaysCount) || 0,
     periodFrom: periodFrom || payout.periodMonth || "",
     periodTo: periodTo || payout.periodMonth || "",
     periodMonth: payout.periodMonth || "",
@@ -184,9 +195,31 @@ export function buildReceiptFromPayout(payout, employeeSummary, periodFrom, peri
   };
 }
 
+function formatHoursShort(hours) {
+  if (!Number.isFinite(hours) || hours <= 0) return "0";
+  return String(Math.round(hours * 100) / 100).replace(".", ",");
+}
+
 function renderReceiptRowsHtml(r) {
   const rows = [];
-  if (r.worksTotal > 0 || r.salaryAmount > 0) {
+  if (r.payModel === "hourly" && r.salaryAmount > 0) {
+    const rateLabel = r.hourlyRate > 0 ? formatRub(r.hourlyRate) : "—";
+    const hoursLabel = formatHoursShort(r.workedHours);
+    rows.push(`
+      <tr>
+        <td>Начислено за период (почасовая оплата: ${escapeHtml(hoursLabel)} ч × ${escapeHtml(rateLabel)}/ч)</td>
+        <td class="num">${escapeHtml(formatRub(r.salaryAmount))}</td>
+      </tr>
+    `);
+  } else if (r.payModel === "fixed" && r.salaryAmount > 0) {
+    const okladLabel = r.monthlySalary > 0 ? formatRub(r.monthlySalary) : formatRub(r.salaryAmount);
+    rows.push(`
+      <tr>
+        <td>Начислено за период (должностной оклад: ${escapeHtml(okladLabel)}/мес.)</td>
+        <td class="num">${escapeHtml(formatRub(r.salaryAmount))}</td>
+      </tr>
+    `);
+  } else if (r.worksTotal > 0 || r.salaryAmount > 0) {
     rows.push(`
       <tr>
         <td>Начислено за период (60% от выполненных работ; база ${escapeHtml(formatRub(r.worksTotal))})</td>
@@ -209,6 +242,17 @@ function renderReceiptRowsHtml(r) {
         <td class="num">−${escapeHtml(formatRub(r.paidBefore))}</td>
       </tr>
     `);
+  }
+  if (Array.isArray(r.allocations) && r.allocations.length > 1) {
+    for (const a of r.allocations) {
+      const numPart = a.documentNumber ? ` (РКО № ${a.documentNumber})` : "";
+      rows.push(`
+        <tr class="row-sub">
+          <td>в т.ч. из кассы «${escapeHtml(a.cashDeskName || "Касса")}»${escapeHtml(numPart)}</td>
+          <td class="num">${escapeHtml(formatRub(a.amount))}</td>
+        </tr>
+      `);
+    }
   }
   rows.push(`
     <tr class="row-total">
@@ -246,7 +290,7 @@ export function buildSalaryReceiptHtml(receipt, { includeEmployeeCopy = false } 
     : formatMonthLabelRu(r.periodMonth);
   const monthDisplay = formatMonthLabelRu(r.periodMonth);
   const words = amountToWordsRu(r.amount);
-  const positionText = r.employeePosition || "Автомеханик";
+  const positionText = r.employeePosition || (r.payModel === "hourly" ? "Продавец" : r.payModel === "fixed" ? "Руководитель" : "Сотрудник");
   const rowsHtml = renderReceiptRowsHtml(r);
   const commentClean = (r.comment || "").trim();
   const reasonClean = (r.reason || "").trim();

@@ -22,7 +22,7 @@
     <link rel="stylesheet" href="/nomenclature-brand-flow.css?v=flow-scan-3" />
     <link rel="stylesheet" href="/repair-order.css?v=mobile-uikit-12" />
     <link rel="stylesheet" href="/supplier-orders.css?v=dg-supplier-1" />
-    <link rel="stylesheet" href="/personnel.css?v=company-payout-4" />
+    <link rel="stylesheet" href="/personnel.css?v=company-payout-6" />
     <link rel="stylesheet" href="/daily-reports.css?v=daily-reports-3" />
     <link rel="stylesheet" href="/money.css?v=money-3" />
     <link rel="stylesheet" href="/sales-certificates.css?v=certs-1" />
@@ -749,6 +749,12 @@
                 <button type="button" role="tab" class="personnel-segmented__btn" data-salary-view="accruals" aria-selected="true">Начисления</button>
                 <button type="button" role="tab" class="personnel-segmented__btn" data-salary-view="history" aria-selected="false">История выплат</button>
               </div>
+              <div class="personnel-segmented salary-category-switch" id="salary-category-group" role="group" aria-label="Категория сотрудников">
+                <button type="button" class="personnel-segmented__btn" data-salary-category="all" aria-pressed="true">Все</button>
+                <button type="button" class="personnel-segmented__btn" data-salary-category="mechanic" aria-pressed="false">Автомеханики</button>
+                <button type="button" class="personnel-segmented__btn" data-salary-category="shop" aria-pressed="false">Магазин</button>
+                <button type="button" class="personnel-segmented__btn" data-salary-category="management" aria-pressed="false">Управление</button>
+              </div>
               <div class="personnel-segmented" id="salary-client-type-group" role="group" aria-label="Тип клиентов">
                 <button type="button" class="personnel-segmented__btn" data-salary-client-type="all" aria-pressed="true">Все</button>
                 <button type="button" class="personnel-segmented__btn" data-salary-client-type="individual" aria-pressed="false">Физ. лица</button>
@@ -771,23 +777,23 @@
                 <span class="personnel-margin-pill" id="salary-total-percent">60%</span>
               </div>
               <div class="personnel-ledger__sub">
-                <span>Начислено (60%) <strong id="salary-total-accrued">0 ₽</strong></span>
+                <span><span id="salary-total-accrued-label">Начислено</span> <strong id="salary-total-accrued">0 ₽</strong></span>
                 <span id="salary-total-paid-wrap" hidden>Выдано <strong id="salary-total-paid">0 ₽</strong></span>
-                <span>Всего работы (100%) <strong id="salary-total-works">0 ₽</strong></span>
-                <span>Компании (40%) <strong id="salary-total-company">0 ₽</strong></span>
+                <span id="salary-total-works-wrap">Всего работы (100%) <strong id="salary-total-works">0 ₽</strong></span>
+                <span id="salary-total-company-wrap">Компании (40%) <strong id="salary-total-company">0 ₽</strong></span>
               </div>
             </div>
-            <div class="personnel-ledger__cell">
-              <span class="personnel-ledger__label">Заказ-наряды</span>
+            <div class="personnel-ledger__cell" id="salary-ledger-orders-cell">
+              <span class="personnel-ledger__label" id="salary-total-orders-label">Заказ-наряды</span>
               <div class="personnel-ledger__value-row">
                 <strong class="personnel-ledger__value" id="salary-total-orders">0</strong>
               </div>
               <div class="personnel-ledger__sub"><span id="salary-total-orders-sub">0 кл. · 0 работ</span></div>
             </div>
             <div class="personnel-ledger__cell">
-              <span class="personnel-ledger__label">Автомеханики</span>
+              <span class="personnel-ledger__label" id="salary-total-employees-label">Сотрудники</span>
               <div class="personnel-ledger__value-row">
-                <strong class="personnel-ledger__value" id="salary-total-employees">0 автомехаников</strong>
+                <strong class="personnel-ledger__value" id="salary-total-employees">0 сотрудников</strong>
               </div>
               <div class="personnel-ledger__sub"><span id="salary-total-employees-sub">с начислением: 0</span></div>
             </div>
@@ -803,10 +809,10 @@
                     <button type="button" class="personnel-sort-btn" data-salary-sort="name"><span>Сотрудник</span><span class="personnel-sort-btn__dir" aria-hidden="true"></span></button>
                   </th>
                   <th scope="col" class="personnel-col-num" aria-sort="none">
-                    <button type="button" class="personnel-sort-btn" data-salary-sort="liveClients"><span>Живые клиенты</span><span class="personnel-sort-btn__dir" aria-hidden="true"></span></button>
+                    <button type="button" class="personnel-sort-btn" data-salary-sort="liveClients"><span id="salary-col2-label">Живые клиенты</span><span class="personnel-sort-btn__dir" aria-hidden="true"></span></button>
                   </th>
                   <th scope="col" class="personnel-col-num" aria-sort="none">
-                    <button type="button" class="personnel-sort-btn" data-salary-sort="workOrdersCount"><span>Заказ-наряды</span><span class="personnel-sort-btn__dir" aria-hidden="true"></span></button>
+                    <button type="button" class="personnel-sort-btn" data-salary-sort="workOrdersCount"><span id="salary-col3-label">Заказ-наряды</span><span class="personnel-sort-btn__dir" aria-hidden="true"></span></button>
                   </th>
                   <th scope="col" class="personnel-col-num salary-col-paid" aria-sort="none">
                     <button type="button" class="personnel-sort-btn" data-salary-sort="paidAmount"><span>Выдано</span><span class="personnel-sort-btn__dir" aria-hidden="true"></span></button>
@@ -921,7 +927,7 @@
                 <button type="button" class="personnel-preset" data-salary-detail-preset="prev-month">Прошлый</button>
               </div>
               <div class="personnel-dialog__filters-right">
-                <div class="personnel-segmented" role="group" aria-label="Тип клиентов сотрудника">
+                <div class="personnel-segmented" id="salary-detail-client-type-group" role="group" aria-label="Тип клиентов сотрудника">
                   <button type="button" class="personnel-segmented__btn" data-salary-detail-client-type="all" aria-pressed="true">Все</button>
                   <button type="button" class="personnel-segmented__btn" data-salary-detail-client-type="individual" aria-pressed="false">Физлица</button>
                   <button type="button" class="personnel-segmented__btn" data-salary-detail-client-type="legal" aria-pressed="false">Юрлица</button>
@@ -939,6 +945,7 @@
                 <button type="button" class="personnel-segmented__btn" role="tab" data-salary-detail-tab="works" aria-selected="true">Работы</button>
                 <button type="button" class="personnel-segmented__btn" role="tab" data-salary-detail-tab="workOrders" aria-selected="false">Заказ-наряды</button>
                 <button type="button" class="personnel-segmented__btn" role="tab" data-salary-detail-tab="clients" aria-selected="false">Уникальные клиенты</button>
+                <button type="button" class="personnel-segmented__btn" role="tab" data-salary-detail-tab="workedDays" aria-selected="false" hidden>Отработанные дни</button>
                 <button type="button" class="personnel-segmented__btn" role="tab" data-salary-detail-tab="payouts" aria-selected="false">Выплаты</button>
               </div>
               <div class="personnel-dialog__search-wrap">
@@ -997,6 +1004,20 @@
                 <tbody id="salary-detail-clients-rows"></tbody>
               </table>
             </div>
+            <div id="salary-detail-worked-days-wrap" hidden>
+              <table class="personnel-detail-table salary-worked-days-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Дата и день недели</th>
+                    <th scope="col">Время работы</th>
+                    <th scope="col" class="personnel-col-num">Часы</th>
+                    <th scope="col" class="personnel-col-num">Ставка</th>
+                    <th scope="col" class="personnel-col-num">Начислено</th>
+                  </tr>
+                </thead>
+                <tbody id="salary-detail-worked-days-rows"></tbody>
+              </table>
+            </div>
             <div id="salary-detail-payouts-wrap" hidden>
               <table class="personnel-detail-table salary-payouts-table">
                 <thead>
@@ -1033,18 +1054,17 @@
               <div class="salary-payout-fields">
                 <div class="dg-field">
                   <div class="dg-field__head">
-                    <span class="dg-field__label">Касса списания</span>
-                    <span class="salary-payout-cashdesk-balance" id="salary-payout-cashdesk-balance"></span>
+                    <span class="dg-field__label">Списание по кассам</span>
+                    <div class="salary-payout-head-actions">
+                      <button type="button" class="salary-payout-fill-btn" id="salary-payout-fill-available">Подставить доступную</button>
+                      <button type="button" class="dg-btn dg-btn--outline salary-payout-add-desk-btn" id="salary-payout-add-desk">+ Добавить кассу</button>
+                    </div>
                   </div>
-                  <div id="salary-payout-cashdesk-host"></div>
-                </div>
-
-                <div class="dg-field">
-                  <div class="dg-field__head">
-                    <label class="dg-field__label" for="salary-payout-amount">Сумма к выдаче, ₽</label>
-                    <button type="button" class="salary-payout-fill-btn" id="salary-payout-fill-available">Подставить доступную</button>
+                  <div class="salary-payout-allocations" id="salary-payout-allocations"></div>
+                  <div class="salary-payout-total-bar" id="salary-payout-total-bar" hidden>
+                    <span>Итого к выдаче (<span id="salary-payout-total-count">1</span> кассы):</span>
+                    <strong id="salary-payout-total-amount">0 ₽</strong>
                   </div>
-                  <input id="salary-payout-amount" class="dg-input salary-payout-amount-input" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="0.00" required>
                   <div class="salary-payout-notice salary-payout-notice--advance" id="salary-payout-advance-notice" hidden></div>
                   <div class="salary-payout-notice salary-payout-notice--cash" id="salary-payout-cash-notice" hidden></div>
                 </div>
@@ -3996,7 +4016,7 @@ OEM-артикул: 09117557 | Chevrolet</pre></div>
 
     <script type="module" src="/theme-ui.js?v=ny-3"></script>
     <script type="module" src="/app.js?v=partial-import-3"></script>
-    <script type="module" src="/applicability.js?v=daily-reports-8"></script>
+    <script type="module" src="/applicability.js?v=daily-reports-9"></script>
     <script type="module" src="/applicability-proxy-settings.js"></script>
     <script type="module" src="/vk-notifications-settings.js"></script>
     <script type="module" src="/order-notifications-ui.js?v=positions-sections-1"></script>
