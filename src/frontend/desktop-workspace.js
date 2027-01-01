@@ -131,6 +131,14 @@ const ICONS = {
     "M4.5 10.2h5.2",
     "M4.5 13h5.2",
   ],
+  dailyReports: [
+    "M3.5 4.8h13v11.7h-13Z",
+    "M7 2.8v3.2",
+    "M13 2.8v3.2",
+    "M3.5 8.2h13",
+    "M6.8 11.4h6.4",
+    "M6.8 14h4.2",
+  ],
   money: [
     "M10 2.5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15Z",
     "M8 6h2.8a2.1 2.1 0 1 1 0 4.2H8V6Z",
@@ -299,6 +307,19 @@ const FUNCTION_META = {
     permissionTabButtonId: "personnel-function-tab",
     sectionId: "employees-function",
     icon: "customers",
+  },
+  "daily-reports": {
+    key: "daily-reports",
+    title: "Ежедневные отчёты",
+    tabButtonId: "daily-reports-function-tab",
+    sectionId: "daily-reports-function",
+    icon: "dailyReports",
+    bypassTabVisibility: true,
+    isAllowed: () => {
+      const user = window.aggregatorAuthState?.user;
+      if (!user) return false;
+      return Boolean(user.isAdmin || user.dailyReportsSettings?.canView === true);
+    },
   },
   salary: {
     key: "salary",
@@ -486,6 +507,14 @@ const FORM_ITEMS = {
     icon: "customers",
     keywords: "компания сотрудники штат оклад должность прием увольнение автомеханики",
   },
+  "fn:daily-reports": {
+    id: "fn:daily-reports",
+    functionKey: "daily-reports",
+    title: "Ежедневные отчёты",
+    description: "Учёт выхода сотрудников на работу, часы смен и отклонения от нормы",
+    icon: "dailyReports",
+    keywords: "компания ежедневные отчеты табель смена часы выход сотрудники отработанное время",
+  },
   "fn:salary": {
     id: "fn:salary",
     functionKey: "salary",
@@ -611,7 +640,7 @@ const UNIFIED_SECTIONS = [
     columns: [
       {
         title: "Компания",
-        items: ["fn:employees"],
+        items: ["fn:employees", "fn:daily-reports"],
       },
       {
         title: "Зарплата и аналитика",
@@ -742,6 +771,7 @@ function isFunctionAllowed(functionKey) {
   const meta = FUNCTION_META[functionKey];
   if (!meta) return false;
   if (typeof meta.isAllowed === "function" && !meta.isAllowed()) return false;
+  if (meta.bypassTabVisibility) return true;
   const tabBtn = document.getElementById(meta.permissionTabButtonId || meta.tabButtonId);
   return Boolean(tabBtn && !tabBtn.hidden);
 }

@@ -168,6 +168,7 @@ export function bootstrapEmployees(section, { onSwitchCompanySection } = {}) {
   mobileNav.setAttribute("aria-label", "Разделы компании");
   for (const [key, label] of [
     ["employees", "Сотрудники"],
+    ["daily-reports", "Ежедневные отчёты"],
     ["salary", "Заработная плата"],
     ["personnel", "Валовая прибыль"],
   ]) {

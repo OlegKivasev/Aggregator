@@ -58,6 +58,42 @@ export type PersonnelRequest =
       comment: string;
       issuerName: string;
       issuerUserId?: string;
+    }
+  | { view: "dailyReportsLookups" }
+  | {
+      view: "dailyReportsList";
+      from: string;
+      to: string;
+      reportDate: string;
+      employeeId: string;
+      authorId: string;
+      workShiftId: string;
+      search: string;
+      sortBy: DailyReportsSortBy;
+      sortDir: "desc" | "asc";
+      offset: number;
+      limit: number;
+      tail: boolean;
+    }
+  | { view: "dailyReportGet"; id: string }
+  | {
+      view: "dailyReportSave";
+      id?: string;
+      reportDate: string;
+      date?: string;
+      number?: string;
+      workShiftId?: string;
+      post: boolean;
+      rows: DailyReportSaveRow[];
+      actorName: string;
+      actorUserId?: string;
+    }
+  | {
+      view: "dailyReportAction";
+      docId: string;
+      command: DailyReportCommand;
+      actorName: string;
+      actorUserId?: string;
     };
 
 export interface PersonnelEmployeeRecord {
@@ -234,6 +270,81 @@ export interface MoneyStatement {
 
 export type MoneyDocType = "cashReceipt" | "bankReceipt" | "cashExpense" | "bankExpense" | "transfer";
 export type MoneyDocumentCommand = "unpost" | "toggleDeletionMark";
+
+export type DailyReportsSortBy = "reportDate" | "weekday" | "posted";
+export type DailyReportCommand = "post" | "unpost" | "toggleDeletionMark";
+
+export interface DailyReportWorkShiftLookup {
+  id: string;
+  name: string;
+  warehouseName: string;
+}
+
+export interface DailyReportEmployeeLookup {
+  id: string;
+  name: string;
+  groupName: string;
+}
+
+export interface DailyReportListItem {
+  id: string;
+  number: string;
+  date: string;
+  reportDate: string;
+  weekdayNumber: number;
+  weekdayName: string;
+  posted: boolean;
+  deletionMark: boolean;
+  workShiftId: string;
+  workShiftName: string;
+  warehouseName: string;
+  authorId: string;
+  authorName: string;
+  employeesText: string;
+  rowsCount: number;
+  minSeconds: number;
+  maxSeconds: number;
+  normSeconds: number;
+  hoursText: string;
+  isDeviation: boolean;
+}
+
+export interface DailyReportRow {
+  lineNumber: number;
+  employeeId: string;
+  employeeName: string;
+  startTime: string;
+  endTime: string;
+  durationText: string;
+  durationSeconds: number;
+}
+
+export interface DailyReportSaveRow {
+  employeeId: string;
+  startTime: string;
+  endTime: string;
+  durationText?: string;
+}
+
+export interface DailyReportDocument {
+  id: string;
+  number: string;
+  date: string;
+  reportDate: string;
+  weekdayNumber: number;
+  weekdayName: string;
+  posted: boolean;
+  deletionMark: boolean;
+  workShiftId: string;
+  workShiftName: string;
+  warehouseName: string;
+  authorId: string;
+  authorName: string;
+  hoursText: string;
+  normSeconds: number;
+  isDeviation: boolean;
+  rows: DailyReportRow[];
+}
 
 export interface MoneyJournalItem {
   id: string;
@@ -426,12 +537,46 @@ export type PersonnelResult =
       payout: PersonnelSalaryPayoutItem;
       receipt: PersonnelSalaryReceipt;
       balance: PersonnelSalaryBalance;
+    }
+  | {
+      view: "dailyReportsLookups";
+      defaultWorkShiftId: string;
+      workShifts: DailyReportWorkShiftLookup[];
+      employees: DailyReportEmployeeLookup[];
+      authors: MoneyLookupItem[];
+    }
+  | {
+      view: "dailyReportsList";
+      offset: number;
+      limit: number;
+      totalCount: number;
+      hasMore: boolean;
+      sortBy: DailyReportsSortBy;
+      sortDir: "desc" | "asc";
+      items: DailyReportListItem[];
+    }
+  | {
+      view: "dailyReportGet";
+      document: DailyReportDocument;
+    }
+  | {
+      view: "dailyReportSave";
+      document: DailyReportDocument;
+      listItem: DailyReportListItem;
+    }
+  | {
+      view: "dailyReportAction";
+      id: string;
+      command: DailyReportCommand;
+      posted: boolean;
+      deletionMark: boolean;
     };
 
 const detailsRoute = /^\/api\/personnel\/gross-profit\/employees\/([^/]+)$/;
 const salaryDetailsRoute = /^\/api\/personnel\/salary\/employees\/([^/]+)$/;
 const salaryPayoutContextRoute = /^\/api\/personnel\/salary\/employees\/([^/]+)\/payout-context$/;
 const salaryPayoutCreateRoute = /^\/api\/personnel\/salary\/employees\/([^/]+)\/payout$/;
+const dailyReportItemRoute = /^\/api\/daily-reports\/([^/]+)$/;
 
 function parseEmployeeId(value: unknown): string {
   if (value === "unassigned") return "unassigned";
@@ -637,6 +782,206 @@ export function parseMoneyActionRequest(
     view: "moneyDocumentAction",
     docId,
     docType,
+    command,
+    actorName,
+    ...(actorUserId ? { actorUserId } : {}),
+  };
+}
+
+function parseHhMmTime(value: unknown, field: string, allowEmpty = true): string {
+  const raw = cleanString(value ?? "", field, 8);
+  if (!raw) {
+    if (!allowEmpty) {
+      throw new NomenclatureError(400, "invalid_daily_report", `Заполните время (${field}).`);
+    }
+    return "";
+  }
+  if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(raw)) {
+    throw new NomenclatureError(400, "invalid_daily_report", "Укажите время в формате ЧЧ:ММ.");
+  }
+  return raw;
+}
+
+function timeToMinutes(hhmm: string): number {
+  const [h, m] = hhmm.split(":").map(Number);
+  return h * 60 + m;
+}
+
+export function parseDailyReportsRequest(pathname: string, searchParams: URLSearchParams): PersonnelRequest {
+  if (pathname === "/api/daily-reports/lookups") {
+    for (const _key of searchParams.keys()) {
+      throw new NomenclatureError(400, "invalid_daily_report_query", "Неизвестные параметры запроса справочников ежедневных отчётов.");
+    }
+    return { view: "dailyReportsLookups" };
+  }
+
+  if (pathname === "/api/daily-reports/list") {
+    const allowed = new Set([
+      "from", "to", "reportDate", "employeeId", "authorId", "workShiftId",
+      "search", "sortBy", "sortDir", "offset", "limit", "tail",
+    ]);
+    for (const key of searchParams.keys()) {
+      if (!allowed.has(key) || searchParams.getAll(key).length > 1) {
+        throw new NomenclatureError(400, "invalid_daily_report_query", "Неизвестные параметры списка ежедневных отчётов.");
+      }
+    }
+    const from = (searchParams.get("from") ?? "").trim();
+    const to = (searchParams.get("to") ?? "").trim();
+    const reportDate = (searchParams.get("reportDate") ?? "").trim();
+    if (from && !validCalendarDate(from)) {
+      throw new NomenclatureError(400, "invalid_daily_report_query", "Некорректная дата начала периода.");
+    }
+    if (to && !validCalendarDate(to)) {
+      throw new NomenclatureError(400, "invalid_daily_report_query", "Некорректная дата окончания периода.");
+    }
+    if (from && to && from > to) {
+      throw new NomenclatureError(400, "invalid_daily_report_query", "Дата начала периода не может быть больше даты окончания.");
+    }
+    if (reportDate && !validCalendarDate(reportDate)) {
+      throw new NomenclatureError(400, "invalid_daily_report_query", "Некорректная дата отчёта.");
+    }
+    const rawSortBy = (searchParams.get("sortBy") ?? "reportDate").trim();
+    if (rawSortBy !== "reportDate" && rawSortBy !== "weekday" && rawSortBy !== "posted") {
+      throw new NomenclatureError(400, "invalid_daily_report_query", "Некорректное поле сортировки.");
+    }
+    const rawSortDir = (searchParams.get("sortDir") ?? "desc").trim();
+    if (rawSortDir !== "desc" && rawSortDir !== "asc") {
+      throw new NomenclatureError(400, "invalid_daily_report_query", "Некорректное направление сортировки.");
+    }
+    const rawOffset = searchParams.get("offset");
+    const offset = rawOffset === null || rawOffset === "" ? 0 : Number(rawOffset);
+    if (!Number.isInteger(offset) || offset < 0 || offset > 100_000) {
+      throw new NomenclatureError(400, "invalid_daily_report_query", "Некорректное смещение списка.");
+    }
+    const rawLimit = searchParams.get("limit");
+    const limit = rawLimit === null || rawLimit === "" ? 100 : Number(rawLimit);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
+      throw new NomenclatureError(400, "invalid_daily_report_query", "Некорректный размер страницы.");
+    }
+    const rawTail = (searchParams.get("tail") ?? "").trim();
+    if (rawTail !== "" && rawTail !== "0" && rawTail !== "false" && rawTail !== "1" && rawTail !== "true") {
+      throw new NomenclatureError(400, "invalid_daily_report_query", "Некорректный флаг tail.");
+    }
+    const optUuid = (name: string) => {
+      const val = (searchParams.get(name) ?? "").trim();
+      return val ? parseUuid(val) : "";
+    };
+    return {
+      view: "dailyReportsList",
+      from,
+      to,
+      reportDate,
+      employeeId: optUuid("employeeId"),
+      authorId: optUuid("authorId"),
+      workShiftId: optUuid("workShiftId"),
+      search: cleanString(searchParams.get("search") ?? "", "search", 150),
+      sortBy: rawSortBy,
+      sortDir: rawSortDir,
+      offset,
+      limit,
+      tail: rawTail === "1" || rawTail === "true",
+    };
+  }
+
+  const itemMatch = dailyReportItemRoute.exec(pathname);
+  if (itemMatch) {
+    for (const _key of searchParams.keys()) {
+      throw new NomenclatureError(400, "invalid_daily_report_query", "Неизвестные параметры чтения ежедневного отчёта.");
+    }
+    let rawId: string;
+    try {
+      rawId = decodeURIComponent(itemMatch[1]);
+    } catch {
+      throw new NomenclatureError(400, "invalid_daily_report_query", "Некорректный идентификатор ежедневного отчёта.");
+    }
+    return { view: "dailyReportGet", id: parseUuid(rawId) };
+  }
+
+  throw new NomenclatureError(404, "not_found", "Маршрут ежедневных отчётов не найден.");
+}
+
+export function parseDailyReportSaveRequest(
+  body: unknown,
+  actor: { name: string; oneCUserId?: string },
+): Extract<PersonnelRequest, { view: "dailyReportSave" }> {
+  const data = objectFields(body, ["id", "reportDate", "date", "number", "workShiftId", "post", "rows"]);
+  const id = data.id !== undefined && data.id !== "" ? parseUuid(data.id) : undefined;
+  const reportDate = cleanString(data.reportDate ?? "", "reportDate", 16, false);
+  if (!validCalendarDate(reportDate)) {
+    throw new NomenclatureError(400, "invalid_daily_report", "Укажите корректную дату «Отчет за день».");
+  }
+  let date: string | undefined;
+  if (data.date !== undefined && data.date !== "") {
+    const cleanDate = cleanString(data.date, "date", 32, false);
+    if (!/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2})?)?$/.test(cleanDate) || !validCalendarDate(cleanDate.slice(0, 10))) {
+      throw new NomenclatureError(400, "invalid_daily_report", "Укажите корректную дату документа.");
+    }
+    date = cleanDate.length === 16 ? `${cleanDate}:00` : cleanDate;
+  }
+  const number = data.number !== undefined && data.number !== ""
+    ? cleanString(data.number, "number", 11)
+    : undefined;
+  const workShiftId = data.workShiftId !== undefined && data.workShiftId !== ""
+    ? parseUuid(data.workShiftId)
+    : undefined;
+  const post = data.post === true;
+  if (data.post !== undefined && typeof data.post !== "boolean") {
+    throw new NomenclatureError(400, "invalid_daily_report", "Некорректный флаг проведения документа.");
+  }
+  if (!Array.isArray(data.rows) || data.rows.length > 500) {
+    throw new NomenclatureError(400, "invalid_daily_report", "Некорректная таблица отработанного времени.");
+  }
+  const rows: DailyReportSaveRow[] = data.rows.map((entry, idx) => {
+    const row = objectFields(entry, ["employeeId", "startTime", "endTime", "durationText"]);
+    const employeeId = parseUuid(row.employeeId);
+    const startTime = parseHhMmTime(row.startTime ?? "", "startTime", !post);
+    const endTime = parseHhMmTime(row.endTime ?? "", "endTime", true);
+    const durationText = parseHhMmTime(row.durationText ?? "", "durationText", true);
+    if (startTime && endTime && timeToMinutes(endTime) < timeToMinutes(startTime)) {
+      throw new NomenclatureError(
+        400,
+        "invalid_daily_report",
+        `В строке ${idx + 1} время окончания работы не может быть меньше времени начала.`,
+      );
+    }
+    return {
+      employeeId,
+      startTime,
+      endTime,
+      ...(durationText ? { durationText } : {}),
+    };
+  });
+  const actorName = cleanString(actor.name ?? "", "actorName", 200);
+  const actorUserId = actor.oneCUserId ? parseUuid(actor.oneCUserId) : undefined;
+  return {
+    view: "dailyReportSave",
+    ...(id ? { id } : {}),
+    reportDate,
+    ...(date ? { date } : {}),
+    ...(number ? { number } : {}),
+    ...(workShiftId ? { workShiftId } : {}),
+    post,
+    rows,
+    actorName,
+    ...(actorUserId ? { actorUserId } : {}),
+  };
+}
+
+export function parseDailyReportActionRequest(
+  body: unknown,
+  actor: { name: string; oneCUserId?: string },
+): Extract<PersonnelRequest, { view: "dailyReportAction" }> {
+  const data = objectFields(body, ["docId", "command"]);
+  const docId = parseUuid(data.docId);
+  const command = data.command;
+  if (command !== "post" && command !== "unpost" && command !== "toggleDeletionMark") {
+    throw new NomenclatureError(400, "invalid_daily_report_action", "Некорректное действие с ежедневным отчётом.");
+  }
+  const actorName = cleanString(actor.name ?? "", "actorName", 200);
+  const actorUserId = actor.oneCUserId ? parseUuid(actor.oneCUserId) : undefined;
+  return {
+    view: "dailyReportAction",
+    docId,
     command,
     actorName,
     ...(actorUserId ? { actorUserId } : {}),
@@ -1398,7 +1743,195 @@ export function parsePersonnelResult(value: unknown): PersonnelResult {
     return { view: "createSalaryPayout", payout, receipt, balance };
   }
 
+  if (view === "dailyReportsLookups") {
+    const data = objectFields(value, ["view", "defaultWorkShiftId", "workShifts", "employees", "authors"]);
+    const defaultWorkShiftId = data.defaultWorkShiftId === "" || data.defaultWorkShiftId === undefined
+      ? ""
+      : parseUuid(data.defaultWorkShiftId);
+    if (!Array.isArray(data.workShifts) || !Array.isArray(data.employees) || !Array.isArray(data.authors)) {
+      throw new NomenclatureError(400, "invalid_personnel", "Некорректные справочники ежедневных отчётов.");
+    }
+    const workShifts: DailyReportWorkShiftLookup[] = data.workShifts.map((entry) => {
+      const row = objectFields(entry, ["id", "name", "warehouseName"]);
+      return {
+        id: parseUuid(row.id),
+        name: cleanString(row.name, "workShift.name", 200, false),
+        warehouseName: cleanString(row.warehouseName ?? "", "workShift.warehouseName", 200),
+      };
+    });
+    const employees: DailyReportEmployeeLookup[] = data.employees.map((entry) => {
+      const row = objectFields(entry, ["id", "name", "groupName"]);
+      return {
+        id: parseUuid(row.id),
+        name: cleanString(row.name, "employee.name", 200, false),
+        groupName: cleanString(row.groupName ?? "", "employee.groupName", 120),
+      };
+    });
+    const authors: MoneyLookupItem[] = data.authors.map((entry) => {
+      const row = objectFields(entry, ["id", "name"]);
+      return {
+        id: parseUuid(row.id),
+        name: cleanString(row.name, "author.name", 200, false),
+      };
+    });
+    return { view: "dailyReportsLookups", defaultWorkShiftId, workShifts, employees, authors };
+  }
+
+  if (view === "dailyReportsList") {
+    const data = objectFields(value, ["view", "offset", "limit", "totalCount", "hasMore", "sortBy", "sortDir", "items"]);
+    if (data.sortBy !== "reportDate" && data.sortBy !== "weekday" && data.sortBy !== "posted") {
+      throw new NomenclatureError(400, "invalid_personnel", "Некорректная сортировка списка ежедневных отчётов.");
+    }
+    if (data.sortDir !== "desc" && data.sortDir !== "asc") {
+      throw new NomenclatureError(400, "invalid_personnel", "Некорректное направление сортировки ежедневных отчётов.");
+    }
+    if (typeof data.hasMore !== "boolean" || !Array.isArray(data.items) || data.items.length > 500) {
+      throw new NomenclatureError(400, "invalid_personnel", "Некорректный список ежедневных отчётов.");
+    }
+    return {
+      view: "dailyReportsList",
+      offset: finiteNumber(data.offset, "offset", 0, 100_000),
+      limit: finiteNumber(data.limit, "limit", 1, 500),
+      totalCount: finiteNumber(data.totalCount, "totalCount", 0, 1_000_000),
+      hasMore: data.hasMore,
+      sortBy: data.sortBy,
+      sortDir: data.sortDir,
+      items: data.items.map(parseDailyReportListItem),
+    };
+  }
+
+  if (view === "dailyReportGet") {
+    const data = objectFields(value, ["view", "document"]);
+    return {
+      view: "dailyReportGet",
+      document: parseDailyReportDocument(data.document),
+    };
+  }
+
+  if (view === "dailyReportSave") {
+    const data = objectFields(value, ["view", "document", "listItem"]);
+    return {
+      view: "dailyReportSave",
+      document: parseDailyReportDocument(data.document),
+      listItem: parseDailyReportListItem(data.listItem),
+    };
+  }
+
+  if (view === "dailyReportAction") {
+    const data = objectFields(value, ["view", "id", "command", "posted", "deletionMark"]);
+    if (data.command !== "post" && data.command !== "unpost" && data.command !== "toggleDeletionMark") {
+      throw new NomenclatureError(400, "invalid_personnel", "Некорректная команда действия с ежедневным отчётом.");
+    }
+    if (typeof data.posted !== "boolean" || typeof data.deletionMark !== "boolean") {
+      throw new NomenclatureError(400, "invalid_personnel", "Некорректный статус ежедневного отчёта.");
+    }
+    return {
+      view: "dailyReportAction",
+      id: parseUuid(data.id),
+      command: data.command,
+      posted: data.posted,
+      deletionMark: data.deletionMark,
+    };
+  }
+
   throw new NomenclatureError(400, "invalid_personnel", "Неизвестный вид ответа 1С по персоналу.");
+}
+
+function parseDailyReportListItem(entry: unknown): DailyReportListItem {
+  const row = objectFields(entry, [
+    "id", "number", "date", "reportDate", "weekdayNumber", "weekdayName",
+    "posted", "deletionMark", "workShiftId", "workShiftName", "warehouseName",
+    "authorId", "authorName", "employeesText", "rowsCount",
+    "minSeconds", "maxSeconds", "normSeconds", "hoursText", "isDeviation",
+  ]);
+  if (typeof row.posted !== "boolean" || typeof row.deletionMark !== "boolean" || typeof row.isDeviation !== "boolean") {
+    throw new NomenclatureError(400, "invalid_personnel", "Некорректные флаги строки ежедневного отчёта.");
+  }
+  const reportDate = cleanString(row.reportDate ?? "", "reportDate", 16);
+  if (reportDate && !validCalendarDate(reportDate)) {
+    throw new NomenclatureError(400, "invalid_personnel", "Некорректная дата ежедневного отчёта.");
+  }
+  const date = cleanString(row.date ?? "", "date", 32);
+  if (date && !/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2})?$/.test(date)) {
+    throw new NomenclatureError(400, "invalid_personnel", "Некорректная дата документа ежедневного отчёта.");
+  }
+  return {
+    id: parseUuid(row.id),
+    number: cleanString(row.number ?? "", "number", 40),
+    date,
+    reportDate,
+    weekdayNumber: finiteNumber(row.weekdayNumber, "weekdayNumber", 0, 7),
+    weekdayName: cleanString(row.weekdayName ?? "", "weekdayName", 32),
+    posted: row.posted,
+    deletionMark: row.deletionMark,
+    workShiftId: row.workShiftId === "" || row.workShiftId === undefined ? "" : parseUuid(row.workShiftId),
+    workShiftName: cleanString(row.workShiftName ?? "", "workShiftName", 200),
+    warehouseName: cleanString(row.warehouseName ?? "", "warehouseName", 200),
+    authorId: row.authorId === "" || row.authorId === undefined ? "" : parseUuid(row.authorId),
+    authorName: cleanString(row.authorName ?? "", "authorName", 200),
+    employeesText: cleanString(row.employeesText ?? "", "employeesText", 1000),
+    rowsCount: finiteNumber(row.rowsCount, "rowsCount", 0, 10_000),
+    minSeconds: finiteNumber(row.minSeconds, "minSeconds", 0, 86400),
+    maxSeconds: finiteNumber(row.maxSeconds, "maxSeconds", 0, 86400),
+    normSeconds: finiteNumber(row.normSeconds, "normSeconds", 0, 86400),
+    hoursText: cleanString(row.hoursText ?? "", "hoursText", 40),
+    isDeviation: row.isDeviation,
+  };
+}
+
+function parseDailyReportDocument(entry: unknown): DailyReportDocument {
+  const row = objectFields(entry, [
+    "id", "number", "date", "reportDate", "weekdayNumber", "weekdayName",
+    "posted", "deletionMark", "workShiftId", "workShiftName", "warehouseName",
+    "authorId", "authorName", "hoursText", "normSeconds", "isDeviation", "rows",
+  ]);
+  if (typeof row.posted !== "boolean" || typeof row.deletionMark !== "boolean" || typeof row.isDeviation !== "boolean") {
+    throw new NomenclatureError(400, "invalid_personnel", "Некорректные флаги документа ежедневного отчёта.");
+  }
+  const reportDate = cleanString(row.reportDate ?? "", "reportDate", 16);
+  if (reportDate && !validCalendarDate(reportDate)) {
+    throw new NomenclatureError(400, "invalid_personnel", "Некорректная дата отчёта документа.");
+  }
+  const date = cleanString(row.date ?? "", "date", 32);
+  if (date && !/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2})?$/.test(date)) {
+    throw new NomenclatureError(400, "invalid_personnel", "Некорректная дата документа.");
+  }
+  if (!Array.isArray(row.rows) || row.rows.length > 1000) {
+    throw new NomenclatureError(400, "invalid_personnel", "Некорректная табличная часть ежедневного отчёта.");
+  }
+  const rows: DailyReportRow[] = row.rows.map((item) => {
+    const line = objectFields(item, [
+      "lineNumber", "employeeId", "employeeName", "startTime", "endTime", "durationText", "durationSeconds",
+    ]);
+    return {
+      lineNumber: finiteNumber(line.lineNumber, "lineNumber", 1, 10_000),
+      employeeId: line.employeeId === "" || line.employeeId === undefined ? "" : parseUuid(line.employeeId),
+      employeeName: cleanString(line.employeeName ?? "", "employeeName", 200),
+      startTime: cleanString(line.startTime ?? "", "startTime", 10),
+      endTime: cleanString(line.endTime ?? "", "endTime", 10),
+      durationText: cleanString(line.durationText ?? "", "durationText", 10),
+      durationSeconds: finiteNumber(line.durationSeconds, "durationSeconds", 0, 86400),
+    };
+  });
+  return {
+    id: parseUuid(row.id),
+    number: cleanString(row.number ?? "", "number", 40),
+    date,
+    reportDate,
+    weekdayNumber: finiteNumber(row.weekdayNumber, "weekdayNumber", 0, 7),
+    weekdayName: cleanString(row.weekdayName ?? "", "weekdayName", 32),
+    posted: row.posted,
+    deletionMark: row.deletionMark,
+    workShiftId: row.workShiftId === "" || row.workShiftId === undefined ? "" : parseUuid(row.workShiftId),
+    workShiftName: cleanString(row.workShiftName ?? "", "workShiftName", 200),
+    warehouseName: cleanString(row.warehouseName ?? "", "warehouseName", 200),
+    authorId: row.authorId === "" || row.authorId === undefined ? "" : parseUuid(row.authorId),
+    authorName: cleanString(row.authorName ?? "", "authorName", 200),
+    hoursText: cleanString(row.hoursText ?? "", "hoursText", 40),
+    normSeconds: finiteNumber(row.normSeconds, "normSeconds", 0, 86400),
+    isDeviation: row.isDeviation,
+    rows,
+  };
 }
 
 function parseSalaryPayoutItem(entry: unknown): PersonnelSalaryPayoutItem {
@@ -1471,7 +2004,31 @@ export function validatePersonnelResponse(expected: PersonnelRequest, actual: Pe
   if (actual.view !== expected.view) {
     throw new NomenclatureError(400, "invalid_personnel", "Ответ 1С не соответствует виду запроса персонала.");
   }
-  if (expected.view === "employees" || expected.view === "moneyLookups") return;
+  if (expected.view === "employees" || expected.view === "moneyLookups" || expected.view === "dailyReportsLookups") return;
+  if (expected.view === "dailyReportsList" && actual.view === "dailyReportsList") {
+    if (actual.sortBy !== expected.sortBy || actual.sortDir !== expected.sortDir) {
+      throw new NomenclatureError(400, "invalid_personnel", "Ответ 1С по списку ежедневных отчётов не соответствует запросу.");
+    }
+    return;
+  }
+  if (expected.view === "dailyReportGet" && actual.view === "dailyReportGet") {
+    if (actual.document.id !== expected.id) {
+      throw new NomenclatureError(400, "invalid_personnel", "Документ ежедневного отчёта 1С не соответствует запрошенному ID.");
+    }
+    return;
+  }
+  if (expected.view === "dailyReportSave" && actual.view === "dailyReportSave") {
+    if (expected.id && actual.document.id !== expected.id) {
+      throw new NomenclatureError(400, "invalid_personnel", "Сохранённый ежедневный отчёт 1С не соответствует запрошенному ID.");
+    }
+    return;
+  }
+  if (expected.view === "dailyReportAction" && actual.view === "dailyReportAction") {
+    if (actual.id !== expected.docId || actual.command !== expected.command) {
+      throw new NomenclatureError(400, "invalid_personnel", "Ответ 1С не соответствует запрошенному действию с ежедневным отчётом.");
+    }
+    return;
+  }
   if (expected.view === "moneyJournal" && actual.view === "moneyJournal") {
     if (actual.offset !== expected.offset || actual.sortDir !== expected.sortDir) {
       throw new NomenclatureError(400, "invalid_personnel", "Ответ 1С по журналу «Банк и касса» не соответствует запросу.");
@@ -1513,12 +2070,21 @@ export function validatePersonnelResponse(expected: PersonnelRequest, actual: Pe
     || actual.view === "moneyJournal"
     || actual.view === "moneyStatement"
     || actual.view === "moneyDocumentAction"
+    || actual.view === "dailyReportsLookups"
+    || actual.view === "dailyReportsList"
+    || actual.view === "dailyReportGet"
+    || actual.view === "dailyReportSave"
+    || actual.view === "dailyReportAction"
     || actual.view === "salaryPayoutContext"
     || actual.view === "salaryPayoutHistory"
     || actual.view === "createSalaryPayout"
     || expected.view === "moneyJournal"
     || expected.view === "moneyStatement"
     || expected.view === "moneyDocumentAction"
+    || expected.view === "dailyReportsList"
+    || expected.view === "dailyReportGet"
+    || expected.view === "dailyReportSave"
+    || expected.view === "dailyReportAction"
     || expected.view === "salaryPayoutContext"
     || expected.view === "salaryPayoutHistory"
     || expected.view === "createSalaryPayout"

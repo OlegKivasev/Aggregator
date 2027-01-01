@@ -1,5 +1,5 @@
 import { setupUserListOrder } from "./user-list-order.js";
-import { setupUserPositions } from "./user-positions-ui.js?v=positions-sections-9";
+import { setupUserPositions } from "./user-positions-ui.js?v=positions-sections-10";
 import { reportClientDeviceHintOnce, setupDeviceAccessUi } from "./device-access-ui.js?v=device-gate-2";
 import { getPricingAccess } from "./pricing-access.js";
 
@@ -297,7 +297,8 @@ const applyAccess = (user, options = {}) => {
   const canCustomers = user?.isAdmin || user?.permissions?.includes("customers");
   const canMoney = user?.isAdmin || user?.permissions?.includes("money");
   const canPersonnel = user?.isAdmin || user?.permissions?.includes("personnel");
-  const singleForm = !user?.isAdmin && user?.permissions?.length === 1;
+  const canDailyReports = Boolean(user?.isAdmin || user?.dailyReportsSettings?.canView === true);
+  const singleForm = !user?.isAdmin && (user?.permissions?.length ?? 0) + (canDailyReports && !canPersonnel ? 1 : 0) === 1;
   const functionTabs = document.querySelector(".function-tabs");
   if (functionTabs) functionTabs.hidden = singleForm;
   document.querySelector(".function-layout")?.classList.toggle("function-layout--single", singleForm);
@@ -315,6 +316,7 @@ const applyAccess = (user, options = {}) => {
   const moneyTab = document.querySelector("#money-function-tab");
   const personnelTab = document.querySelector("#personnel-function-tab");
   const employeesTab = document.querySelector("#employees-function-tab");
+  const dailyReportsTab = document.querySelector("#daily-reports-function-tab");
   const salaryTab = document.querySelector("#salary-function-tab");
   const markupSection = document.querySelector("#markup-function");
   const applicabilitySection = document.querySelector("#applicability-function");
@@ -328,6 +330,7 @@ const applyAccess = (user, options = {}) => {
   const moneySection = document.querySelector("#money-function");
   const personnelSection = document.querySelector("#personnel-function");
   const employeesSection = document.querySelector("#employees-function");
+  const dailyReportsSection = document.querySelector("#daily-reports-function");
   const salarySection = document.querySelector("#salary-function");
   if (markupTab) markupTab.hidden = !canMarkup;
   if (applicabilityTab) applicabilityTab.hidden = !canApplicability;
@@ -355,7 +358,11 @@ const applyAccess = (user, options = {}) => {
   if (moneyTab) moneyTab.hidden = !canMoney;
   if (personnelTab) personnelTab.hidden = !canPersonnel;
   if (employeesTab) employeesTab.hidden = true;
+  if (dailyReportsTab) dailyReportsTab.hidden = !(canDailyReports && !canPersonnel);
   if (salaryTab) salaryTab.hidden = true;
+  document.querySelectorAll('[data-company-tab="daily-reports"]').forEach((btn) => {
+    btn.hidden = !canDailyReports;
+  });
   if (markupSection) markupSection.hidden = !canMarkup;
   if (applicabilitySection) applicabilitySection.hidden = !canApplicability;
   if (repairsSection) repairsSection.hidden = !canRepairs;
@@ -374,6 +381,7 @@ const applyAccess = (user, options = {}) => {
   if (moneySection) moneySection.hidden = !canMoney;
   if (personnelSection) personnelSection.hidden = !canPersonnel;
   if (employeesSection && !canPersonnel) employeesSection.hidden = true;
+  if (dailyReportsSection && !canDailyReports) dailyReportsSection.hidden = true;
   if (salarySection && !canPersonnel) salarySection.hidden = true;
   document.querySelectorAll("[data-admin-only]").forEach((element) => { element.hidden = !user?.isAdmin; });
   const pricingAccess = getPricingAccess(user);

@@ -52,6 +52,7 @@ export function setupUserPositions(messageFor) {
   const pricingBadge = form.querySelector("#user-position-badge-pricing");
   const repairsBadge = form.querySelector("#user-position-badge-repairs");
   const moneyBadge = form.querySelector("#user-position-badge-money");
+  const dailyReportsBadge = form.querySelector("#user-position-badge-daily-reports");
   const repairsCustomBadge = form.querySelector("#user-position-repairs-custom");
   const repairsPresetButtons = [...form.querySelectorAll("[data-repairs-preset]")];
   const pricingCustomBadge = form.querySelector("#user-position-pricing-custom");
@@ -68,6 +69,11 @@ export function setupUserPositions(messageFor) {
   const pricingCanUseGarage = form.elements.namedItem("pricingCanUseGarage");
   const moneyCanUnpost = form.elements.namedItem("moneyCanUnpost");
   const moneyCanDeletionMark = form.elements.namedItem("moneyCanDeletionMark");
+  const dailyReportsCanView = form.elements.namedItem("dailyReportsCanView");
+  const dailyReportsCanCreateEdit = form.elements.namedItem("dailyReportsCanCreateEdit");
+  const dailyReportsCanUnpost = form.elements.namedItem("dailyReportsCanUnpost");
+  const dailyReportsCanDeletionMark = form.elements.namedItem("dailyReportsCanDeletionMark");
+  const dailyReportsSubToggles = [...form.querySelectorAll("[data-dr-sub-toggle]")];
 
   const hideArticle = form.elements.namedItem("hideArticle");
   const hideBrand = form.elements.namedItem("hideBrand");
@@ -281,6 +287,70 @@ export function setupUserPositions(messageFor) {
         : m.canDeletionMark
           ? "Удаление"
           : "Просмотр";
+  }
+
+  function normalizeDailyReportsSettings(raw) {
+    const canView = raw?.canView === true;
+    return {
+      canView,
+      canCreateEdit: canView && raw?.canCreateEdit === true,
+      canUnpost: canView && raw?.canUnpost === true,
+      canDeletionMark: canView && raw?.canDeletionMark === true,
+    };
+  }
+
+  function applyDailyReportsForm(raw) {
+    const d = normalizeDailyReportsSettings(raw);
+    if (dailyReportsCanView) dailyReportsCanView.checked = d.canView;
+    if (dailyReportsCanCreateEdit) dailyReportsCanCreateEdit.checked = d.canCreateEdit;
+    if (dailyReportsCanUnpost) dailyReportsCanUnpost.checked = d.canUnpost;
+    if (dailyReportsCanDeletionMark) dailyReportsCanDeletionMark.checked = d.canDeletionMark;
+    syncDailyReportsControls();
+  }
+
+  function readDailyReportsForm() {
+    const canView = Boolean(dailyReportsCanView?.checked);
+    return {
+      canView,
+      canCreateEdit: canView && Boolean(dailyReportsCanCreateEdit?.checked),
+      canUnpost: canView && Boolean(dailyReportsCanUnpost?.checked),
+      canDeletionMark: canView && Boolean(dailyReportsCanDeletionMark?.checked),
+    };
+  }
+
+  function formatDailyReportsSummary(raw) {
+    const d = normalizeDailyReportsSettings(raw);
+    if (!d.canView) return "Скрыто";
+    if (d.canCreateEdit && d.canUnpost && d.canDeletionMark) return "Полный доступ";
+    const parts = [];
+    if (d.canCreateEdit) parts.push("создание/изменение");
+    if (d.canUnpost) parts.push("отмена проведения");
+    if (d.canDeletionMark) parts.push("удаление");
+    return parts.length ? parts.join(", ") : "Только просмотр";
+  }
+
+  function syncDailyReportsControls() {
+    const canView = Boolean(dailyReportsCanView?.checked);
+    for (const input of [dailyReportsCanCreateEdit, dailyReportsCanUnpost, dailyReportsCanDeletionMark]) {
+      if (!input) continue;
+      if (!canView) input.checked = false;
+      input.disabled = !canView || saving;
+    }
+    for (const row of dailyReportsSubToggles) {
+      row.classList.toggle("is-disabled", !canView);
+    }
+    if (dailyReportsBadge) {
+      const d = readDailyReportsForm();
+      dailyReportsBadge.textContent = !d.canView
+        ? "Скрыто"
+        : d.canCreateEdit && d.canUnpost && d.canDeletionMark
+          ? "Полный"
+          : d.canCreateEdit
+            ? "Запись"
+            : (d.canUnpost || d.canDeletionMark)
+              ? "Действия"
+              : "Просмотр";
+    }
   }
 
   function applyPricingForm(settings) {
@@ -626,13 +696,13 @@ export function setupUserPositions(messageFor) {
 
   function getPositionSectionScope(positionId) {
     if (!positionId) {
-      return { assignedCount: 0, restricted: false, visibleSections: new Set(["pricing", "repairs", "money"]) };
+      return { assignedCount: 0, restricted: false, visibleSections: new Set(["pricing", "repairs", "money", "dailyReports"]) };
     }
     const assigned = users.filter((u) => !u.isAdmin && u.positionId === positionId);
     if (!assigned.length) {
-      return { assignedCount: 0, restricted: false, visibleSections: new Set(["pricing", "repairs", "money"]) };
+      return { assignedCount: 0, restricted: false, visibleSections: new Set(["pricing", "repairs", "money", "dailyReports"]) };
     }
-    const visibleSections = new Set();
+    const visibleSections = new Set(["dailyReports"]);
     if (assigned.some((u) => Array.isArray(u.permissions) && u.permissions.includes("markup"))) {
       visibleSections.add("pricing");
     }
@@ -719,6 +789,7 @@ export function setupUserPositions(messageFor) {
     name.value = item?.name ?? "";
     applyPricingForm(item?.pricingSettings ?? DEFAULT_PRICING_SETTINGS);
     applyMoneyForm(item?.moneySettings);
+    applyDailyReportsForm(item?.dailyReportsSettings);
     hideArticle.checked = item?.hideArticle ?? false;
     hideBrand.checked = item?.hideBrand ?? false;
     showAllOpenRepairs.checked = item?.showAllOpenRepairs ?? false;
@@ -809,6 +880,7 @@ export function setupUserPositions(messageFor) {
       const showMoneyChip = !scope.restricted
         ? Boolean(item.moneySettings?.canUnpost || item.moneySettings?.canDeletionMark)
         : scope.visibleSections.has("money");
+      const showDailyReportsChip = Boolean(item.dailyReportsSettings?.canView);
 
       if (showPricingChip) {
         const pricingNormalized = normalizePricingSettings(item.pricingSettings);
@@ -849,7 +921,14 @@ export function setupUserPositions(messageFor) {
         sections.append(moneyLine);
       }
 
-      if (!showPricingChip && !showRepairsChip && !showMoneyChip) {
+      if (showDailyReportsChip) {
+        const drLine = document.createElement("span");
+        drLine.className = "user-positions-chip user-positions-chip--repairs panel__meta";
+        drLine.textContent = `Ежедневные отчёты: ${formatDailyReportsSummary(item.dailyReportsSettings)}`;
+        sections.append(drLine);
+      }
+
+      if (!showPricingChip && !showRepairsChip && !showMoneyChip && !showDailyReportsChip) {
         const noneLine = document.createElement("span");
         noneLine.className = "user-positions-chip user-positions-chip--repairs panel__meta";
         noneLine.textContent = "У сотрудников не включены «Проценка», «Заказ-наряды» и «Деньги»";
@@ -920,6 +999,7 @@ export function setupUserPositions(messageFor) {
         syncDraftFieldControls();
         syncGoodsColumnsControls();
         syncOrderRestrictionsControls();
+        syncDailyReportsControls();
       }
     }
   }
@@ -1107,6 +1187,10 @@ export function setupUserPositions(messageFor) {
     input?.addEventListener("change", syncMoneyBadge);
   }
 
+  for (const input of [dailyReportsCanView, dailyReportsCanCreateEdit, dailyReportsCanUnpost, dailyReportsCanDeletionMark]) {
+    input?.addEventListener("change", syncDailyReportsControls);
+  }
+
   for (const { input } of goodsColumnInputs) {
     input?.addEventListener("change", () => {
       syncGoodsColumnsControls();
@@ -1173,6 +1257,7 @@ export function setupUserPositions(messageFor) {
       },
       pricingSettings: readPricingForm(),
       moneySettings: readMoneyForm(),
+      dailyReportsSettings: readDailyReportsForm(),
     });
   });
 

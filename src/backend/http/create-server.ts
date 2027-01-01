@@ -59,6 +59,7 @@ import { serveNomenclature } from "./nomenclature.ts";
 import { serveSupplierOrders } from "./supplier-orders.ts";
 import { servePersonnel } from "./personnel.ts";
 import { serveMoney } from "./money.ts";
+import { serveDailyReports } from "./daily-reports.ts";
 import { serveSalesCertificates } from "./sales-certificates.ts";
 import { serveBatteries } from "./batteries.ts";
 import { autoCloseRmkShiftOnLogout, closeRmkShiftOnManualLogout, serveSalesRmk } from "./sales-rmk.ts";
@@ -197,6 +198,7 @@ function requiredPermission(url: URL, method = "GET"): UserPermission | "admin" 
   if (pathname.startsWith("/api/nomenclature/")) return "nomenclature";
   if (pathname.startsWith("/api/purchasing/")) return "purchasing";
   if (pathname.startsWith("/api/personnel/")) return "personnel";
+  if (pathname.startsWith("/api/daily-reports/")) return null;
   if (pathname.startsWith("/api/money/")) return "money";
   if (pathname === "/api/inventory/documents") return "admin";
   if (pathname.startsWith("/api/sales/")) return "sales";
@@ -565,6 +567,17 @@ export function createAggregatorServer({
         },
         () => reportError({ operation: "money", category: "internal" }),
         auth?.enabled ? () => readCurrentUser?.() ?? authenticatedUser ?? null : undefined);
+      return;
+    }
+    if (url.pathname.startsWith("/api/daily-reports/")) {
+      await serveDailyReports(
+        request,
+        response,
+        url,
+        nomenclature,
+        () => reportError({ operation: "daily-reports", category: "internal" }),
+        auth?.enabled ? () => readCurrentUser?.() ?? authenticatedUser ?? null : undefined,
+      );
       return;
     }
     if (url.pathname === "/api/sales/rmk") {

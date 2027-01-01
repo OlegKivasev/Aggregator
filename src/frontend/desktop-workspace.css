@@ -1066,6 +1066,7 @@ html:not(.desktop-workspace) .repairs-pc-filters-toggle {
   html.desktop-workspace #repairs-function,
   html.desktop-workspace #sales-function,
   html.desktop-workspace #employees-function,
+  html.desktop-workspace #daily-reports-function,
   html.desktop-workspace #salary-function,
   html.desktop-workspace #personnel-function,
   html.desktop-workspace #cart-function,
@@ -1091,6 +1092,7 @@ html:not(.desktop-workspace) .repairs-pc-filters-toggle {
   html.desktop-workspace #supplier-orders-title,
   html.desktop-workspace #sales-title,
   html.desktop-workspace #employees-title,
+  html.desktop-workspace #daily-reports-title,
   html.desktop-workspace #salary-title,
   html.desktop-workspace #personnel-title,
   html.desktop-workspace dialog.product-card.product-card--workspace-tab #product-card-title,
@@ -1117,7 +1119,8 @@ html:not(.desktop-workspace) .repairs-pc-filters-toggle {
     padding: 10px 16px 14px;
   }
 
-  html.desktop-workspace #employees-function {
+  html.desktop-workspace #employees-function,
+  html.desktop-workspace #daily-reports-function {
     padding: 0;
   }
 

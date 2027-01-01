@@ -47,7 +47,9 @@ const stockRequestTtl = (options?: StockOptions | null): number =>
       || options?.orderEdit?.action === "saveDrafts"
       || options?.orderEdit?.action === "createWork"
       || options?.personnel?.view === "createSalaryPayout"
-      || options?.personnel?.view === "moneyDocumentAction" ? splitProductTtl
+      || options?.personnel?.view === "moneyDocumentAction"
+      || options?.personnel?.view === "dailyReportSave"
+      || options?.personnel?.view === "dailyReportAction" ? splitProductTtl
     : ttl;
 
 export function stockRequiredVersion(query: string, sort: StockSort, options?: StockOptions | null): number {
@@ -69,6 +71,11 @@ export function stockRequiredVersion(query: string, sort: StockSort, options?: S
       || options.productEdit.description !== undefined
       || options.productEdit.noFractionalQuantity !== undefined
       || options.productEdit.invalid !== undefined);
+  if (options?.personnel && (options.personnel.view === "dailyReportsLookups"
+    || options.personnel.view === "dailyReportsList"
+    || options.personnel.view === "dailyReportGet"
+    || options.personnel.view === "dailyReportSave"
+    || options.personnel.view === "dailyReportAction")) return 55;
   if (options?.personnel && options.personnel.view === "moneyDocumentAction") return 54;
   if (options?.personnel && (options.personnel.view === "moneyLookups"
     || options.personnel.view === "moneyJournal"
