@@ -484,6 +484,43 @@ test("Money -> Bank and Cash UI: 1C journal, live statement cache, filters, coll
     await page.keyboard.press("ArrowDown");
     await assert.doesNotReject(() => page.locator(`#money-journal-rows tr[data-doc-id="${doc2Id}"].is-selected`).waitFor());
 
+    // Multi-row UI Kit selection: Shift+Click selects range without native blue text selection
+    await page.locator(`#money-journal-rows tr[data-doc-id="${doc1Id}"]`).click();
+    await page.locator(`#money-journal-rows tr[data-doc-id="${doc4Id}"]`).click({ modifiers: ["Shift"] });
+    const shiftSel = await page.evaluate(() => ({
+      selectedCount: document.querySelectorAll("#money-journal-rows tr.is-selected").length,
+      browserText: window.getSelection()?.toString() || "",
+    }));
+    assert.equal(shiftSel.selectedCount, 4, "Shift+Click should select 4 contiguous rows");
+    assert.equal(shiftSel.browserText, "", "Shift+Click must not produce native browser text selection");
+    await page.screenshot({ path: join(screenshotDir, "money-shift-select.png"), fullPage: false });
+
+    // Ctrl+Click toggles one row out of selection
+    await page.locator(`#money-journal-rows tr[data-doc-id="${doc2Id}"]`).click({ modifiers: ["Control"] });
+    assert.equal(await page.locator("#money-journal-rows tr.is-selected").count(), 3);
+
+    // Ctrl+A selects all 6 rows without native text selection
+    await page.keyboard.press("Control+a");
+    const allSel = await page.evaluate(() => ({
+      selectedCount: document.querySelectorAll("#money-journal-rows tr.is-selected").length,
+      browserText: window.getSelection()?.toString() || "",
+    }));
+    assert.equal(allSel.selectedCount, 6, "Ctrl+A should select all rows");
+    assert.equal(allSel.browserText, "", "Ctrl+A must not produce native browser text selection");
+
+    // Escape collapses multi-selection back to 1 row, Shift+ArrowDown extends selection
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator("#money-journal-rows tr.is-selected").count(), 1);
+    await page.locator(`#money-journal-rows tr[data-doc-id="${doc1Id}"]`).click();
+    await page.keyboard.press("Shift+ArrowDown");
+    assert.equal(await page.locator("#money-journal-rows tr.is-selected").count(), 2);
+
+    // Right-click on selected range preserves 2 selected rows and shows "(2)" batch count
+    await page.locator(`#money-journal-rows tr[data-doc-id="${doc2Id}"]`).click({ button: "right" });
+    await page.locator('.dg-ctx-menu button[data-money-action="unpost"]', { hasText: "(2)" }).waitFor({ state: "visible" });
+    await page.keyboard.press("Escape");
+    await page.locator(`#money-journal-rows tr[data-doc-id="${doc1Id}"]`).click();
+
     // Sort toggle: click Дата header -> asc (oldest doc6 first)
     await page.click("#money-sort-date");
     await page.locator("#money-sort-date .mny-sort-arrow", { hasText: "↑" }).waitFor();

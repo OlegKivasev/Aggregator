@@ -1,6 +1,8 @@
 import {
   ICONS,
+  applyPcRowSelectionClick,
   attachPcListKeyboardNav,
+  attachPcRowSelectionGuard,
   createContextMenu,
   createListNavCluster,
   createMoreMenuButton,
@@ -14,7 +16,9 @@ import {
   monthStartDay,
   node,
   postedStatusIcon,
+  showDocPostingOverlay,
   svgIcon,
+  syncTableEmptyState,
 } from "./onec-ui-kit.js?v=dg-kit-29";
 
 const LOOKUPS_ENDPOINT = "/api/money/lookups";
@@ -157,6 +161,8 @@ export function bootstrapMoney(section) {
   let items = [];
   let hasMore = false;
   let nextOffset = 0;
+  const selectedIds = new Set();
+  let anchorId = null;
   let selectedId = null;
   let loadingJournal = false;
   let loadingMore = false;
@@ -232,28 +238,42 @@ export function bootstrapMoney(section) {
   const ctxMenu = createContextMenu();
   document.body.append(ctxMenu.el);
 
-  function buildDocumentActionMenuItems(item) {
+  function getSelectedItems() {
+    if (selectedIds.size > 0) {
+      const list = items.filter((row) => selectedIds.has(row.id));
+      if (list.length) return list;
+    }
+    const single = items.find((row) => row.id === selectedId);
+    return single ? [single] : [];
+  }
+
+  function buildDocumentActionMenuItems(targetItems) {
     const access = getMoneyActionAccess();
     const list = [];
-    if (!item || (!access.canUnpost && !access.canDeletionMark)) return list;
+    const targets = Array.isArray(targetItems) ? targetItems.filter(Boolean) : (targetItems ? [targetItems] : []);
+    if (!targets.length || (!access.canUnpost && !access.canDeletionMark)) return list;
+    const count = targets.length;
     if (access.canUnpost) {
+      const unpostTargets = targets.filter((item) => item.posted && !item.deletionMark);
       list.push({
-        label: "Отменить проведение",
+        label: count > 1 ? `Отменить проведение (${unpostTargets.length})` : "Отменить проведение",
         icon: ICONS.close,
-        disabled: actionBusy || !item.posted || item.deletionMark,
+        disabled: actionBusy || unpostTargets.length === 0,
         dataAttr: { moneyAction: "unpost" },
-        onClick: () => { void runDocumentAction(item, "unpost"); },
+        onClick: () => { void runDocumentActions(unpostTargets, "unpost"); },
       });
     }
     if (access.canDeletionMark) {
+      const allDeleted = targets.every((item) => item.deletionMark);
+      const baseLabel = allDeleted ? "Снять пометку удаления" : "Пометить на удаление";
       list.push({
-        label: item.deletionMark ? "Снять пометку удаления" : "Пометить на удаление",
+        label: count > 1 ? `${baseLabel} (${count})` : baseLabel,
         icon: ICONS.trash,
         kbd: "Del",
-        danger: !item.deletionMark,
+        danger: !allDeleted,
         disabled: actionBusy,
         dataAttr: { moneyAction: "toggleDeletionMark" },
-        onClick: () => { void runDocumentAction(item, "toggleDeletionMark"); },
+        onClick: () => { void runDocumentActions(targets, "toggleDeletionMark"); },
       });
     }
     return list;
@@ -266,8 +286,7 @@ export function bootstrapMoney(section) {
       void loadJournal({ reset: true, forceStatement: true });
     },
     items: () => {
-      const selected = items.find((row) => row.id === selectedId) || null;
-      const docActions = buildDocumentActionMenuItems(selected);
+      const docActions = buildDocumentActionMenuItems(getSelectedItems());
       const menu = [];
       if (docActions.length) {
         menu.push(...docActions, { divider: true });
@@ -349,6 +368,7 @@ export function bootstrapMoney(section) {
 
   const tbody = node("tbody");
   tbody.id = "money-journal-rows";
+  attachPcRowSelectionGuard(tbody);
   table.append(thead, tbody);
   scrollWrap.append(table);
 
@@ -1093,36 +1113,72 @@ export function bootstrapMoney(section) {
     }
   }
 
-  function selectRowById(id, { scrollIntoView = false, immediateStatement = false } = {}) {
-    if (!id) return;
-    const item = items.find((row) => row.id === id);
-    if (!item) return;
-    const changed = selectedId !== id;
-    selectedId = id;
+  function syncSelectionUi({ scrollActiveIntoView = false } = {}) {
     for (const tr of tbody.querySelectorAll("tr[data-doc-id]")) {
-      const isSel = tr.dataset.docId === id;
+      const docId = tr.dataset.docId;
+      const isSel = selectedIds.has(docId);
       tr.classList.toggle("is-selected", isSel);
       tr.setAttribute("aria-selected", String(isSel));
-      if (isSel && scrollIntoView) {
+      if (scrollActiveIntoView && docId === selectedId) {
         tr.scrollIntoView({ block: "nearest" });
       }
     }
-    if (changed || !activeStatement) {
+  }
+
+  function selectRowById(id, { scrollIntoView = false, immediateStatement = false, keepMulti = false } = {}) {
+    if (!id) return;
+    const item = items.find((row) => row.id === id);
+    if (!item) return;
+    const changedActive = selectedId !== id;
+    if (!keepMulti) {
+      selectedIds.clear();
+      selectedIds.add(id);
+      anchorId = id;
+    } else if (!selectedIds.has(id)) {
+      selectedIds.add(id);
+    }
+    selectedId = id;
+    syncSelectionUi({ scrollActiveIntoView: scrollIntoView });
+    if (changedActive || !activeStatement) {
       scheduleStatementForItem(item, { immediate: immediateStatement });
     }
   }
 
-  function moveSelection(dir) {
+  function moveSelection(dir, event = null) {
     if (!items.length) return;
+    window.getSelection?.()?.removeAllRanges?.();
     let idx = items.findIndex((row) => row.id === selectedId);
     if (dir === "top") idx = 0;
     else if (dir === "end") idx = items.length - 1;
     else if (dir === "up") idx = idx <= 0 ? 0 : idx - 1;
     else if (dir === "down") idx = idx < 0 ? 0 : Math.min(items.length - 1, idx + 1);
     const target = items[idx];
-    if (target) {
-      selectRowById(target.id, { scrollIntoView: true });
+    if (!target) return;
+
+    if (event?.shiftKey) {
+      window.getSelection?.()?.removeAllRanges?.();
+      const orderedKeys = items.map((r) => r.id);
+      const baseAnchor = anchorId && orderedKeys.includes(anchorId) ? anchorId : (selectedId || target.id);
+      anchorId = baseAnchor;
+      const a = orderedKeys.indexOf(baseAnchor);
+      const b = orderedKeys.indexOf(target.id);
+      selectedIds.clear();
+      if (a >= 0 && b >= 0) {
+        const [lo, hi] = a <= b ? [a, b] : [b, a];
+        for (let i = lo; i <= hi; i += 1) selectedIds.add(orderedKeys[i]);
+      } else {
+        selectedIds.add(target.id);
+      }
+      const changedActive = selectedId !== target.id;
+      selectedId = target.id;
+      syncSelectionUi({ scrollActiveIntoView: true });
+      if (changedActive || !activeStatement) {
+        scheduleStatementForItem(target);
+      }
+      return;
     }
+
+    selectRowById(target.id, { scrollIntoView: true });
   }
 
   function renderJournalRows() {
@@ -1130,23 +1186,21 @@ export function bootstrapMoney(section) {
     const todayIso = localDay(0);
 
     if (!items.length) {
-      const emptyTr = node("tr", undefined, "mny-empty-row");
-      const emptyTd = node(
-        "td",
-        loadingJournal
+      syncTableEmptyState(scrollWrap, {
+        visible: true,
+        text: loadingJournal
           ? "Загрузка документов из 1С…"
           : (countActiveFilters() > 0 || state.search
               ? "По заданным условиям документы не найдены."
               : "Документов по банку и кассе пока нет."),
-      );
-      emptyTd.colSpan = 5;
-      emptyTr.append(emptyTd);
-      tbody.append(emptyTr);
+      });
       countEl.textContent = loadingJournal ? "Загрузка…" : "Документов: 0";
       loadMoreBtn.hidden = true;
       navCluster.setDisabled(true);
       return;
     }
+
+    syncTableEmptyState(scrollWrap, { visible: false });
 
     const frag = document.createDocumentFragment();
     for (const item of items) {
@@ -1154,7 +1208,8 @@ export function bootstrapMoney(section) {
       tr.dataset.docId = item.id;
       tr.dataset.docType = item.docType;
       tr.dataset.direction = item.direction;
-      if (item.id === selectedId) {
+      const isSelected = selectedIds.has(item.id);
+      if (isSelected) {
         tr.classList.add("is-selected");
         tr.setAttribute("aria-selected", "true");
       } else {
@@ -1212,14 +1267,35 @@ export function bootstrapMoney(section) {
         tdAcc.append(accText);
       }
 
-      // Read-only selection on click (double click intentionally does not open document)
-      tr.addEventListener("click", () => {
-        selectRowById(item.id);
+      // Unified 1C UI Kit row click selection (Click / Ctrl+Click / Shift+Click, preserves targeted text selection)
+      tr.addEventListener("click", (event) => {
+        const res = applyPcRowSelectionClick(event, {
+          key: item.id,
+          orderedKeys: items.map((row) => row.id),
+          selectedSet: selectedIds,
+          anchorKey: anchorId ?? selectedId,
+        });
+        if (res.textSelected) return;
+        anchorId = res.anchorKey;
+        const prevActive = selectedId;
+        selectedId = selectedIds.has(item.id)
+          ? item.id
+          : (selectedIds.size > 0 ? [...selectedIds][selectedIds.size - 1] : null);
+        syncSelectionUi();
+        const activeItem = items.find((row) => row.id === selectedId) || null;
+        if (activeItem && (selectedId !== prevActive || !activeStatement)) {
+          scheduleStatementForItem(activeItem);
+        }
       });
 
       tr.addEventListener("contextmenu", (event) => {
-        selectRowById(item.id);
-        const menuItems = buildDocumentActionMenuItems(item);
+        if (!selectedIds.has(item.id)) {
+          selectRowById(item.id);
+        } else {
+          selectedId = item.id;
+          syncSelectionUi();
+        }
+        const menuItems = buildDocumentActionMenuItems(getSelectedItems());
         if (!menuItems.length) return;
         event.preventDefault();
         ctxMenu.open(event, menuItems);
@@ -1332,6 +1408,9 @@ export function bootstrapMoney(section) {
       if (reset) {
         const keepSelected = selectedId && items.some((row) => row.id === selectedId);
         selectedId = keepSelected ? selectedId : (items[0]?.id || null);
+        selectedIds.clear();
+        if (selectedId) selectedIds.add(selectedId);
+        anchorId = selectedId;
       }
 
       loadingJournal = false;
@@ -1371,34 +1450,47 @@ export function bootstrapMoney(section) {
     }
   }
 
-  async function runDocumentAction(item, command) {
-    if (!item || actionBusy) return;
+  async function runDocumentActions(rawTargets, command) {
     const access = getMoneyActionAccess();
     if (command === "unpost" && !access.canUnpost) return;
     if (command === "toggleDeletionMark" && !access.canDeletionMark) return;
-    if (command === "unpost" && (!item.posted || item.deletionMark)) return;
+    if (actionBusy) return;
 
-    const docLabel = `${moneyDocTypeLabel(item.docType)}${item.number ? ` № ${item.number}` : ""} от ${formatShortDate(item.date)}`;
-    const sumLabel = `${formatSignedJournalAmount(item)} ₽`;
-    const details = [
-      docLabel,
-      item.counterpartyName ? `Контрагент / получатель: ${item.counterpartyName}` : "",
-      `Сумма: ${sumLabel}`,
-    ].filter(Boolean).join("\n");
+    const list = (Array.isArray(rawTargets) ? rawTargets : [rawTargets]).filter(Boolean);
+    const targets = command === "unpost"
+      ? list.filter((item) => item.posted && !item.deletionMark)
+      : list;
+    if (!targets.length) return;
 
     const isUnpost = command === "unpost";
-    const willMarkDeleted = command === "toggleDeletionMark" && !item.deletionMark;
+    const allDeleted = targets.every((item) => item.deletionMark);
+    const willMarkDeleted = command === "toggleDeletionMark" && !allDeleted;
+
+    let details;
+    if (targets.length === 1) {
+      const item = targets[0];
+      const docLabel = `${moneyDocTypeLabel(item.docType)}${item.number ? ` № ${item.number}` : ""} от ${formatShortDate(item.date)}`;
+      const sumLabel = `${formatSignedJournalAmount(item)} ₽`;
+      details = [
+        docLabel,
+        item.counterpartyName ? `Контрагент / получатель: ${item.counterpartyName}` : "",
+        `Сумма: ${sumLabel}`,
+      ].filter(Boolean).join("\n");
+    } else {
+      details = `Выбрано документов: ${targets.length}`;
+    }
+
     const confirmed = await dgConfirmDialog({
       title: isUnpost
-        ? "Отменить проведение документа?"
+        ? (targets.length > 1 ? `Отменить проведение (${targets.length})?` : "Отменить проведение документа?")
         : willMarkDeleted
-          ? "Пометить документ на удаление?"
-          : "Снять пометку на удаление?",
+          ? (targets.length > 1 ? `Пометить на удаление (${targets.length})?` : "Пометить документ на удаление?")
+          : (targets.length > 1 ? `Снять пометку на удаление (${targets.length})?` : "Снять пометку на удаление?"),
       text: isUnpost
-        ? `${details}\n\nДвижения документа по кассе/счёту будут отменены.`
+        ? `${details}\n\nДвижения по кассе/счёту будут отменены.`
         : willMarkDeleted
-          ? `${details}\n\nЕсли документ проведён, его проведение в 1С также будет отменено.`
-          : `${details}\n\nПометка на удаление будет снята (документ останется непроведённым).`,
+          ? `${details}\n\nЕсли документы проведены, их проведение в 1С также будет отменено.`
+          : `${details}\n\nПометка на удаление будет снята (документы останутся непроведёнными).`,
       confirmLabel: isUnpost
         ? "Отменить проведение"
         : willMarkDeleted
@@ -1410,77 +1502,126 @@ export function bootstrapMoney(section) {
 
     actionBusy = true;
     setFeedback("");
+    const overlay = showDocPostingOverlay(shell, {
+      title: isUnpost
+        ? "Отмена проведения"
+        : willMarkDeleted
+          ? "Пометка на удаление"
+          : "Снятие пометки удаления",
+      subtitle: targets.length > 1 ? `Обработка 1 из ${targets.length}…` : "Синхронизация с 1С…",
+    });
+
+    const errors = [];
+    let earliestDocDay = "";
+    let lastUpdatedStatementForActive = null;
+
     try {
-      const response = await fetch(ACTION_ENDPOINT, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          docId: item.id,
-          docType: item.docType,
-          command,
-        }),
-      });
-      if (!response.ok) {
-        const err = await response.json().catch(() => null);
-        throw new Error(err?.message || "Не удалось выполнить действие с документом.");
-      }
-      const payload = await response.json();
-      item.posted = Boolean(payload?.posted);
-      item.deletionMark = Boolean(payload?.deletionMark);
+      for (let i = 0; i < targets.length; i += 1) {
+        const item = targets[i];
+        if (targets.length > 1) {
+          overlay.update({ subtitle: `Обработка ${i + 1} из ${targets.length}…` });
+        }
+        try {
+          const response = await fetch(ACTION_ENDPOINT, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              docId: item.id,
+              docType: item.docType,
+              command,
+            }),
+          });
+          if (!response.ok) {
+            const err = await response.json().catch(() => null);
+            throw new Error(err?.message || "Не удалось выполнить действие с документом.");
+          }
+          const payload = await response.json();
+          item.posted = Boolean(payload?.posted);
+          item.deletionMark = Boolean(payload?.deletionMark);
 
-      // Invalidate cached statements on and after document date (opening/closing balances shift)
-      const docDay = String(item.date || "").slice(0, 10);
-      for (const cacheKey of [...statementCache.keys()]) {
-        const [cachedDay] = cacheKey.split("|");
-        if (!docDay || cachedDay >= docDay) {
-          statementCache.delete(cacheKey);
+          const docDay = String(item.date || "").slice(0, 10);
+          if (docDay && (!earliestDocDay || docDay < earliestDocDay)) {
+            earliestDocDay = docDay;
+          }
+
+          if (payload?.updatedStatement && payload.updatedStatement.accountId) {
+            const st = {
+              date: payload.updatedStatement.date,
+              accountId: payload.updatedStatement.accountId,
+              accountName: payload.updatedStatement.accountName || item.accountName || "",
+              accountKind: payload.updatedStatement.accountKind || item.accountKind || "cash",
+              openingBalance: Number(payload.updatedStatement.openingBalance) || 0,
+              income: Number(payload.updatedStatement.income) || 0,
+              expense: Number(payload.updatedStatement.expense) || 0,
+              closingBalance: Number(payload.updatedStatement.closingBalance) || 0,
+            };
+            if (selectedId === item.id) {
+              lastUpdatedStatementForActive = st;
+            }
+          }
+        } catch (err) {
+          const label = item.number ? `№ ${item.number}` : formatShortDate(item.date);
+          errors.push(`${label}: ${err instanceof Error ? err.message : "Ошибка 1С"}`);
         }
       }
 
-      if (payload?.updatedStatement && payload.updatedStatement.accountId) {
-        const st = {
-          date: payload.updatedStatement.date,
-          accountId: payload.updatedStatement.accountId,
-          accountName: payload.updatedStatement.accountName || item.accountName || "",
-          accountKind: payload.updatedStatement.accountKind || item.accountKind || "cash",
-          openingBalance: Number(payload.updatedStatement.openingBalance) || 0,
-          income: Number(payload.updatedStatement.income) || 0,
-          expense: Number(payload.updatedStatement.expense) || 0,
-          closingBalance: Number(payload.updatedStatement.closingBalance) || 0,
-        };
-        const stKey = statementKeyFor(st.date, st.accountId, st.accountKind);
-        statementCache.set(stKey, st);
-        if (selectedId === item.id) {
-          activeStatementKey = stKey;
-          activeStatement = st;
-          statementLoading = false;
-          statementError = "";
-          renderStatement();
+      if (earliestDocDay) {
+        for (const cacheKey of [...statementCache.keys()]) {
+          const [cachedDay] = cacheKey.split("|");
+          if (!cachedDay || cachedDay >= earliestDocDay) {
+            statementCache.delete(cacheKey);
+          }
         }
-      } else if (selectedId === item.id) {
-        scheduleStatementForItem(item, { immediate: true });
+      }
+
+      const activeItem = items.find((row) => row.id === selectedId) || null;
+      if (lastUpdatedStatementForActive) {
+        const stKey = statementKeyFor(
+          lastUpdatedStatementForActive.date,
+          lastUpdatedStatementForActive.accountId,
+          lastUpdatedStatementForActive.accountKind,
+        );
+        statementCache.set(stKey, lastUpdatedStatementForActive);
+        activeStatementKey = stKey;
+        activeStatement = lastUpdatedStatementForActive;
+        statementLoading = false;
+        statementError = "";
+        renderStatement();
+      } else if (activeItem) {
+        scheduleStatementForItem(activeItem, { immediate: true });
       }
 
       renderJournalRows();
-    } catch (error) {
-      setFeedback(error instanceof Error ? error.message : "Не удалось выполнить действие с документом.");
+      if (errors.length) {
+        setFeedback(errors.join("; "));
+      }
     } finally {
+      overlay.close();
       actionBusy = false;
     }
   }
 
-  // Keyboard navigation: arrows / Home / End (read-only Enter), Del for deletion mark if allowed, Ctrl+F search
+  // Keyboard navigation: arrows / Shift+arrows / Home / End / Ctrl+A / Del / Escape / Ctrl+F
   attachPcListKeyboardNav({
     isActive: () => active && !section.hidden,
-    moveSelection: (dir) => moveSelection(dir),
+    moveSelection: (dir, event) => moveSelection(dir, event),
     openSelected: () => false,
     openOnF2: false,
     onDelete: () => {
       const access = getMoneyActionAccess();
       if (!access.canDeletionMark) return false;
-      const selected = items.find((row) => row.id === selectedId);
-      if (!selected) return false;
-      void runDocumentAction(selected, "toggleDeletionMark");
+      const targets = getSelectedItems();
+      if (!targets.length) return false;
+      void runDocumentActions(targets, "toggleDeletionMark");
+      return true;
+    },
+    onSelectAll: () => {
+      if (!items.length) return false;
+      selectedIds.clear();
+      for (const row of items) selectedIds.add(row.id);
+      anchorId = items[0].id;
+      selectedId = items[items.length - 1].id;
+      syncSelectionUi();
       return true;
     },
   });
@@ -1491,6 +1632,17 @@ export function bootstrapMoney(section) {
       event.preventDefault();
       searchCtrl.input.focus();
       searchCtrl.input.select();
+      return;
+    }
+    if (event.key === "Escape" && selectedIds.size > 1 && !document.querySelector("dialog[open], .dg-ctx-menu:not([hidden])")) {
+      const keep = selectedId && selectedIds.has(selectedId) ? selectedId : [...selectedIds][0];
+      if (keep) {
+        selectedIds.clear();
+        selectedIds.add(keep);
+        anchorId = keep;
+        selectedId = keep;
+        syncSelectionUi();
+      }
     }
   });
 

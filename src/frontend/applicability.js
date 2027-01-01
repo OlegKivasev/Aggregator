@@ -11,7 +11,7 @@ import { bootstrapSupplierOrders } from "./supplier-orders-ui.js?v=partial-impor
 import { bootstrapPersonnel } from "./personnel-ui.js?v=company-1";
 import { bootstrapEmployees } from "./employees-ui.js?v=company-1";
 import { bootstrapSalary } from "./salary-ui.js?v=company-payout-5";
-import { bootstrapMoney } from "./money-ui.js?v=money-2";
+import { bootstrapMoney } from "./money-ui.js?v=money-3";
 import { bootstrapSales } from "./sales-certificates-ui.js?v=certs-2";
 import { bootstrapCustomers } from "./customers-ui.js?v=customers-11";
 import { bootstrapVehicleParts } from "./vehicle-parts-ui.js";
