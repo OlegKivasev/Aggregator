@@ -10,7 +10,7 @@ import { bootstrapNomenclature } from "./nomenclature-ui.js?v=row-sel-2";
 import { bootstrapSupplierOrders } from "./supplier-orders-ui.js?v=partial-import-6";
 import { bootstrapPersonnel } from "./personnel-ui.js?v=company-1";
 import { bootstrapEmployees } from "./employees-ui.js?v=company-1";
-import { bootstrapSalary } from "./salary-ui.js?v=company-payout-3";
+import { bootstrapSalary } from "./salary-ui.js?v=company-payout-4";
 import { bootstrapSales } from "./sales-certificates-ui.js?v=certs-2";
 import { bootstrapCustomers } from "./customers-ui.js?v=customers-11";
 import { bootstrapVehicleParts } from "./vehicle-parts-ui.js";

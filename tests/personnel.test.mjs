@@ -604,6 +604,8 @@ test("salary receipt formatting: amountToWordsRu declensions, month labels, and 
     reason: "Выплата заработной платы",
     comment: "Аванс 8000",
   });
+  assert.match(html, /@page\s*\{[^}]*margin:\s*0;/);
+  assert.match(html, /@media print\s*\{[\s\S]*?padding:\s*10mm 12mm;/);
   assert.match(html, /Экземпляр организации/);
   assert.doesNotMatch(html, /Экземпляр сотрудника/);
   assert.doesNotMatch(html, /Линия отреза/);

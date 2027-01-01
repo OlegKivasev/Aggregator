@@ -265,7 +265,7 @@ export function buildSalaryReceiptHtml(receipt, { includeEmployeeCopy = false } 
   <style>
     @page {
       size: A4 portrait;
-      margin: 10mm 12mm;
+      margin: 0;
     }
     * {
       box-sizing: border-box;
@@ -475,6 +475,20 @@ export function buildSalaryReceiptHtml(receipt, { includeEmployeeCopy = false } 
       content: "";
       flex: 1 1 auto;
       border-top: 0.8pt dashed #555555;
+    }
+    @media print {
+      html, body {
+        margin: 0;
+        padding: 0;
+        background: #ffffff;
+      }
+      .sheet {
+        width: 100%;
+        max-width: none;
+        margin: 0;
+        padding: 10mm 12mm;
+        box-shadow: none;
+      }
     }
     @media screen {
       body {

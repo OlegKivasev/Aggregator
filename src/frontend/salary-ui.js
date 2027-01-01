@@ -7,7 +7,7 @@ import {
   buildReceiptFromPayout,
   formatMonthLabelRu,
   openSalaryReceiptPreview,
-} from "./salary-receipt-print.js?v=company-payout-3";
+} from "./salary-receipt-print.js?v=company-payout-4";
 
 const endpoint = "/api/personnel/salary";
 
