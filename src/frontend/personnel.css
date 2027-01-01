@@ -2037,6 +2037,29 @@
   background: #eef2f6;
 }
 
+.salary-receipt-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid #d5dee8;
+  border-radius: 8px;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+
+.salary-receipt-toggle input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--dg-primary, #15803d);
+}
+
 .salary-view-switch .personnel-segmented__btn[aria-selected="true"] {
   background: var(--p-ink);
   color: #ffffff;

@@ -605,13 +605,41 @@ test("salary receipt formatting: amountToWordsRu declensions, month labels, and 
     comment: "Аванс 8000",
   });
   assert.match(html, /Экземпляр организации/);
-  assert.match(html, /Экземпляр сотрудника/);
+  assert.doesNotMatch(html, /Экземпляр сотрудника/);
+  assert.doesNotMatch(html, /Линия отреза/);
   assert.match(html, /Восемьдесят тысяч рублей 00 копеек/);
   assert.match(html, /личная подпись/);
   assert.match(html, /Получил \(сотрудник\):/);
   assert.match(html, /Переплата \(аванс\), переносимая на следующее начисление/);
   assert.doesNotMatch(html, /<script>alert\(1\)<\/script>/);
   assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+
+  const htmlWithEmployeeCopy = buildSalaryReceiptHtml({
+    documentNumber: "РКО-2",
+    documentDate: "2026-12-25T16:30:00",
+    organizationName: "ООО Автосервис",
+    organizationInn: "6315000001",
+    cashDeskName: "Касса основная",
+    employeeName: "Иванов Алексей",
+    employeePosition: "Автомеханик",
+    periodFrom: "2026-12-01",
+    periodTo: "2026-12-31",
+    periodMonth: "2026-12-01",
+    worksTotal: 10000,
+    salaryAmount: 6000,
+    companyAmount: 4000,
+    previousOverpayment: 0,
+    paidBefore: 0,
+    amount: 6000,
+    availableAfter: 0,
+    overpaymentAfter: 0,
+    issuerName: "Кивасёв Олег Владимирович",
+    reason: "Выплата заработной платы",
+    comment: "",
+  }, { includeEmployeeCopy: true });
+  assert.match(htmlWithEmployeeCopy, /Экземпляр организации/);
+  assert.match(htmlWithEmployeeCopy, /Экземпляр сотрудника/);
+  assert.match(htmlWithEmployeeCopy, /Линия отреза/);
 });
 
 test("personnel HTTP API enforces auth, v26 worker gating, deduplication and Server-Timing", async () => {
@@ -636,8 +664,17 @@ test("personnel HTTP API enforces auth, v26 worker gating, deduplication and Ser
     };
 
     const adminCookie = await login("Администратор");
+    const oneCUserId = randomUUID();
     assert.equal(
-      (await req("/api/users", { method: "POST", ...json({ fio: "Руководитель", password, permissions: ["personnel"] }, { Cookie: adminCookie }) })).status,
+      (await req("/api/users", {
+        method: "POST",
+        ...json({
+          fio: "Руководитель",
+          password,
+          permissions: ["personnel"],
+          oneCUser: { id: oneCUserId, name: "Кивасёв Олег Владимирович" },
+        }, { Cookie: adminCookie }),
+      })).status,
       201,
     );
     assert.equal(
@@ -840,7 +877,8 @@ test("personnel HTTP API enforces auth, v26 worker gating, deduplication and Ser
       from: "2026-12-01",
       to: "2026-12-31",
       comment: "Выдача",
-      issuerName: "Руководитель",
+      issuerName: "Кивасёв Олег Владимирович",
+      issuerUserId: oneCUserId,
     });
     const payoutResult = {
       view: "createSalaryPayout",

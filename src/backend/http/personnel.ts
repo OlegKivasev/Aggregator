@@ -44,7 +44,9 @@ export async function servePersonnel(
         throw new NomenclatureError(403, "forbidden", "В режиме только просмотра выдача зарплаты недоступна.");
       }
       const body = await readJsonBody(request, 16 * 1024);
-      read = parseCreateSalaryPayoutRequest(url.pathname, body, current?.fio ?? "");
+      const issuerName = current?.oneCUser?.name || current?.fio || "";
+      const issuerUserId = current?.oneCUser?.id || "";
+      read = parseCreateSalaryPayoutRequest(url.pathname, body, issuerName, issuerUserId);
     } else {
       read = parsePersonnelRequest(url.pathname, url.searchParams);
     }

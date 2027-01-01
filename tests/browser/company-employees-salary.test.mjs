@@ -700,12 +700,19 @@ test("Company tab: Employees 1C tree & Mechanic Salary (60%/40%) with hover brea
     assert.match(receiptText, /Десять тысяч рублей 00 копеек/);
     assert.match(receiptText, /2\s?500,00\s?₽/);
     assert.match(receiptText, /ЭКЗЕМПЛЯР ОРГАНИЗАЦИИ/i);
-    assert.match(receiptText, /ЭКЗЕМПЛЯР СОТРУДНИКА/i);
+    assert.doesNotMatch(receiptText, /ЭКЗЕМПЛЯР СОТРУДНИКА/i, "Employee copy must be hidden by default");
     assert.match(receiptText, /личная подпись/i);
 
     if (process.env.COMPANY_SCREENSHOT_DIR) {
       await page.screenshot({ path: join(process.env.COMPANY_SCREENSHOT_DIR, "salary-receipt-preview.png") });
     }
+
+    // Opt-in checkbox reveals Employee copy when needed
+    const empCopyToggle = page.locator("#salary-receipt-include-employee-copy");
+    assert.equal(await empCopyToggle.isChecked(), false);
+    await empCopyToggle.check();
+    await receiptFrame.locator(".copy--stub").waitFor({ state: "visible" });
+    assert.match(await receiptFrame.locator("body").innerText(), /ЭКЗЕМПЛЯР СОТРУДНИКА/i);
 
     await page.locator("#salary-receipt-close-btn").click();
     await receiptDialog.waitFor({ state: "hidden" });

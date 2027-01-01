@@ -22,6 +22,7 @@ export type PersonnelRequest =
       to: string;
       comment: string;
       issuerName: string;
+      issuerUserId?: string;
     };
 
 export interface PersonnelEmployeeRecord {
@@ -108,6 +109,7 @@ export interface PersonnelSalaryPayoutItem {
   cashDeskName: string;
   organizationName: string;
   organizationInn: string;
+  issuerName?: string;
   amount: number;
   reason: string;
   comment: string;
@@ -414,6 +416,7 @@ export function parseCreateSalaryPayoutRequest(
   pathname: string,
   body: unknown,
   issuerName = "",
+  issuerUserId = "",
 ): Extract<PersonnelRequest, { view: "createSalaryPayout" }> {
   const match = salaryPayoutCreateRoute.exec(pathname);
   if (!match) {
@@ -437,6 +440,7 @@ export function parseCreateSalaryPayoutRequest(
   }
   const comment = cleanString(data.comment ?? "", "comment", 400);
   const cleanIssuer = cleanString(issuerName ?? "", "issuerName", 200);
+  const cleanIssuerUserId = issuerUserId ? parseUuid(issuerUserId) : "";
   return {
     view: "createSalaryPayout",
     employeeId,
@@ -447,6 +451,7 @@ export function parseCreateSalaryPayoutRequest(
     to: data.to,
     comment,
     issuerName: cleanIssuer,
+    ...(cleanIssuerUserId ? { issuerUserId: cleanIssuerUserId } : {}),
   };
 }
 
@@ -1017,7 +1022,7 @@ function parseSalaryPayoutItem(entry: unknown): PersonnelSalaryPayoutItem {
   const row = objectFields(entry, [
     "documentId", "documentNumber", "documentName", "date", "periodMonth",
     "cashDeskId", "cashDeskName", "organizationName", "organizationInn",
-    "amount", "reason", "comment",
+    "issuerName", "amount", "reason", "comment",
   ]);
   const date = cleanString(row.date, "payout.date", 32, false);
   if (!/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2})?$/.test(date)) {
@@ -1036,6 +1041,7 @@ function parseSalaryPayoutItem(entry: unknown): PersonnelSalaryPayoutItem {
     cashDeskName: cleanString(row.cashDeskName ?? "", "payout.cashDeskName", 200),
     organizationName: cleanString(row.organizationName ?? "", "payout.organizationName", 300),
     organizationInn: cleanString(row.organizationInn ?? "", "payout.organizationInn", 30),
+    ...(row.issuerName !== undefined ? { issuerName: cleanString(row.issuerName ?? "", "payout.issuerName", 200) } : {}),
     amount: finiteNumber(row.amount, "payout.amount", 0.01),
     reason: cleanString(row.reason ?? "", "payout.reason", 300),
     comment: cleanString(row.comment ?? "", "payout.comment", 500),

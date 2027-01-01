@@ -7,7 +7,7 @@ import {
   buildReceiptFromPayout,
   formatMonthLabelRu,
   openSalaryReceiptPreview,
-} from "./salary-receipt-print.js?v=company-payout-2";
+} from "./salary-receipt-print.js?v=company-payout-3";
 
 const endpoint = "/api/personnel/salary";
 
@@ -1265,7 +1265,8 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
     dialogPayoutsWrap.hidden = false;
     let visiblePaid = 0;
 
-    const issuerName = window.aggregatorAuthState?.user?.fio || "";
+    const authUser = window.aggregatorAuthState?.user;
+    const fallbackIssuerName = authUser?.oneCUser?.name || authUser?.fio || "";
     const fragment = document.createDocumentFragment();
     for (const p of filtered) {
       visiblePaid += p.amount;
@@ -1312,7 +1313,7 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
           detailData.employee,
           detailData.from,
           detailData.to,
-          issuerName,
+          p.issuerName || fallbackIssuerName,
         );
         openSalaryReceiptPreview(receipt);
       });

@@ -178,7 +178,7 @@ export function buildReceiptFromPayout(payout, employeeSummary, periodFrom, peri
     amount: payout.amount,
     availableAfter,
     overpaymentAfter,
-    issuerName: issuerName || "",
+    issuerName: payout.issuerName || issuerName || "",
     reason: payout.reason || "Выплата заработной платы",
     comment: payout.comment || "",
   };
@@ -235,7 +235,7 @@ function renderReceiptRowsHtml(r) {
   return rows.join("");
 }
 
-export function buildSalaryReceiptHtml(receipt) {
+export function buildSalaryReceiptHtml(receipt, { includeEmployeeCopy = false } = {}) {
   const r = receipt || {};
   const docNum = r.documentNumber ? `№ ${r.documentNumber}` : "б/н";
   const orgTitle = r.organizationName || "Организация";
@@ -573,7 +573,7 @@ export function buildSalaryReceiptHtml(receipt) {
         </tr>
       </table>
     </section>
-
+${includeEmployeeCopy ? `
     <div class="cut-line">✂ Линия отреза (верхняя часть хранится в организации, нижняя передаётся сотруднику)</div>
 
     <!-- BOTTOM HALF: EMPLOYEE PAY STUB -->
@@ -624,14 +624,14 @@ export function buildSalaryReceiptHtml(receipt) {
           <td class="sig-date">${escapeHtml(formatDateRu(r.documentDate))}</td>
         </tr>
       </table>
-    </section>
+    </section>` : ""}
   </div>
 </body>
 </html>`;
 }
 
-export function printSalaryReceiptIframe(receipt) {
-  const html = buildSalaryReceiptHtml(receipt);
+export function printSalaryReceiptIframe(receipt, options = {}) {
+  const html = buildSalaryReceiptHtml(receipt, options);
   const existing = document.getElementById("salary-receipt-print-frame");
   if (existing) existing.remove();
 
@@ -676,8 +676,9 @@ export function openSalaryReceiptPreview(receipt) {
   const printBtn = document.getElementById("salary-receipt-print-btn");
   const closeBtn = document.getElementById("salary-receipt-close-btn");
   const subtitle = document.getElementById("salary-receipt-subtitle");
+  const employeeCopyToggle = document.getElementById("salary-receipt-include-employee-copy");
   if (!dialog || !frame) {
-    printSalaryReceiptIframe(receipt);
+    printSalaryReceiptIframe(receipt, { includeEmployeeCopy: false });
     return;
   }
 
@@ -686,7 +687,16 @@ export function openSalaryReceiptPreview(receipt) {
     subtitle.textContent = `Расход из кассы ${docNum} · ${receipt?.employeeName || ""} · ${formatRub(receipt?.amount || 0)}`;
   }
 
-  frame.srcdoc = buildSalaryReceiptHtml(receipt);
+  const renderPreview = () => {
+    const includeEmployeeCopy = Boolean(employeeCopyToggle?.checked);
+    frame.srcdoc = buildSalaryReceiptHtml(receipt, { includeEmployeeCopy });
+  };
+
+  if (employeeCopyToggle) {
+    employeeCopyToggle.checked = false;
+    employeeCopyToggle.onchange = renderPreview;
+  }
+  renderPreview();
 
   if (printBtn) {
     printBtn.onclick = () => {
@@ -699,7 +709,7 @@ export function openSalaryReceiptPreview(receipt) {
       } catch {
         // Fallback to hidden iframe printer
       }
-      printSalaryReceiptIframe(receipt);
+      printSalaryReceiptIframe(receipt, { includeEmployeeCopy: Boolean(employeeCopyToggle?.checked) });
     };
   }
   if (closeBtn) {
