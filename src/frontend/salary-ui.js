@@ -54,18 +54,6 @@ function currentMonthRange(now = new Date()) {
   return { from: formatDateInput(from), to: formatDateInput(to) };
 }
 
-function firstHalfMonthRange(now = new Date()) {
-  const from = new Date(now.getFullYear(), now.getMonth(), 1);
-  const to = new Date(now.getFullYear(), now.getMonth(), 15);
-  return { from: formatDateInput(from), to: formatDateInput(to) };
-}
-
-function secondHalfMonthRange(now = new Date()) {
-  const from = new Date(now.getFullYear(), now.getMonth(), 16);
-  const to = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-  return { from: formatDateInput(from), to: formatDateInput(to) };
-}
-
 function previousMonthRange(now = new Date()) {
   const from = new Date(now.getFullYear(), now.getMonth() - 1, 1);
   const to = new Date(now.getFullYear(), now.getMonth(), 0);
@@ -459,8 +447,6 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
   dateToInput.value = initialPeriod.to;
 
   function presetRange(preset) {
-    if (preset === "first-half") return firstHalfMonthRange();
-    if (preset === "second-half") return secondHalfMonthRange();
     if (preset === "prev-month") return previousMonthRange();
     if (preset === "quarter") return currentQuarterRange();
     if (preset === "year") return currentYearRange();

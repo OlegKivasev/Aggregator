@@ -819,6 +819,8 @@ test("Company tab: Employees 1C tree & Mechanic Salary (60%/40%) with hover brea
     const salRows = page.locator("#salary-ranking-body tr");
     await salRows.first().waitFor({ state: "visible" });
     assert.equal(await salRows.count(), 5, "Default 'Все' displays all 5 employed staff (3 mechanics + 1 shop + 1 management)");
+    assert.equal(await page.locator('[data-salary-preset="first-half"], [data-salary-preset="second-half"], [data-salary-detail-preset="first-half"], [data-salary-detail-preset="second-half"]').count(), 0, "Half-month presets removed");
+    assert.equal(await page.locator('[data-salary-preset]').count(), 4, "4 main period presets: current-month, prev-month, quarter, year");
 
     // Verify category switcher makes 0 extra network requests and updates rows/headers cleanly
     const reqsBeforeCategorySwitch = personnelRequests.length;
