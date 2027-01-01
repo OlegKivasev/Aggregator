@@ -641,6 +641,7 @@ test("salary receipt formatting: amountToWordsRu declensions, month labels, and 
   }, { includeEmployeeCopy: true });
   assert.match(htmlWithEmployeeCopy, /Экземпляр организации/);
   assert.match(htmlWithEmployeeCopy, /Экземпляр сотрудника/);
+  assert.match(htmlWithEmployeeCopy, /<h1>Расчётный листок<\/h1>/);
   assert.match(htmlWithEmployeeCopy, /Линия отреза/);
 });
 

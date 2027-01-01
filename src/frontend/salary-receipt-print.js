@@ -604,7 +604,7 @@ ${includeEmployeeCopy ? `
       </div>
 
       <div class="doc-title">
-        <h1>Расчётный корешок к квитанции о выдаче зарплаты</h1>
+        <h1>Расчётный листок</h1>
       </div>
 
       <table class="meta-grid">
