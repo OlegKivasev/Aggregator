@@ -15,6 +15,7 @@ import {
   createFormCloseButton,
   createListNavCluster,
   createMoreMenuButton,
+  createMoreMenuDeletionItem,
   createSearchableCombobox,
   createTableActionButton,
   createTableSectionTabs,
@@ -32,7 +33,7 @@ import {
   stepPcRowCellEditor,
   syncTableEmptyState,
   triggerPcCellEdit,
-} from "./onec-ui-kit.js?v=dg-kit-29";
+} from "./onec-ui-kit.js?v=dg-kit-32";
 import {
   createMobileDisclosure,
   createTouchButton,
@@ -1377,41 +1378,41 @@ export function bootstrapDailyReports(section, { onSwitchCompanySection } = {}) 
       right.append(postBtn);
     }
 
-    // Mandatory "Ещё ▾" button on every open 1C form (Refresh + Unpost + Deletion Mark)
-    const moreItems = [];
-    if (!isNew && docState.posted && access.canUnpost) {
-      moreItems.push({
-        label: "Отменить проведение",
-        icon: ICONS.close,
-        onClick: () => void runBatchAction([docState], "unpost"),
+    // Mandatory "Ещё ▾" button on saved 1C document forms (Refresh + Unpost + Deletion Mark); hidden on unsaved new form
+    if (!isNew) {
+      const moreItems = [];
+      if (docState.posted && access.canUnpost) {
+        moreItems.push({
+          label: "Отменить проведение",
+          icon: ICONS.close,
+          onClick: () => void runBatchAction([docState], "unpost"),
+        });
+      }
+      if (access.canDeletionMark) {
+        moreItems.push(createMoreMenuDeletionItem({
+          deletionMark: Boolean(docState.deletionMark),
+          onClick: () => void runBatchAction([docState], "toggleDeletionMark"),
+        }));
+      }
+      const moreBtn = createMoreMenuButton({
+        id: "dr-doc-more-btn",
+        onRefresh: async () => {
+          if (docDirty) {
+            const ok = await dgConfirmDialog({
+              title: "Обновить документ из 1С?",
+              text: "Несохранённые изменения будут потеряны.",
+              confirmLabel: "Обновить",
+              cancelLabel: "Отмена",
+              danger: true,
+            });
+            if (!ok) return;
+          }
+          await openExistingDocument(docState.id);
+        },
+        items: moreItems,
       });
+      right.append(moreBtn);
     }
-    if (!isNew && access.canDeletionMark) {
-      moreItems.push({
-        label: docState.deletionMark ? "Снять пометку на удаление" : "Пометить на удаление",
-        icon: ICONS.trash,
-        danger: !docState.deletionMark,
-        onClick: () => void runBatchAction([docState], "toggleDeletionMark"),
-      });
-    }
-    const moreBtn = createMoreMenuButton({
-      id: "dr-doc-more-btn",
-      onRefresh: isNew ? undefined : async () => {
-        if (docDirty) {
-          const ok = await dgConfirmDialog({
-            title: "Обновить документ из 1С?",
-            text: "Несохранённые изменения будут потеряны.",
-            confirmLabel: "Обновить",
-            cancelLabel: "Отмена",
-            danger: true,
-          });
-          if (!ok) return;
-        }
-        await openExistingDocument(docState.id);
-      },
-      items: moreItems,
-    });
-    right.append(moreBtn);
 
     const closeBtn = createFormCloseButton({
       id: "dr-doc-close-btn",

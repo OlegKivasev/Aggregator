@@ -2506,7 +2506,7 @@ export function createMoreMenuButton({
     btn.setAttribute("aria-expanded", "false");
   };
 
-  const buildMenuItems = () => {
+  const resolveAllItems = () => {
     const resolvedItems = typeof items === "function" ? items() : items;
     const allItems = [];
     if (refreshHandler) {
@@ -2518,19 +2518,28 @@ export function createMoreMenuButton({
       });
     }
     if (Array.isArray(resolvedItems) && resolvedItems.length) {
-      if (allItems.length && !resolvedItems[0]?.divider) {
-        allItems.push({ divider: true });
+      const actionable = resolvedItems.filter((e) => e && !e.divider);
+      if (actionable.length) {
+        if (allItems.length && !resolvedItems[0]?.divider) {
+          allItems.push({ divider: true });
+        }
+        allItems.push(...resolvedItems);
       }
-      allItems.push(...resolvedItems);
     }
+    return allItems;
+  };
 
+  const buildMenuItems = () => {
+    const allItems = resolveAllItems();
     const frag = document.createDocumentFragment();
+    let actionableCount = 0;
     for (const entry of allItems) {
       if (!entry) continue;
       if (entry.divider) {
         frag.append(node("div", undefined, "dg-more-menu__divider"));
         continue;
       }
+      actionableCount += 1;
       const itemCls = `dg-dropdown__item dg-more-menu__item${entry.danger ? " is-danger" : ""}`;
       const itemBtn = node("button", undefined, itemCls);
       itemBtn.type = "button";
@@ -2546,6 +2555,14 @@ export function createMoreMenuButton({
       frag.append(itemBtn);
     }
     menu.replaceChildren(frag);
+    return actionableCount;
+  };
+
+  const syncVisibility = () => {
+    const hasAny = resolveAllItems().some((e) => e && !e.divider);
+    wrap.hidden = !hasAny;
+    if (!hasAny) closeMenu();
+    return hasAny;
   };
 
   btn.addEventListener("click", (e) => {
@@ -2554,7 +2571,11 @@ export function createMoreMenuButton({
       closeMenu();
       return;
     }
-    buildMenuItems();
+    const count = buildMenuItems();
+    if (count === 0) {
+      closeMenu();
+      return;
+    }
     menu.hidden = false;
     btn.setAttribute("aria-expanded", "true");
   });
@@ -2574,12 +2595,15 @@ export function createMoreMenuButton({
   wrap.trigger = btn;
   wrap.menu = menu;
   wrap.close = closeMenu;
+  wrap.syncVisibility = syncVisibility;
   wrap.setRefreshDisabled = (disabled) => {
     refreshDisabled = Boolean(disabled);
   };
   wrap.setOnRefresh = (fn) => {
     refreshHandler = typeof fn === "function" ? fn : null;
+    if (typeof items !== "function") syncVisibility();
   };
+  if (typeof items !== "function") syncVisibility();
   return wrap;
 }
 

@@ -8183,6 +8183,10 @@ html.desktop-workspace #customers-pc-mount .dg-customers-journal .dg-table-wrap:
 .dg-more-menu {
   flex: 0 0 auto;
 }
+.dg-more-menu[hidden],
+.dg-more-menu__list:empty {
+  display: none !important;
+}
 .dg-more-menu__btn {
   display: inline-flex;
   align-items: center;

@@ -545,6 +545,14 @@ test("Playwright E2E: Daily Reports PC (1440x900), Tablet (960x600), Phone (390x
     assert.equal(docTableAudit.hasDgRow, true, "Document rows must use UI Kit .dg-row");
     assert.equal(docTableAudit.preSelected, 0, "Opening an existing document must NOT pre-select row 1 in yellow");
     assert.equal(docTableAudit.permanentInputs, 0, "PC UI Kit editor table must render clean text cells until double-click");
+    // Verify "Ещё ▾" on existing document has real commands (Обновить, Отменить проведение, Пометить на удаление)
+    await page.click("#dr-doc-more-btn");
+    const existingMoreItems = await page.evaluate(() =>
+      [...document.querySelectorAll(".dr-doc-toolbar .dg-more-menu__list:not([hidden]) .dg-more-menu__item")].map((b) => b.textContent.trim()),
+    );
+    assert.ok(existingMoreItems.includes("Обновить"), `Existing doc 'Ещё' must include Обновить: ${JSON.stringify(existingMoreItems)}`);
+    assert.ok(existingMoreItems.includes("Пометить на удаление"), `Existing doc 'Ещё' must include Пометить на удаление: ${JSON.stringify(existingMoreItems)}`);
+    await page.keyboard.press("Escape");
     await page.screenshot({ path: join(screenshotDir, "dr-pc-opened.png") });
     await page.click('.dr-doc-toolbar button:has-text("← К списку")');
     await page.waitForSelector(".dr-list-view:not([hidden])");
@@ -594,7 +602,8 @@ test("Playwright E2E: Daily Reports PC (1440x900), Tablet (960x600), Phone (390x
       const hasDopTab = doc.textContent.includes("Дополнительно");
       const hasPlanBtn = doc.textContent.includes("Заполнить по плану");
       const hasComment = doc.textContent.includes("Комментарий");
-      return { reportDateVal, extraOpen, extraText, hasDopTab, hasPlanBtn, hasComment };
+      const hasEmptyMoreBtn = Boolean(doc.querySelector("#dr-doc-more-btn"));
+      return { reportDateVal, extraOpen, extraText, hasDopTab, hasPlanBtn, hasComment, hasEmptyMoreBtn };
     });
     assert.equal(createAudit.reportDateVal, "", "Report date must be empty on creation (A3)");
     assert.equal(createAudit.extraOpen, false, "Number/Date/WorkShift must be hidden in closed Доп. реквизиты");
@@ -602,6 +611,7 @@ test("Playwright E2E: Daily Reports PC (1440x900), Tablet (960x600), Phone (390x
     assert.equal(createAudit.hasDopTab, false, "Must NOT have Дополнительно tab");
     assert.equal(createAudit.hasPlanBtn, false, "Must NOT have Заполнить по плану button");
     assert.equal(createAudit.hasComment, false, "Must NOT have Комментарий field");
+    assert.equal(createAudit.hasEmptyMoreBtn, false, "New unsaved document must NOT show an empty 'Ещё' button");
 
     // 1) Add row BEFORE choosing date -> time is empty; then pick weekday 2027-01-01 (Friday) -> auto-fills 08:00 - 18:00 (10:00)!
     await page.click('.dr-doc-section button:has-text("Добавить")');
