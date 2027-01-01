@@ -68,6 +68,9 @@ export function stockRequiredVersion(query: string, sort: StockSort, options?: S
       || options.productEdit.description !== undefined
       || options.productEdit.noFractionalQuantity !== undefined
       || options.productEdit.invalid !== undefined);
+  if (options?.personnel && (options.personnel.view === "moneyLookups"
+    || options.personnel.view === "moneyJournal"
+    || options.personnel.view === "moneyStatement")) return 53;
   if (options?.personnel && options.personnel.view === "salaryPayoutHistory") return 52;
   if (options?.personnel && (options.personnel.view === "salaryPayoutContext"
     || options.personnel.view === "createSalaryPayout")) return 51;

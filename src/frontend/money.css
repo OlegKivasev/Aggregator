@@ -1,0 +1,1009 @@
+/* ============================================================================
+ * Раздел «Деньги» -> «Банк и касса» (в стиле 1С:УНФ + единый UI Kit)
+ * ============================================================================ */
+
+#money-function {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip;
+}
+
+#money-function[hidden] {
+  display: none;
+}
+
+.mny-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  background: var(--dg-surface, #ffffff);
+  border: 1px solid var(--dg-border, #d8e1eb);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+html.desktop-workspace #money-function .mny-shell {
+  border-radius: 0;
+  border: 0;
+  height: 100%;
+}
+
+.mny-mobile-header {
+  display: none;
+}
+
+html:not(.desktop-workspace) .mny-mobile-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px 10px;
+  border-bottom: 1px solid var(--dg-border, #e2e8f0);
+  background: #ffffff;
+}
+
+.mny-mobile-header h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+/* --- Toolbar --- */
+.mny-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--dg-border, #dbe3ec);
+  background: var(--dg-toolbar-bg, #f7f9fc);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.mny-toolbar__left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.mny-toolbar__right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  min-width: 0;
+}
+
+.mny-toolbar__search {
+  width: 240px;
+  max-width: 100%;
+}
+
+.mny-toolbar__badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #0f5132;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.mny-active-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.mny-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #eef4fb;
+  border: 1px solid #cbd9ec;
+  color: #1e3a5f;
+  font-size: 12px;
+  line-height: 1.3;
+  max-width: 220px;
+}
+
+.mny-chip__text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mny-chip__clear {
+  border: 0;
+  background: transparent;
+  color: #475569;
+  cursor: pointer;
+  padding: 0 2px;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.mny-chip__clear:hover {
+  color: #0f172a;
+}
+
+/* --- Feedback banner --- */
+.mny-feedback {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 10px 12px 0;
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid #fecaca;
+  background: #fef2f2;
+  color: #991b1b;
+  font-size: 13px;
+  flex-shrink: 0;
+}
+
+.mny-feedback[hidden] {
+  display: none;
+}
+
+/* --- Split workspace: journal table left + filters & daily statement right --- */
+.mny-workspace {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.mny-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  background: #ffffff;
+}
+
+.mny-scroll {
+  flex: 1 1 auto;
+  min-height: 220px;
+  overflow-y: auto;
+  overflow-x: auto;
+  position: relative;
+}
+
+/* --- 1C Bank & Cash Table --- */
+.mny-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 13px;
+  color: #1e293b;
+}
+
+.mny-table thead {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+}
+
+.mny-table th {
+  background: #f1f5f9;
+  color: #334155;
+  font-weight: 600;
+  font-size: 12px;
+  text-align: left;
+  padding: 6px 10px;
+  border-bottom: 1px solid #cbd5e1;
+  border-right: 1px solid #e2e8f0;
+  vertical-align: middle;
+  user-select: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mny-table th:last-child {
+  border-right: 0;
+}
+
+.mny-th-date {
+  width: 15%;
+  min-width: 108px;
+  padding: 0 !important;
+}
+
+.mny-th-date__btn {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+}
+
+.mny-th-date__btn:hover {
+  background: #e8eff7;
+}
+
+.mny-th-date__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 10px 3px;
+  border-bottom: 1px solid #dce4ee;
+  font-weight: 600;
+}
+
+.mny-th-date__sub {
+  padding: 3px 10px 4px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #475569;
+}
+
+.mny-sort-arrow {
+  color: #0f5132;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.mny-th-op {
+  width: 18%;
+}
+
+.mny-th-amount {
+  width: 14%;
+  min-width: 96px;
+  text-align: right !important;
+}
+
+.mny-th-cp {
+  width: 24%;
+}
+
+.mny-th-account {
+  width: 29%;
+}
+
+.mny-table tbody tr {
+  border-bottom: 1px solid #e6edf5;
+  cursor: default;
+  transition: background-color 80ms ease;
+}
+
+.mny-table tbody tr:hover td {
+  background: #f8fafc;
+}
+
+.mny-table tbody tr.is-selected,
+.mny-table tbody tr.is-selected td,
+.mny-table tbody tr.is-selected:hover td {
+  background: #fef3c7 !important;
+}
+
+.mny-table tbody tr.is-deleted td {
+  color: #94a3b8;
+  text-decoration: line-through;
+}
+
+.mny-table tbody tr.is-unposted td {
+  color: #64748b;
+}
+
+.mny-table tbody td {
+  padding: 7px 10px;
+  vertical-align: top;
+  border-right: 1px solid #f1f5f9;
+  border-bottom: 1px solid #e6edf5;
+  line-height: 1.35;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+  background: #ffffff;
+}
+
+.mny-table tbody td:last-child {
+  border-right: 0;
+}
+
+/* Date / Channel two-line cell matching 1C UNF */
+.mny-cell-date {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.mny-cell-date__top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: #1e293b;
+}
+
+.mny-cell-date__channel {
+  font-size: 12px;
+  color: #475569;
+  line-height: 1.2;
+}
+
+.mny-cell-date__channel--cash {
+  text-align: right;
+  padding-right: 2px;
+}
+
+.mny-cell-date__channel--bank {
+  text-align: left;
+  padding-left: 22px;
+}
+
+.mny-cell-date__channel--transfer {
+  text-align: right;
+  padding-right: 2px;
+  color: #334155;
+}
+
+.mny-cell-op {
+  color: #1e293b;
+}
+
+.mny-cell-op--empty {
+  color: #94a3b8;
+}
+
+.mny-table tbody td.mny-cell-amount {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.mny-table tbody td.mny-cell-amount--receipt {
+  color: #15803d;
+}
+
+.mny-table tbody td.mny-cell-amount--expense {
+  color: #dc2626;
+}
+
+.mny-table tbody td.mny-cell-amount--transfer {
+  color: #1f2937;
+}
+
+.mny-cell-clamp {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.mny-empty-row td {
+  padding: 36px 16px;
+  text-align: center;
+  color: #64748b;
+  font-size: 13.5px;
+  border-right: 0;
+}
+
+/* --- Footer bar with status, load more, and 1C nav cluster --- */
+.mny-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--dg-border, #dbe3ec);
+  background: #f8fafc;
+  flex-shrink: 0;
+  font-size: 12px;
+  color: #475569;
+}
+
+.mny-footer__left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.mny-footer__more {
+  height: 26px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+/* --- Right collapsible sidebar (filters + daily statement) --- */
+.mny-sidebar {
+  width: 280px;
+  flex: 0 0 280px;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--dg-border, #d8e1eb);
+  background: #ffffff;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.mny-sidebar.is-collapsed {
+  display: none;
+}
+
+.mny-sidebar__body {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 10px 12px 12px;
+  flex: 1 1 auto;
+}
+
+/* Period header + popover */
+.mny-period-wrap {
+  position: relative;
+}
+
+.mny-period-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: #1e40af;
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  text-align: left;
+  max-width: 100%;
+}
+
+.mny-period-link:hover {
+  color: #0f5132;
+}
+
+.mny-period-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  left: 0;
+  z-index: 30;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.16);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mny-period-popover[hidden] {
+  display: none;
+}
+
+.mny-period-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.mny-period-preset {
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #1e293b;
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.mny-period-preset:hover {
+  background: #eef4fb;
+  border-color: #93c5fd;
+}
+
+.mny-period-preset.is-active {
+  background: #0f5132;
+  border-color: #0f5132;
+  color: #ffffff;
+}
+
+.mny-period-custom {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.mny-period-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11.5px;
+  color: #475569;
+}
+
+.mny-period-field input[type="date"] {
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  padding: 3px 6px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  font-size: 12px;
+  color: #0f172a;
+  background: #ffffff;
+}
+
+.mny-period-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+/* Filter stack */
+.mny-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mny-filter-field {
+  width: 100%;
+  min-width: 0;
+}
+
+.mny-filter-field .dg-uiselect {
+  width: 100%;
+}
+
+.mny-filter-field .dg-select-btn {
+  width: 100%;
+  height: 30px;
+  font-size: 12.5px;
+  justify-content: space-between;
+  background: #ffffff;
+}
+
+.mny-filter-field .dg-select-btn.is-placeholder .dg-select-btn__label {
+  color: #64748b;
+}
+
+.mny-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+.mny-input {
+  width: 100%;
+  height: 30px;
+  padding: 0 26px 0 9px;
+  border: 1px solid var(--dg-border, #cbd5e1);
+  border-radius: 6px;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 12.5px;
+  outline: none;
+}
+
+.mny-input::placeholder {
+  color: #64748b;
+}
+
+.mny-input:focus {
+  border-color: #0f5132;
+  box-shadow: 0 0 0 2px rgba(15, 81, 50, 0.12);
+}
+
+.mny-input-clear {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 20px;
+  height: 20px;
+  border: 0;
+  background: transparent;
+  color: #64748b;
+  cursor: pointer;
+  border-radius: 4px;
+  font-size: 14px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mny-input-clear:hover {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+.mny-input-clear[hidden] {
+  display: none;
+}
+
+.mny-filters-reset-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: -2px;
+}
+
+.mny-filters-reset-row[hidden] {
+  display: none;
+}
+
+.mny-text-btn {
+  border: 0;
+  background: transparent;
+  color: #1e40af;
+  font-size: 12px;
+  padding: 2px 0;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.mny-text-btn:hover {
+  color: #0f5132;
+}
+
+/* 2-column checkboxes matching 1C UNF */
+.mny-checkboxes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 10px;
+  padding: 4px 0 2px;
+}
+
+.mny-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: #1e293b;
+  cursor: pointer;
+  user-select: none;
+  margin: 0;
+}
+
+.mny-checkbox input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: #0f5132;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+/* --- Daily statement ("Ведомость за ДД.ММ.ГГГГ") --- */
+.mny-statement {
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid #e2e8f0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mny-statement__title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #1e293b;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.mny-statement__account {
+  font-size: 12.5px;
+  color: #475569;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.mny-statement__rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 2px;
+}
+
+.mny-statement__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 4px;
+  font-size: 13px;
+}
+
+.mny-statement__row--opening {
+  background: #fde68a;
+  color: #1e293b;
+  font-weight: 600;
+}
+
+.mny-statement__label {
+  color: #334155;
+}
+
+.mny-statement__row--opening .mny-statement__label {
+  color: #1e293b;
+}
+
+.mny-statement__val {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.mny-statement__val--income {
+  color: #15803d;
+}
+
+.mny-statement__val--expense {
+  color: #dc2626;
+}
+
+.mny-statement__val--closing {
+  color: #1e293b;
+}
+
+.mny-statement__empty {
+  font-size: 12.5px;
+  color: #64748b;
+  padding: 4px 0;
+}
+
+.mny-statement.is-loading .mny-statement__rows {
+  opacity: 0.55;
+}
+
+.mny-sidebar__footer {
+  display: flex;
+  justify-content: flex-end;
+  padding: 6px 12px 10px;
+  border-top: 1px solid #f1f5f9;
+  margin-top: auto;
+}
+
+.mny-collapse-link {
+  border: 0;
+  background: transparent;
+  color: #334155;
+  font-size: 12.5px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  padding: 2px 0;
+}
+
+.mny-collapse-link:hover {
+  color: #0f172a;
+}
+
+/* --- Tablet (960px) --- */
+@media (max-width: 1120px) {
+  .mny-sidebar {
+    width: 236px;
+    flex-basis: 236px;
+  }
+
+  .mny-toolbar__search {
+    width: 190px;
+  }
+
+  .mny-table {
+    font-size: 12.5px;
+  }
+
+  .mny-table tbody td,
+  .mny-table th {
+    padding: 6px 7px;
+  }
+
+  .mny-th-date {
+    width: 17%;
+    min-width: 96px;
+  }
+
+  .mny-th-op {
+    width: 18%;
+  }
+
+  .mny-th-amount {
+    width: 17%;
+    min-width: 92px;
+  }
+
+  .mny-th-cp {
+    width: 23%;
+  }
+
+  .mny-th-account {
+    width: 25%;
+  }
+}
+
+/* --- Mobile (<= 760px): stacked filters drawer + clean 1C cards, 0 horizontal overflow --- */
+@media (max-width: 760px) {
+  .mny-shell {
+    border-radius: 10px;
+  }
+
+  .mny-toolbar {
+    padding: 8px 10px;
+    gap: 8px;
+  }
+
+  .mny-toolbar__right {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .mny-toolbar__search {
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
+  }
+
+  .mny-toolbar__search input,
+  .mny-input,
+  .mny-period-field input[type="date"] {
+    font-size: 16px;
+    height: 38px;
+  }
+
+  .mny-filter-field .dg-select-btn {
+    height: 38px;
+    font-size: 14px;
+  }
+
+  .mny-workspace {
+    flex-direction: column-reverse;
+    overflow: visible;
+  }
+
+  .mny-sidebar {
+    width: 100%;
+    flex: 0 0 auto;
+    border-left: 0;
+    border-bottom: 1px solid #dbe3ec;
+    overflow: visible;
+  }
+
+  .mny-period-popover {
+    position: static;
+    margin-top: 6px;
+    box-shadow: none;
+  }
+
+  .mny-scroll {
+    overflow-x: hidden;
+    min-height: 240px;
+  }
+
+  .mny-table,
+  .mny-table tbody,
+  .mny-table tr,
+  .mny-table td {
+    display: block;
+    width: 100%;
+  }
+
+  .mny-table thead {
+    display: none;
+  }
+
+  .mny-table tbody tr {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    grid-template-areas:
+      "date amount"
+      "op op"
+      "cp cp"
+      "account account";
+    gap: 3px 10px;
+    padding: 10px 12px;
+    border-bottom: 1px solid #e2e8f0;
+  }
+
+  .mny-table tbody tr.mny-empty-row {
+    display: block;
+    padding: 0;
+  }
+
+  .mny-table tbody td {
+    padding: 0;
+    border: 0 !important;
+    background: transparent !important;
+    white-space: normal;
+  }
+
+  .mny-table td[data-col="date"] {
+    grid-area: date;
+  }
+
+  .mny-table td[data-col="amount"] {
+    grid-area: amount;
+    align-self: start;
+    font-size: 14px;
+  }
+
+  .mny-table td[data-col="operation"] {
+    grid-area: op;
+    font-weight: 600;
+    font-size: 13px;
+  }
+
+  .mny-table td[data-col="counterparty"] {
+    grid-area: cp;
+    font-size: 13px;
+    color: #334155;
+  }
+
+  .mny-table td[data-col="account"] {
+    grid-area: account;
+    font-size: 12px;
+    color: #64748b;
+  }
+
+  .mny-table td:empty {
+    display: none;
+  }
+
+  .mny-cell-date {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .mny-cell-date__channel {
+    padding: 1px 6px !important;
+    border-radius: 4px;
+    background: #f1f5f9;
+    font-size: 11px;
+    text-align: left !important;
+  }
+
+  .mny-footer {
+    flex-wrap: wrap;
+    padding: 8px 10px;
+  }
+
+  .mny-footer .dg-nav-cluster {
+    display: none;
+  }
+}

@@ -51,7 +51,7 @@ function scryptAsync(password: string, salt: Buffer, keylen: number): Promise<Bu
   });
 }
 
-export const userPermissions = ["markup", "applicability", "repairs", "nomenclature", "purchasing", "personnel", "sales", "customers"] as const;
+export const userPermissions = ["markup", "applicability", "repairs", "nomenclature", "purchasing", "personnel", "sales", "customers", "money"] as const;
 export type UserPermission = typeof userPermissions[number];
 export const defaultRemoteIpPermissions: readonly UserPermission[] = ["markup", "nomenclature"];
 

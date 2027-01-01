@@ -12,6 +12,33 @@ export type PersonnelRequest =
   | { view: "salaryDetails"; employeeId: string; from: string; to: string; clientType: PersonnelClientType }
   | { view: "salaryPayoutContext"; employeeId: string; from: string; to: string }
   | { view: "salaryPayoutHistory"; from: string; to: string }
+  | { view: "moneyLookups" }
+  | {
+      view: "moneyJournal";
+      from: string;
+      to: string;
+      sortDir: "desc" | "asc";
+      offset: number;
+      limit: number;
+      search: string;
+      operationId: string;
+      counterparty: string;
+      accountId: string;
+      accountKind: "" | "cash" | "bank";
+      authorId: string;
+      organizationId: string;
+      bank: boolean;
+      cash: boolean;
+      receipts: boolean;
+      expenses: boolean;
+      transfers: boolean;
+    }
+  | {
+      view: "moneyStatement";
+      date: string;
+      accountId: string;
+      accountKind: "" | "cash" | "bank";
+    }
   | {
       view: "createSalaryPayout";
       employeeId: string;
@@ -177,6 +204,47 @@ export interface PersonnelSalaryReceipt {
   comment: string;
 }
 
+export interface MoneyLookupItem {
+  id: string;
+  name: string;
+}
+
+export interface MoneyAccountLookupItem extends MoneyLookupItem {
+  kind: "cash" | "bank";
+}
+
+export interface MoneyStatement {
+  date: string;
+  accountId: string;
+  accountName: string;
+  accountKind: "cash" | "bank";
+  openingBalance: number;
+  income: number;
+  expense: number;
+  closingBalance: number;
+}
+
+export interface MoneyJournalItem {
+  id: string;
+  docType: "cashReceipt" | "bankReceipt" | "cashExpense" | "bankExpense" | "transfer";
+  number: string;
+  date: string;
+  posted: boolean;
+  deletionMark: boolean;
+  channelLabel: string;
+  direction: "receipt" | "expense" | "transfer";
+  operationName: string;
+  amount: number;
+  counterpartyName: string;
+  accountId: string;
+  accountName: string;
+  accountKind: "cash" | "bank";
+  authorName: string;
+  organizationName: string;
+  comment: string;
+  purpose: string;
+}
+
 export interface PersonnelSalaryWorkItem {
   date: string;
   documentId: string;
@@ -317,6 +385,23 @@ export type PersonnelResult =
       items: PersonnelSalaryPayoutHistoryItem[];
     }
   | {
+      view: "moneyLookups";
+      accounts: MoneyAccountLookupItem[];
+      operations: MoneyLookupItem[];
+      authors: MoneyLookupItem[];
+      organizations: MoneyLookupItem[];
+    }
+  | {
+      view: "moneyJournal";
+      offset: number;
+      limit: number;
+      hasMore: boolean;
+      sortDir: "desc" | "asc";
+      items: MoneyJournalItem[];
+      initialStatement?: MoneyStatement;
+    }
+  | ({ view: "moneyStatement" } & MoneyStatement)
+  | {
       view: "createSalaryPayout";
       payout: PersonnelSalaryPayoutItem;
       receipt: PersonnelSalaryReceipt;
@@ -406,6 +491,109 @@ export function parsePersonnelRequest(pathname: string, searchParams: URLSearchP
     return { view: "salaryDetails", employeeId, from, to, clientType };
   }
   throw new NomenclatureError(404, "not_found", "Маршрут персонала не найден.");
+}
+
+export function parseMoneyRequest(pathname: string, searchParams: URLSearchParams): PersonnelRequest {
+  if (pathname === "/api/money/lookups") {
+    for (const _key of searchParams.keys()) {
+      throw new NomenclatureError(400, "invalid_money_query", "Неизвестные параметры запроса справочников «Деньги».");
+    }
+    return { view: "moneyLookups" };
+  }
+
+  if (pathname === "/api/money/statement") {
+    const allowed = new Set(["date", "accountId", "accountKind"]);
+    for (const key of searchParams.keys()) {
+      if (!allowed.has(key) || searchParams.getAll(key).length > 1) {
+        throw new NomenclatureError(400, "invalid_money_query", "Неизвестные параметры запроса ведомости.");
+      }
+    }
+    const date = searchParams.get("date");
+    if (!validCalendarDate(date)) {
+      throw new NomenclatureError(400, "invalid_money_query", "Укажите корректную дату ведомости.");
+    }
+    const accountId = parseUuid(searchParams.get("accountId"));
+    const rawKind = (searchParams.get("accountKind") ?? "").trim();
+    if (rawKind !== "" && rawKind !== "cash" && rawKind !== "bank") {
+      throw new NomenclatureError(400, "invalid_money_query", "Некорректный вид счёта/кассы.");
+    }
+    return { view: "moneyStatement", date, accountId, accountKind: rawKind as "" | "cash" | "bank" };
+  }
+
+  if (pathname === "/api/money/journal") {
+    const allowed = new Set([
+      "from", "to", "sortDir", "offset", "limit", "search",
+      "operationId", "counterparty", "accountId", "accountKind",
+      "authorId", "organizationId",
+      "bank", "cash", "receipts", "expenses", "transfers",
+    ]);
+    for (const key of searchParams.keys()) {
+      if (!allowed.has(key) || searchParams.getAll(key).length > 1) {
+        throw new NomenclatureError(400, "invalid_money_query", "Неизвестные параметры запроса журнала «Банк и касса».");
+      }
+    }
+    const from = (searchParams.get("from") ?? "").trim();
+    const to = (searchParams.get("to") ?? "").trim();
+    if (from && !validCalendarDate(from)) {
+      throw new NomenclatureError(400, "invalid_money_query", "Некорректная дата начала периода.");
+    }
+    if (to && !validCalendarDate(to)) {
+      throw new NomenclatureError(400, "invalid_money_query", "Некорректная дата окончания периода.");
+    }
+    if (from && to && from > to) {
+      throw new NomenclatureError(400, "invalid_money_query", "Дата начала периода не может быть больше даты окончания.");
+    }
+    const rawSort = (searchParams.get("sortDir") ?? "desc").trim();
+    if (rawSort !== "desc" && rawSort !== "asc") {
+      throw new NomenclatureError(400, "invalid_money_query", "Некорректное направление сортировки.");
+    }
+    const rawOffset = searchParams.get("offset");
+    const offset = rawOffset === null || rawOffset === "" ? 0 : Number(rawOffset);
+    if (!Number.isInteger(offset) || offset < 0 || offset > 100_000) {
+      throw new NomenclatureError(400, "invalid_money_query", "Некорректное смещение списка.");
+    }
+    const rawLimit = searchParams.get("limit");
+    const limit = rawLimit === null || rawLimit === "" ? 100 : Number(rawLimit);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
+      throw new NomenclatureError(400, "invalid_money_query", "Некорректный размер страницы.");
+    }
+    const optUuid = (name: string) => {
+      const val = (searchParams.get(name) ?? "").trim();
+      return val ? parseUuid(val) : "";
+    };
+    const rawKind = (searchParams.get("accountKind") ?? "").trim();
+    if (rawKind !== "" && rawKind !== "cash" && rawKind !== "bank") {
+      throw new NomenclatureError(400, "invalid_money_query", "Некорректный вид счёта/кассы.");
+    }
+    const boolFlag = (name: string) => {
+      const val = (searchParams.get(name) ?? "").trim();
+      if (val === "" || val === "0" || val === "false") return false;
+      if (val === "1" || val === "true") return true;
+      throw new NomenclatureError(400, "invalid_money_query", `Некорректный флаг ${name}.`);
+    };
+    return {
+      view: "moneyJournal",
+      from,
+      to,
+      sortDir: rawSort,
+      offset,
+      limit,
+      search: cleanString(searchParams.get("search") ?? "", "search", 150),
+      operationId: optUuid("operationId"),
+      counterparty: cleanString(searchParams.get("counterparty") ?? "", "counterparty", 150),
+      accountId: optUuid("accountId"),
+      accountKind: rawKind as "" | "cash" | "bank",
+      authorId: optUuid("authorId"),
+      organizationId: optUuid("organizationId"),
+      bank: boolFlag("bank"),
+      cash: boolFlag("cash"),
+      receipts: boolFlag("receipts"),
+      expenses: boolFlag("expenses"),
+      transfers: boolFlag("transfers"),
+    };
+  }
+
+  throw new NomenclatureError(404, "not_found", "Маршрут раздела «Деньги» не найден.");
 }
 
 export function isSalaryPayoutCreatePath(pathname: string): boolean {
@@ -972,6 +1160,121 @@ export function parsePersonnelResult(value: unknown): PersonnelResult {
     return { view: "salaryPayoutHistory", from: data.from, to: data.to, summary, items };
   }
 
+  if (view === "moneyLookups") {
+    const data = objectFields(value, ["view", "accounts", "operations", "authors", "organizations"]);
+    const parseSimpleList = (raw: unknown, label: string): MoneyLookupItem[] => {
+      if (!Array.isArray(raw) || raw.length > 5_000) {
+        throw new NomenclatureError(400, "invalid_personnel", `Некорректный справочник ${label}.`);
+      }
+      return raw.map((entry) => {
+        const row = objectFields(entry, ["id", "name"]);
+        return { id: parseUuid(row.id), name: cleanString(row.name, `${label}.name`, 250, false) };
+      });
+    };
+    if (!Array.isArray(data.accounts) || data.accounts.length > 2_000) {
+      throw new NomenclatureError(400, "invalid_personnel", "Некорректный список счетов и касс.");
+    }
+    const accounts: MoneyAccountLookupItem[] = data.accounts.map((entry) => {
+      const row = objectFields(entry, ["id", "name", "kind"]);
+      if (row.kind !== "cash" && row.kind !== "bank") {
+        throw new NomenclatureError(400, "invalid_personnel", "Некорректный тип счёта/кассы.");
+      }
+      return { id: parseUuid(row.id), name: cleanString(row.name, "accounts.name", 250, false), kind: row.kind };
+    });
+    return {
+      view: "moneyLookups",
+      accounts,
+      operations: parseSimpleList(data.operations, "operations"),
+      authors: parseSimpleList(data.authors, "authors"),
+      organizations: parseSimpleList(data.organizations, "organizations"),
+    };
+  }
+
+  if (view === "moneyStatement") {
+    const data = objectFields(value, [
+      "view", "date", "accountId", "accountName", "accountKind",
+      "openingBalance", "income", "expense", "closingBalance",
+    ]);
+    return { view: "moneyStatement", ...parseMoneyStatement(data) };
+  }
+
+  if (view === "moneyJournal") {
+    const data = objectFields(value, ["view", "offset", "limit", "hasMore", "sortDir", "items", "initialStatement"]);
+    const offset = finiteNumber(data.offset, "moneyJournal.offset", 0, 100_000);
+    const limit = finiteNumber(data.limit, "moneyJournal.limit", 1, 200);
+    if (typeof data.hasMore !== "boolean") {
+      throw new NomenclatureError(400, "invalid_personnel", "Некорректный флаг hasMore.");
+    }
+    if (data.sortDir !== "desc" && data.sortDir !== "asc") {
+      throw new NomenclatureError(400, "invalid_personnel", "Некорректная сортировка журнала.");
+    }
+    if (!Array.isArray(data.items) || data.items.length > 500) {
+      throw new NomenclatureError(400, "invalid_personnel", "Некорректный список документов «Банк и касса».");
+    }
+    const items: MoneyJournalItem[] = data.items.map((entry) => {
+      const row = objectFields(entry, [
+        "id", "docType", "number", "date", "posted", "deletionMark",
+        "channelLabel", "direction", "operationName", "amount",
+        "counterpartyName", "accountId", "accountName", "accountKind",
+        "authorName", "organizationName", "comment", "purpose",
+      ]);
+      const docType = row.docType;
+      if (docType !== "cashReceipt" && docType !== "bankReceipt"
+        && docType !== "cashExpense" && docType !== "bankExpense" && docType !== "transfer") {
+        throw new NomenclatureError(400, "invalid_personnel", "Некорректный вид денежного документа.");
+      }
+      const direction = row.direction;
+      if (direction !== "receipt" && direction !== "expense" && direction !== "transfer") {
+        throw new NomenclatureError(400, "invalid_personnel", "Некорректное направление движения ДС.");
+      }
+      if (row.accountKind !== "cash" && row.accountKind !== "bank") {
+        throw new NomenclatureError(400, "invalid_personnel", "Некорректный вид счёта/кассы в строке.");
+      }
+      if (typeof row.posted !== "boolean" || typeof row.deletionMark !== "boolean") {
+        throw new NomenclatureError(400, "invalid_personnel", "Некорректные статусы документа.");
+      }
+      const date = cleanString(row.date, "money.date", 32, false);
+      if (!/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2})?$/.test(date)) {
+        throw new NomenclatureError(400, "invalid_personnel", "Некорректная дата денежного документа.");
+      }
+      return {
+        id: parseUuid(row.id),
+        docType,
+        number: cleanString(row.number ?? "", "money.number", 50),
+        date,
+        posted: row.posted,
+        deletionMark: row.deletionMark,
+        channelLabel: cleanString(row.channelLabel ?? "", "money.channelLabel", 30),
+        direction,
+        operationName: cleanString(row.operationName ?? "", "money.operationName", 200),
+        amount: finiteNumber(row.amount, "money.amount"),
+        counterpartyName: cleanString(row.counterpartyName ?? "", "money.counterpartyName", 250),
+        accountId: row.accountId === "" ? "" : parseUuid(row.accountId),
+        accountName: cleanString(row.accountName ?? "", "money.accountName", 250),
+        accountKind: row.accountKind,
+        authorName: cleanString(row.authorName ?? "", "money.authorName", 200),
+        organizationName: cleanString(row.organizationName ?? "", "money.organizationName", 250),
+        comment: cleanString(row.comment ?? "", "money.comment", 400),
+        purpose: cleanString(row.purpose ?? "", "money.purpose", 400),
+      };
+    });
+    const initialStatement = data.initialStatement === undefined || data.initialStatement === null
+      ? undefined
+      : parseMoneyStatement(objectFields(data.initialStatement, [
+          "date", "accountId", "accountName", "accountKind",
+          "openingBalance", "income", "expense", "closingBalance",
+        ]));
+    return {
+      view: "moneyJournal",
+      offset,
+      limit,
+      hasMore: data.hasMore,
+      sortDir: data.sortDir,
+      items,
+      ...(initialStatement ? { initialStatement } : {}),
+    };
+  }
+
   if (view === "createSalaryPayout") {
     const data = objectFields(value, ["view", "payout", "receipt", "balance"]);
     const payout = parseSalaryPayoutItem(data.payout);
@@ -1048,6 +1351,26 @@ function parseSalaryPayoutItem(entry: unknown): PersonnelSalaryPayoutItem {
   };
 }
 
+function parseMoneyStatement(row: Record<string, unknown>): MoneyStatement {
+  const date = cleanString(row.date, "statement.date", 16, false);
+  if (!validCalendarDate(date)) {
+    throw new NomenclatureError(400, "invalid_personnel", "Некорректная дата ведомости.");
+  }
+  if (row.accountKind !== "cash" && row.accountKind !== "bank") {
+    throw new NomenclatureError(400, "invalid_personnel", "Некорректный вид счёта/кассы в ведомости.");
+  }
+  return {
+    date,
+    accountId: row.accountId === "" ? "" : parseUuid(row.accountId),
+    accountName: cleanString(row.accountName ?? "", "statement.accountName", 250),
+    accountKind: row.accountKind,
+    openingBalance: finiteNumber(row.openingBalance, "statement.openingBalance"),
+    income: finiteNumber(row.income, "statement.income", 0),
+    expense: finiteNumber(row.expense, "statement.expense", 0),
+    closingBalance: finiteNumber(row.closingBalance, "statement.closingBalance"),
+  };
+}
+
 function parseSalaryBalance(entry: unknown): PersonnelSalaryBalance {
   const row = objectFields(entry, [
     "worksTotal", "salaryAmount", "companyAmount",
@@ -1068,7 +1391,19 @@ export function validatePersonnelResponse(expected: PersonnelRequest, actual: Pe
   if (actual.view !== expected.view) {
     throw new NomenclatureError(400, "invalid_personnel", "Ответ 1С не соответствует виду запроса персонала.");
   }
-  if (expected.view === "employees") return;
+  if (expected.view === "employees" || expected.view === "moneyLookups") return;
+  if (expected.view === "moneyJournal" && actual.view === "moneyJournal") {
+    if (actual.offset !== expected.offset || actual.sortDir !== expected.sortDir) {
+      throw new NomenclatureError(400, "invalid_personnel", "Ответ 1С по журналу «Банк и касса» не соответствует запросу.");
+    }
+    return;
+  }
+  if (expected.view === "moneyStatement" && actual.view === "moneyStatement") {
+    if (actual.date !== expected.date || (actual.accountId && actual.accountId !== expected.accountId)) {
+      throw new NomenclatureError(400, "invalid_personnel", "Ведомость 1С не соответствует запрошенной дате или счёту.");
+    }
+    return;
+  }
   if (expected.view === "createSalaryPayout" && actual.view === "createSalaryPayout") {
     if (Math.abs(actual.payout.amount - expected.amount) > 0.01) {
       throw new NomenclatureError(400, "invalid_personnel", "Сумма проведённой выплаты не совпадает с запрошенной.");
@@ -1088,9 +1423,14 @@ export function validatePersonnelResponse(expected: PersonnelRequest, actual: Pe
     return;
   }
   if (actual.view === "employees"
+    || actual.view === "moneyLookups"
+    || actual.view === "moneyJournal"
+    || actual.view === "moneyStatement"
     || actual.view === "salaryPayoutContext"
     || actual.view === "salaryPayoutHistory"
     || actual.view === "createSalaryPayout"
+    || expected.view === "moneyJournal"
+    || expected.view === "moneyStatement"
     || expected.view === "salaryPayoutContext"
     || expected.view === "salaryPayoutHistory"
     || expected.view === "createSalaryPayout"

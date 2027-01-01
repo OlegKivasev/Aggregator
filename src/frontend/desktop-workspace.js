@@ -131,6 +131,13 @@ const ICONS = {
     "M4.5 10.2h5.2",
     "M4.5 13h5.2",
   ],
+  money: [
+    "M10 2.5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15Z",
+    "M8 6h2.8a2.1 2.1 0 1 1 0 4.2H8V6Z",
+    "M8 10.2v4.3",
+    "M6.7 10.2h4.1",
+    "M6.7 12.5h4.1",
+  ],
   oil: [
     "M10 3.2S5.4 8.6 5.4 12a4.6 4.6 0 0 0 9.2 0c0-3.4-4.6-8.8-4.6-8.8Z",
   ],
@@ -284,6 +291,7 @@ const FUNCTION_META = {
     isAllowed: () => getPricingAccess().canViewOrderHistory,
   },
   sales: { key: "sales", title: "Подарочные сертификаты", tabButtonId: "sales-function-tab", sectionId: "sales-function", icon: "sales" },
+  money: { key: "money", title: "Банк и касса", tabButtonId: "money-function-tab", sectionId: "money-function", icon: "money" },
   employees: {
     key: "employees",
     title: "Сотрудники",
@@ -462,6 +470,14 @@ const FORM_ITEMS = {
     icon: "sales",
     keywords: "продажи подарочные сертификаты печать",
   },
+  "fn:money": {
+    id: "fn:money",
+    functionKey: "money",
+    title: "Банк и касса",
+    description: "Журнал поступлений, расходов, перемещений и ведомость по счетам и кассам из 1С",
+    icon: "money",
+    keywords: "деньги банк касса поступления расходы перемещения ведомость остатки счет",
+  },
   "fn:employees": {
     id: "fn:employees",
     functionKey: "employees",
@@ -574,6 +590,17 @@ const UNIFIED_SECTIONS = [
       {
         title: "Клиенты",
         items: ["fn:customers"],
+      },
+    ],
+  },
+  {
+    id: "money",
+    title: "Деньги",
+    icon: "money",
+    columns: [
+      {
+        title: "Деньги",
+        items: ["fn:money"],
       },
     ],
   },
