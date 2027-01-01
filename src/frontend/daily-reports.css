@@ -93,29 +93,38 @@
 }
 
 /* Deviation row highlight — 1:1 with 1C extension АС_СписокПриПолученииДанныхНаСервереЧасыПосле rgb(255, 199, 206) */
-.dg-table tbody tr.dr-row--deviation > td {
+.dg-shell .dg-table tbody tr.dg-row.dr-row--deviation:not(.is-selected) > td {
   background-color: #ffc7ce !important;
 }
 
-.dg-table tbody tr.dr-row--deviation:hover > td {
+.dg-shell .dg-table tbody tr.dg-row.dr-row--deviation:not(.is-selected):hover > td {
   background-color: #f9b5be !important;
 }
 
-.dg-table tbody tr.dr-row--deviation.is-selected > td {
-  background-color: var(--dg-selected-row, #fde68a) !important;
-}
-
-.dg-table tbody tr.dr-row--deviation.is-selected > td:first-child {
+.dg-shell .dg-table tbody tr.dg-row.dr-row--deviation:not(.is-selected):hover > td:first-child {
   box-shadow: inset 3px 0 0 #dc2626 !important;
 }
 
-.dg-table tbody tr.dr-row--deleted > td {
+.dg-shell .dg-table tbody tr.dg-row.dr-row--deviation.is-selected > td {
+  background-color: var(--dg-selected-row, #fde68a) !important;
+}
+
+.dg-shell .dg-table tbody tr.dg-row.dr-row--deviation.is-selected:hover > td {
+  background-color: var(--dg-selected-hover, #fcd34d) !important;
+}
+
+.dg-shell .dg-table tbody tr.dg-row.dr-row--deviation.is-selected > td:first-child {
+  box-shadow: inset 3px 0 0 #dc2626 !important;
+}
+
+.dg-shell .dg-table tbody tr.dg-row.dr-row--deleted > td {
   color: #6b7280;
 }
 
-.dg-table tbody tr.dr-row--deleted td.dr-col-date,
-.dg-table tbody tr.dr-row--deleted td.dr-col-employees {
+.dg-shell .dg-table tbody tr.dg-row.dr-row--deleted td.dr-col-date,
+.dg-shell .dg-table tbody tr.dg-row.dr-row--deleted td.dr-col-employees {
   text-decoration: line-through;
+  text-decoration-color: rgba(220, 38, 38, 0.55);
 }
 
 .dr-cell-date {
@@ -447,43 +456,13 @@
 .dr-rows-table {
   width: 100%;
   min-width: 0 !important;
-  border-collapse: collapse;
   table-layout: fixed;
-}
-
-.dr-rows-table th {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  background: var(--dg-surface-strong, #eef2f7);
-  border-bottom: 1px solid var(--dg-rule, #c7d1de);
-  padding: 7px 10px;
-  font-size: 12.5px;
-  font-weight: 700;
-  color: var(--dg-ink, #1e293b);
-  text-align: left;
-  white-space: nowrap;
-}
-
-.dr-rows-table td {
-  border-bottom: 1px solid var(--dg-line, #e2e8f0);
-  padding: 5px 8px;
-  vertical-align: middle;
-  font-size: 13px;
-}
-
-.dr-rows-table tbody tr.is-selected > td {
-  background: var(--dg-selected-row, #fde68a);
-}
-
-.dr-rows-table tbody tr.dr-work-row--invalid > td {
-  background: #fff1f2;
 }
 
 .dr-rows-table .dr-col-num {
   width: 44px;
   text-align: center;
-  color: var(--dg-muted, #64748b);
+  color: var(--dg-ink-muted, #64748b);
   font-variant-numeric: tabular-nums;
 }
 
@@ -493,15 +472,51 @@
 
 .dr-rows-table .dr-col-time {
   width: 148px;
+  font-variant-numeric: tabular-nums;
 }
 
 .dr-rows-table .dr-col-dur {
   width: 132px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
 }
 
 .dr-rows-table .dr-col-act {
-  width: 44px;
+  width: 42px;
   text-align: center;
+  padding: 0 4px !important;
+  text-overflow: clip;
+  overflow: visible;
+}
+
+.dr-rows-table tbody tr.dr-work-row--invalid:not(.is-selected) > td {
+  background: #fff1f2 !important;
+}
+
+.dr-cell-placeholder {
+  color: var(--dg-ink-muted, #94a3b8);
+  font-style: italic;
+}
+
+.dr-rows-table td.dg-cell-editing {
+  padding: 2px 4px !important;
+  overflow: visible !important;
+}
+
+.dr-rows-table td.dg-cell-editing .dg-combo {
+  width: 100%;
+}
+
+.dr-rows-table td.dg-cell-editing .dg-input,
+.dr-rows-table td.dg-cell-editing .dg-cell-input {
+  height: 27px;
+  min-height: 27px;
+  padding: 0 6px;
+  font-size: 13px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
 }
 
 .dr-time-input {
@@ -516,9 +531,9 @@
 }
 
 .dr-row-remove-btn {
-  width: 28px;
-  height: 28px;
-  border-radius: 6px;
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
   border: 1px solid transparent;
   background: transparent;
   color: #64748b;
@@ -526,7 +541,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 16px;
+  font-size: 15px;
   line-height: 1;
 }
 

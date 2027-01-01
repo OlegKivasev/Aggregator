@@ -498,28 +498,54 @@ test("Playwright E2E: Daily Reports PC (1440x900), Tablet (960x600), Phone (390x
 
     await page.screenshot({ path: join(screenshotDir, "dr-pc-list.png") });
 
-    // Left-click single selection, Ctrl+Click multi-selection, and verify 0 errors before right-click PKM!
-    await page.click(`#daily-reports-function tbody tr[data-doc-id="${doc2Id}"]`);
-    const selAfterSingle = await page.evaluate(() => ({
-      selected: [...document.querySelectorAll("#daily-reports-function tbody tr.is-selected")].map((r) => r.dataset.docId),
-      feedback: document.querySelector("#daily-reports-function .dr-feedback:not([hidden])")?.textContent || "",
-    }));
-    assert.deepEqual(selAfterSingle.selected, [doc2Id], "Single left-click must select clicked row");
+    // Left-click single selection, Ctrl+Click multi-selection, UI Kit cursor & amber #fde68a / #fcd34d highlight!
+    await page.click(`#daily-reports-function tbody tr[data-doc-id="${doc1Id}"]`);
+    const hoverBg = await page.evaluate((id) =>
+      getComputedStyle(document.querySelector(`#daily-reports-function tbody tr[data-doc-id="${id}"] td:nth-child(2)`)).backgroundColor,
+    doc1Id);
+    assert.equal(hoverBg, "rgb(252, 211, 77)", "Selected+hovered row must have UI Kit amber #fcd34d background");
+    await page.mouse.move(10, 10);
+    const selAfterSingle = await page.evaluate((id) => {
+      const tr = document.querySelector(`#daily-reports-function tbody tr[data-doc-id="${id}"]`);
+      const td = tr?.querySelector("td:nth-child(2)");
+      return {
+        selected: [...document.querySelectorAll("#daily-reports-function tbody tr.is-selected")].map((r) => r.dataset.docId),
+        hasDgRow: Boolean(tr?.classList.contains("dg-row")),
+        cursor: tr ? getComputedStyle(tr).cursor : "",
+        bg: td ? getComputedStyle(td).backgroundColor : "",
+        feedback: document.querySelector("#daily-reports-function .dr-feedback:not([hidden])")?.textContent || "",
+      };
+    }, doc1Id);
+    assert.deepEqual(selAfterSingle.selected, [doc1Id], "Single left-click must select clicked row");
+    assert.equal(selAfterSingle.hasDgRow, true, "List rows must use UI Kit .dg-row");
+    assert.equal(selAfterSingle.cursor, "pointer", "List rows must show pointer cursor on hover");
+    assert.equal(selAfterSingle.bg, "rgb(253, 230, 138)", "Selected row must have UI Kit amber #fde68a background");
     assert.equal(selAfterSingle.feedback, "", "No error banner after left-click selection");
 
     await page.click(`#daily-reports-function tbody tr[data-doc-id="${doc3Id}"]`, { modifiers: ["Control"] });
     const selAfterCtrl = await page.evaluate(() =>
       [...document.querySelectorAll("#daily-reports-function tbody tr.is-selected")].map((r) => r.dataset.docId),
     );
-    assert.deepEqual(selAfterCtrl, [doc2Id, doc3Id], "Ctrl+Click must select multiple rows");
+    assert.deepEqual(selAfterCtrl, [doc1Id, doc3Id], "Ctrl+Click must select multiple rows");
 
-    // Double-click existing document -> NO row inside should be pre-selected yellow!
+    // Double-click existing document -> PC UI Kit .dg-table--editor plain text cells, NO pre-selected yellow row!
     await page.dblclick(`#daily-reports-function tbody tr[data-doc-id="${doc1Id}"]`);
     await page.waitForSelector(".dr-doc-view:not([hidden]) .dr-rows-table tbody tr");
-    const preSelectedInside = await page.evaluate(() =>
-      document.querySelectorAll(".dr-doc-view .dr-rows-table tbody tr.is-selected").length,
-    );
-    assert.equal(preSelectedInside, 0, "Opening an existing document must NOT pre-select row 1 in yellow");
+    const docTableAudit = await page.evaluate(() => {
+      const tbl = document.querySelector(".dr-doc-view .dr-rows-table");
+      const tr = tbl?.querySelector("tbody tr");
+      return {
+        isEditorTable: Boolean(tbl?.classList.contains("dg-table--editor")),
+        hasDgRow: Boolean(tr?.classList.contains("dg-row")),
+        preSelected: tbl?.querySelectorAll("tbody tr.is-selected").length ?? -1,
+        permanentInputs: tbl?.querySelectorAll("tbody input").length ?? -1,
+      };
+    });
+    assert.equal(docTableAudit.isEditorTable, true, "Document table must use UI Kit .dg-table--editor");
+    assert.equal(docTableAudit.hasDgRow, true, "Document rows must use UI Kit .dg-row");
+    assert.equal(docTableAudit.preSelected, 0, "Opening an existing document must NOT pre-select row 1 in yellow");
+    assert.equal(docTableAudit.permanentInputs, 0, "PC UI Kit editor table must render clean text cells until double-click");
+    await page.screenshot({ path: join(screenshotDir, "dr-pc-opened.png") });
     await page.click('.dr-doc-toolbar button:has-text("← К списку")');
     await page.waitForSelector(".dr-list-view:not([hidden])");
 
@@ -561,26 +587,27 @@ test("Playwright E2E: Daily Reports PC (1440x900), Tablet (960x600), Phone (390x
     assert.equal(createAudit.hasPlanBtn, false, "Must NOT have Заполнить по плану button");
     assert.equal(createAudit.hasComment, false, "Must NOT have Комментарий field");
 
-    // Fill date 2027-01-02 (Saturday -> 9h norm) & add row
+    // Fill date 2027-01-02 (Saturday -> 9h norm) & add row -> auto-opens Employee editor!
     await page.fill('[data-dr-field="reportDate"]', "2027-01-02");
     await page.dispatchEvent('[data-dr-field="reportDate"]', "change");
     await page.click('.dr-doc-section button:has-text("Добавить")');
-    await page.waitForSelector(".dr-rows-table tbody tr");
+    await page.waitForSelector(".dr-rows-table tbody tr td.dg-cell-editing input");
 
-    // Check row inputs are empty by default (A3)
+    // Select employee -> auto-advances to startTime cell (empty by default per A3)!
+    await page.click('.dg-combo__menu button:has-text("Слепышева Елена Сергеевна")');
+    await page.waitForSelector('.dr-rows-table tbody tr input[aria-label="Начало работы, строка 1"]');
     const startVal = await page.inputValue('.dr-rows-table tbody tr input[aria-label="Начало работы, строка 1"]');
     assert.equal(startVal, "", "New row time must be empty (A3)");
 
-    // Select employee from allowed UI Kit groups
-    await page.click('.dr-rows-table tbody tr input[aria-label="Сотрудник, строка 1"]');
-    await page.click('.dg-combo__menu button:has-text("Слепышева Елена Сергеевна")');
     await page.fill('.dr-rows-table tbody tr input[aria-label="Начало работы, строка 1"]', "09:00");
-    await page.dispatchEvent('.dr-rows-table tbody tr input[aria-label="Начало работы, строка 1"]', "change");
+    await page.press('.dr-rows-table tbody tr input[aria-label="Начало работы, строка 1"]', "Enter");
+    await page.waitForSelector('.dr-rows-table tbody tr input[aria-label="Окончание работы, строка 1"]');
     await page.fill('.dr-rows-table tbody tr input[aria-label="Окончание работы, строка 1"]', "18:00");
-    await page.dispatchEvent('.dr-rows-table tbody tr input[aria-label="Окончание работы, строка 1"]', "change");
-
+    await page.press('.dr-rows-table tbody tr input[aria-label="Окончание работы, строка 1"]', "Enter");
+    await page.waitForSelector('.dr-rows-table tbody tr input[aria-label="За смену (ч), строка 1"]');
     const durVal = await page.inputValue('.dr-rows-table tbody tr input[aria-label="За смену (ч), строка 1"]');
     assert.equal(durVal, "09:00", "Duration must auto-calculate to 09:00");
+    await page.press('.dr-rows-table tbody tr input[aria-label="За смену (ч), строка 1"]', "Enter");
 
     await page.screenshot({ path: join(screenshotDir, "dr-pc-create.png") });
 

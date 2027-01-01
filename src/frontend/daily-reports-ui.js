@@ -3,8 +3,11 @@ import {
   acquireDocumentLock,
   applyDocumentLockState,
   applyPcRowSelectionClick,
+  attachPcCellEditTrigger,
   attachPcListKeyboardNav,
   attachPcRowSelectionGuard,
+  attachPcSelectAllShortcut,
+  attachPcTableEmptyContextMenu,
   createCollapsibleFilterRail,
   createContextMenu,
   createDataGridTable,
@@ -26,7 +29,9 @@ import {
   openColumnOrderDialog,
   postedStatusIcon,
   showDocPostingOverlay,
+  stepPcRowCellEditor,
   syncTableEmptyState,
+  triggerPcCellEdit,
 } from "./onec-ui-kit.js?v=dg-kit-29";
 import {
   createMobileDisclosure,
@@ -273,8 +278,16 @@ export function bootstrapDailyReports(section, { onSwitchCompanySection } = {}) 
   let docLockOthers = [];
   let docLockBannerHost = null;
   let selectedDocRowIdx = -1;
+  let selectedDocRowIds = new Set();
   let activeRowCombos = [];
   let activeDocShiftSelect = null;
+  let activeDocCleanup = [];
+  let activeCellEditor = null;
+  let docRowUidSeq = 1;
+  const ensureRowUid = (r) => {
+    if (!r._uid) r._uid = `dr-r-${docRowUidSeq++}`;
+    return r._uid;
+  };
 
   // DOM references
   let shellEl;
@@ -812,9 +825,11 @@ export function bootstrapDailyReports(section, { onSwitchCompanySection } = {}) 
 
     for (const item of listState.items) {
       const tr = document.createElement("tr");
+      tr.className = "dg-row";
       tr.dataset.docId = item.id;
+      if (!item.posted && !item.deletionMark) tr.classList.add("is-draft");
       if (item.isDeviation) tr.classList.add("dr-row--deviation");
-      if (item.deletionMark) tr.classList.add("dr-row--deleted");
+      if (item.deletionMark) tr.classList.add("dr-row--deleted", "is-deleted");
       if (listState.selectedIds.has(item.id)) tr.classList.add("is-selected");
 
       const normHours = Math.round((item.normSeconds || 36000) / 3600);
@@ -970,12 +985,20 @@ export function bootstrapDailyReports(section, { onSwitchCompanySection } = {}) 
   // ─── Document Lifecycle & Presence Lock ──────────────────────────────────
 
   function destroyDocControls() {
+    if (activeCellEditor) {
+      activeCellEditor.finish?.(false);
+      activeCellEditor = null;
+    }
     for (const cb of activeRowCombos) {
       cb?.destroy?.();
     }
     activeRowCombos = [];
     activeDocShiftSelect?.destroy?.();
     activeDocShiftSelect = null;
+    for (const fn of activeDocCleanup) {
+      try { fn(); } catch { /* ignore */ }
+    }
+    activeDocCleanup = [];
   }
 
   function releaseDocLock() {
@@ -1045,6 +1068,7 @@ export function bootstrapDailyReports(section, { onSwitchCompanySection } = {}) 
     };
     docDirty = false;
     selectedDocRowIdx = -1;
+    selectedDocRowIds = new Set();
     mode = "document";
     releaseDocLock();
     switchViewMode();
@@ -1094,6 +1118,7 @@ export function bootstrapDailyReports(section, { onSwitchCompanySection } = {}) 
       };
       docDirty = false;
       selectedDocRowIdx = -1;
+      selectedDocRowIds = new Set();
       mode = "document";
       switchViewMode();
       renderDocumentView();
@@ -1134,6 +1159,11 @@ export function bootstrapDailyReports(section, { onSwitchCompanySection } = {}) 
 
   async function saveDocument({ post = false, closeAfter = false } = {}) {
     if (!docState) return;
+    if (activeCellEditor) {
+      const cur = activeCellEditor;
+      activeCellEditor = null;
+      cur.finish?.(true);
+    }
     const access = getDailyReportsAccess();
     if (!access.canCreateEdit) return;
 
@@ -1582,9 +1612,9 @@ export function bootstrapDailyReports(section, { onSwitchCompanySection } = {}) 
     const tblToolbar = createTableToolbar({ left: rowControlsLeft, right: [] });
     docSection.append(tblToolbar.el);
 
-    const rowsScroll = el("div", "dr-rows-scroll");
+    const rowsScroll = el("div", "dr-rows-scroll dg-scroll dg-doc-scroll");
     const rowsTable = document.createElement("table");
-    rowsTable.className = "dr-rows-table";
+    rowsTable.className = "dg-table dg-table--editor dr-rows-table";
     const thead = document.createElement("thead");
     const headTr = document.createElement("tr");
     const colsDef = [
@@ -1608,15 +1638,39 @@ export function bootstrapDailyReports(section, { onSwitchCompanySection } = {}) 
     docSection.append(rowsScroll);
     docViewEl.append(docSection);
 
+    attachPcRowSelectionGuard(tbody);
+
+    const isPcEditorMode = () => document.documentElement.classList.contains("desktop-workspace");
+    const ROW_STEP_ORDER = ["employee", "startTime", "endTime", "durationText"];
+
+    function closeActiveCell(commit = true) {
+      if (!activeCellEditor) return;
+      const cur = activeCellEditor;
+      activeCellEditor = null;
+      cur.finish?.(commit);
+    }
+
+    function syncSelectedDocRowClasses() {
+      for (const tr of tbody.querySelectorAll("tr[data-row-uid]")) {
+        tr.classList.toggle("is-selected", selectedDocRowIds.has(tr.dataset.rowUid));
+      }
+      syncRowToolbarButtons();
+    }
+
     function syncRowToolbarButtons() {
-      if (moveUpBtn) moveUpBtn.disabled = selectedDocRowIdx <= 0;
-      if (moveDownBtn) moveDownBtn.disabled = selectedDocRowIdx < 0 || selectedDocRowIdx >= docState.rows.length - 1;
-      if (removeRowBtn) removeRowBtn.disabled = selectedDocRowIdx < 0 || selectedDocRowIdx >= docState.rows.length;
+      const singleIdx = selectedDocRowIds.size === 1
+        ? docState.rows.findIndex((r) => selectedDocRowIds.has(ensureRowUid(r)))
+        : -1;
+      selectedDocRowIdx = singleIdx;
+      if (moveUpBtn) moveUpBtn.disabled = singleIdx <= 0;
+      if (moveDownBtn) moveDownBtn.disabled = singleIdx < 0 || singleIdx >= docState.rows.length - 1;
+      if (removeRowBtn) removeRowBtn.disabled = selectedDocRowIds.size === 0;
       tabsCtrl.tabs.get("worked-time")?.setSum(`${docState.rows.length} стр.`);
     }
 
     function moveDocRow(delta) {
       if (!canEdit) return;
+      closeActiveCell(true);
       const idx = selectedDocRowIdx;
       const next = idx + delta;
       if (idx < 0 || next < 0 || next >= docState.rows.length) return;
@@ -1629,20 +1683,128 @@ export function bootstrapDailyReports(section, { onSwitchCompanySection } = {}) 
     }
 
     function deleteDocRow(idx) {
-      if (!canEdit || idx < 0 || idx >= docState.rows.length) return;
-      docState.rows.splice(idx, 1);
-      selectedDocRowIdx = Math.min(idx, docState.rows.length - 1);
+      if (!canEdit) return;
+      closeActiveCell(false);
+      if (idx !== undefined && idx >= 0 && idx < docState.rows.length) {
+        const uid = ensureRowUid(docState.rows[idx]);
+        docState.rows.splice(idx, 1);
+        selectedDocRowIds.delete(uid);
+      } else if (selectedDocRowIds.size > 0) {
+        docState.rows = docState.rows.filter((r) => !selectedDocRowIds.has(ensureRowUid(r)));
+        selectedDocRowIds.clear();
+      } else {
+        return;
+      }
+      selectedDocRowIdx = -1;
       docDirty = true;
       renderWorkRows();
       syncHeaderDayUi();
     }
 
+    function addEmptyWorkRow() {
+      closeActiveCell(true);
+      const nextRow = {
+        employeeId: "",
+        employeeName: "",
+        startTime: "",
+        endTime: "",
+        durationText: "",
+      };
+      ensureRowUid(nextRow);
+      docState.rows.push(nextRow);
+      selectedDocRowIds = new Set();
+      selectedDocRowIdx = -1;
+      docDirty = true;
+      renderWorkRows({ focusEmployeeRowIdx: docState.rows.length - 1 });
+      syncHeaderDayUi();
+    }
+
+    // Replace the "Добавить" & "Удалить" toolbar buttons' handlers to use addEmptyWorkRow / deleteDocRow()
+    const toolbarAddBtn = tblToolbar.left.querySelector(".dg-btn--primary");
+    if (toolbarAddBtn) {
+      toolbarAddBtn.onclick = null;
+      const freshAdd = toolbarAddBtn.cloneNode(true);
+      freshAdd.addEventListener("click", () => addEmptyWorkRow());
+      toolbarAddBtn.replaceWith(freshAdd);
+    }
+    if (removeRowBtn) {
+      const freshRm = removeRowBtn.cloneNode(true);
+      freshRm.addEventListener("click", () => deleteDocRow());
+      removeRowBtn.replaceWith(freshRm);
+      removeRowBtn = freshRm;
+    }
+
+    // Empty area right-click menu ("Добавить сотрудника")
+    if (canEdit) {
+      const detachEmptyCtx = attachPcTableEmptyContextMenu(rowsScroll, {
+        ctxCtrl: listCtxMenu,
+        getItems: () => [
+          {
+            label: "Добавить сотрудника",
+            icon: ICONS.plus,
+            onClick: () => addEmptyWorkRow(),
+          },
+        ],
+      });
+      activeDocCleanup.push(detachEmptyCtx);
+    }
+
+    // Ctrl+A selects all rows in "Отработанное время" table (PC UI Kit standard)
+    const selectAllHandle = attachPcSelectAllShortcut({
+      isActive: () => active && !section.hidden && mode === "document" && Boolean(docState?.rows?.length),
+      onSelectAll: () => {
+        selectedDocRowIds = new Set(docState.rows.map((r) => ensureRowUid(r)));
+        syncSelectedDocRowClasses();
+        return true;
+      },
+    });
+    activeDocCleanup.push(() => selectAllHandle.destroy());
+
+    // Keyboard navigation inside document rows table (↑/↓, Enter/F2, Del, Esc)
+    const onDocTableKeyDown = (event) => {
+      if (!active || section.hidden || mode !== "document" || !docState) return;
+      if (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable='true']")) return;
+      if (document.querySelector(".dg-ctx-menu:not([hidden]), .dg-confirm-dialog[open]")) return;
+      const total = docState.rows.length;
+      if (!total) return;
+
+      if (event.key === "Escape" && selectedDocRowIds.size > 0) {
+        selectedDocRowIds.clear();
+        syncSelectedDocRowClasses();
+        return;
+      }
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const curIdx = selectedDocRowIdx >= 0 ? selectedDocRowIdx : (event.key === "ArrowDown" ? -1 : total);
+        const nextIdx = Math.max(0, Math.min(total - 1, curIdx + (event.key === "ArrowDown" ? 1 : -1)));
+        selectedDocRowIds = new Set([ensureRowUid(docState.rows[nextIdx])]);
+        syncSelectedDocRowClasses();
+        const tr = tbody.querySelector(`tr[data-row-idx="${nextIdx}"]`);
+        tr?.scrollIntoView({ block: "nearest" });
+        return;
+      }
+      if ((event.key === "Enter" || event.key === "F2") && canEdit && selectedDocRowIdx >= 0) {
+        event.preventDefault();
+        const empTd = tbody.querySelector(`tr[data-row-idx="${selectedDocRowIdx}"] td[data-dg-edit-cell="employee"]`);
+        if (empTd) triggerPcCellEdit(empTd);
+        return;
+      }
+      if (event.key === "Delete" && canEdit && selectedDocRowIds.size > 0) {
+        event.preventDefault();
+        deleteDocRow();
+      }
+    };
+    document.addEventListener("keydown", onDocTableKeyDown);
+    activeDocCleanup.push(() => document.removeEventListener("keydown", onDocTableKeyDown));
+
     function renderWorkRows({ focusEmployeeRowIdx = -1 } = {}) {
+      closeActiveCell(false);
       for (const cb of activeRowCombos) {
         cb?.destroy?.();
       }
       activeRowCombos = [];
 
+      const pcMode = isPcEditorMode();
       const frag = document.createDocumentFragment();
       const baseOptions = lookups.employees.map((e) => ({
         id: e.id,
@@ -1650,28 +1812,74 @@ export function bootstrapDailyReports(section, { onSwitchCompanySection } = {}) 
         meta: e.groupName || "",
       }));
 
+      let focusTargetCell = null;
       let focusInputTarget = null;
 
       docState.rows.forEach((row, idx) => {
+        const uid = ensureRowUid(row);
         const tr = document.createElement("tr");
+        tr.className = "dg-row";
         tr.dataset.rowIdx = String(idx);
-        if (idx === selectedDocRowIdx) tr.classList.add("is-selected");
+        tr.dataset.rowUid = uid;
+        if (selectedDocRowIds.has(uid)) tr.classList.add("is-selected");
 
         const calc = computeRowDuration(row);
         if (!calc.valid) tr.classList.add("dr-work-row--invalid");
 
-        tr.addEventListener("mousedown", (ev) => {
-          // Clicking an input inside the row edits that field without turning the whole row yellow;
-          // clicking the row number or non-input cell selects the row for ↑/↓/Delete toolbar actions.
+        // Unified UI Kit single/Shift/Ctrl row selection
+        tr.addEventListener("click", (ev) => {
           if (ev.target.closest("input, button, .dg-combo__menu")) return;
-          if (selectedDocRowIdx !== idx) {
-            selectedDocRowIdx = idx;
-            for (const other of tbody.querySelectorAll("tr")) {
-              other.classList.toggle("is-selected", Number(other.dataset.rowIdx) === idx);
-            }
-            syncRowToolbarButtons();
-          }
+          const orderedKeys = docState.rows.map((r) => ensureRowUid(r));
+          const anchorUid = selectedDocRowIdx >= 0 && docState.rows[selectedDocRowIdx]
+            ? ensureRowUid(docState.rows[selectedDocRowIdx])
+            : null;
+          const res = applyPcRowSelectionClick(ev, {
+            key: uid,
+            orderedKeys,
+            selectedSet: selectedDocRowIds,
+            anchorKey: anchorUid,
+          });
+          if (res.textSelected) return;
+          syncSelectedDocRowClasses();
         });
+
+        // Row PKM menu
+        if (canEdit) {
+          tr.addEventListener("contextmenu", (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            if (!selectedDocRowIds.has(uid)) {
+              selectedDocRowIds = new Set([uid]);
+              syncSelectedDocRowClasses();
+            }
+            const count = selectedDocRowIds.size;
+            const items = [];
+            if (count === 1 && pcMode) {
+              items.push({
+                label: "Изменить сотрудника",
+                icon: ICONS.pencil,
+                onClick: () => {
+                  const empCell = tr.querySelector('td[data-dg-edit-cell="employee"]');
+                  if (empCell) triggerPcCellEdit(empCell);
+                },
+              });
+            }
+            items.push({
+              label: "Добавить сотрудника",
+              icon: ICONS.plus,
+              onClick: () => addEmptyWorkRow(),
+            });
+            items.push({ divider: true });
+            items.push({
+              label: count > 1 ? `Удалить строки (${count})` : "Удалить строку",
+              shortcut: "Del",
+              icon: ICONS.trash,
+              danger: true,
+              onClick: () => deleteDocRow(),
+            });
+            listCtxMenu.open(ev, items);
+          });
+        }
 
         // 1. Line number
         const tdNum = el("td", "dr-col-num");
@@ -1680,9 +1888,6 @@ export function bootstrapDailyReports(section, { onSwitchCompanySection } = {}) 
           el("span", "", String(idx + 1)),
         );
 
-        // 2. Employee (strictly allowed UI Kit groups)
-        const tdEmp = el("td", "dr-col-emp");
-        tdEmp.append(el("span", "dr-mobile-row-label", "Сотрудник"));
         const rowEmpOptions = [...baseOptions];
         if (row.employeeId && !rowEmpOptions.some((o) => o.id === row.employeeId)) {
           rowEmpOptions.unshift({
@@ -1691,98 +1896,281 @@ export function bootstrapDailyReports(section, { onSwitchCompanySection } = {}) 
             meta: "Из документа",
           });
         }
-        if (canEdit) {
-          const combo = createSearchableCombobox({
-            placeholder: "Выберите сотрудника…",
-            ariaLabel: `Сотрудник, строка ${idx + 1}`,
-            options: rowEmpOptions,
-            value: row.employeeId,
-            displayValue: row.employeeName,
-            allowClear: true,
-            onSelect: (empId, empName) => {
-              row.employeeId = empId || "";
-              row.employeeName = empName || "";
-              docDirty = true;
-            },
-            onClear: () => {
-              row.employeeId = "";
-              row.employeeName = "";
-              docDirty = true;
-            },
-          });
-          activeRowCombos.push(combo);
-          tdEmp.append(combo.el);
-          if (idx === focusEmployeeRowIdx) {
-            focusInputTarget = combo.input;
+
+        // 2. Employee cell
+        const tdEmp = el("td", `dr-col-emp${pcMode && canEdit ? " dg-cell-editable" : ""}`);
+        tdEmp.dataset.dgEditCell = "employee";
+        // 3. Start time cell
+        const tdStart = el("td", `dr-col-time dr-col-start${pcMode && canEdit ? " dg-cell-editable" : ""}`);
+        tdStart.dataset.dgEditCell = "startTime";
+        // 4. End time cell
+        const tdEnd = el("td", `dr-col-time dr-col-end${pcMode && canEdit ? " dg-cell-editable" : ""}`);
+        tdEnd.dataset.dgEditCell = "endTime";
+        // 5. Duration cell
+        const tdDur = el("td", `dr-col-dur${pcMode && canEdit ? " dg-cell-editable" : ""}`);
+        tdDur.dataset.dgEditCell = "durationText";
+
+        if (pcMode) {
+          // ── PC UI Kit: clean plain text cells + click-to-edit (double-click / F2 / Enter) ──
+          const paintEmpCell = () => {
+            tdEmp.classList.remove("dg-cell-editing");
+            if (row.employeeName) {
+              tdEmp.textContent = row.employeeName;
+              tdEmp.title = canEdit ? `${row.employeeName} (двойной клик — изменить)` : row.employeeName;
+            } else {
+              tdEmp.replaceChildren(el("span", "dr-cell-placeholder", "Выберите сотрудника…"));
+              tdEmp.title = canEdit ? "Двойной клик — выбрать сотрудника" : "";
+            }
+          };
+
+          const paintTimeCells = () => {
+            const nextCalc = computeRowDuration(row);
+            tr.classList.toggle("dr-work-row--invalid", !nextCalc.valid);
+            if (!tdStart.classList.contains("dg-cell-editing")) {
+              if (row.startTime) {
+                tdStart.textContent = row.startTime;
+              } else {
+                tdStart.replaceChildren(el("span", "dr-cell-placeholder", "—"));
+              }
+            }
+            if (!tdEnd.classList.contains("dg-cell-editing")) {
+              if (row.endTime) {
+                tdEnd.textContent = row.endTime;
+              } else {
+                tdEnd.replaceChildren(el("span", "dr-cell-placeholder", "—"));
+              }
+            }
+            if (!tdDur.classList.contains("dg-cell-editing")) {
+              const durVal = nextCalc.valid ? (nextCalc.text || row.durationText || "") : "";
+              if (durVal) {
+                row.durationText = durVal;
+                tdDur.textContent = durVal;
+              } else {
+                tdDur.replaceChildren(el("span", "dr-cell-placeholder", "—"));
+              }
+            }
+            syncHeaderDayUi();
+          };
+
+          paintEmpCell();
+          paintTimeCells();
+
+          if (canEdit) {
+            attachPcCellEditTrigger(tdEmp, () => {
+              if (activeCellEditor?.td === tdEmp) return;
+              closeActiveCell(true);
+              tdEmp.classList.add("dg-cell-editing");
+              let finished = false;
+              let combo = null;
+              const finish = (advance = false) => {
+                if (finished) return;
+                finished = true;
+                if (activeCellEditor?.td === tdEmp) activeCellEditor = null;
+                combo?.destroy?.();
+                paintEmpCell();
+                if (advance) {
+                  stepPcRowCellEditor(tr, "employee", 1, { fieldOrder: ROW_STEP_ORDER, wrapToNextRow: false });
+                }
+              };
+              combo = createSearchableCombobox({
+                placeholder: "Выберите сотрудника…",
+                ariaLabel: `Сотрудник, строка ${idx + 1}`,
+                options: rowEmpOptions,
+                value: row.employeeId,
+                displayValue: row.employeeName,
+                allowClear: true,
+                onSelect: (empId, empName) => {
+                  row.employeeId = empId || "";
+                  row.employeeName = empName || "";
+                  docDirty = true;
+                  if (empId) finish(true);
+                },
+                onClear: () => {
+                  row.employeeId = "";
+                  row.employeeName = "";
+                  docDirty = true;
+                },
+              });
+              activeRowCombos.push(combo);
+              combo.input.addEventListener("keydown", (ke) => {
+                if (ke.key === "Escape") {
+                  ke.preventDefault();
+                  ke.stopPropagation();
+                  finish(false);
+                } else if (ke.key === "Tab") {
+                  ke.preventDefault();
+                  finish(false);
+                  stepPcRowCellEditor(tr, "employee", ke.shiftKey ? -1 : 1, { fieldOrder: ROW_STEP_ORDER });
+                }
+              });
+              combo.input.addEventListener("blur", () => {
+                setTimeout(() => {
+                  if (!finished && document.activeElement !== combo.input && !combo.dropdown.contains(document.activeElement)) {
+                    finish(false);
+                  }
+                }, 160);
+              });
+              activeCellEditor = { td: tdEmp, finish: () => finish(false) };
+              tdEmp.replaceChildren(combo.el);
+              combo.input.focus();
+              void combo.open();
+            });
+
+            const attachTimeCellEditor = (cell, fieldKey, ariaLabel) => {
+              attachPcCellEditTrigger(cell, () => {
+                if (activeCellEditor?.td === cell) return;
+                closeActiveCell(true);
+                cell.classList.add("dg-cell-editing");
+                const prevVal = row[fieldKey] || "";
+                const inp = document.createElement("input");
+                inp.type = "time";
+                inp.className = "dg-input dg-cell-input dr-time-input";
+                inp.setAttribute("aria-label", ariaLabel);
+                inp.value = prevVal;
+
+                let finished = false;
+                const finish = (commit = true) => {
+                  if (finished) return;
+                  finished = true;
+                  if (activeCellEditor?.td === cell) activeCellEditor = null;
+                  cell.classList.remove("dg-cell-editing");
+                  if (commit) {
+                    const nextVal = inp.value || "";
+                    if (nextVal !== prevVal) {
+                      row[fieldKey] = nextVal;
+                      docDirty = true;
+                    }
+                  }
+                  paintTimeCells();
+                };
+
+                inp.addEventListener("change", () => {
+                  row[fieldKey] = inp.value || "";
+                  docDirty = true;
+                  const nextCalc = computeRowDuration(row);
+                  if (fieldKey !== "durationText" && nextCalc.valid) {
+                    row.durationText = nextCalc.text;
+                  }
+                  syncHeaderDayUi();
+                });
+
+                inp.addEventListener("keydown", (ke) => {
+                  if (ke.key === "Enter") {
+                    ke.preventDefault();
+                    finish(true);
+                    stepPcRowCellEditor(tr, fieldKey, 1, { fieldOrder: ROW_STEP_ORDER, wrapToNextRow: false });
+                  } else if (ke.key === "Escape") {
+                    ke.preventDefault();
+                    ke.stopPropagation();
+                    finish(false);
+                  } else if (ke.key === "Tab") {
+                    ke.preventDefault();
+                    finish(true);
+                    stepPcRowCellEditor(tr, fieldKey, ke.shiftKey ? -1 : 1, { fieldOrder: ROW_STEP_ORDER });
+                  }
+                });
+                inp.addEventListener("blur", () => finish(true));
+
+                activeCellEditor = { td: cell, finish };
+                cell.replaceChildren(inp);
+                inp.focus();
+              });
+            };
+
+            attachTimeCellEditor(tdStart, "startTime", `Начало работы, строка ${idx + 1}`);
+            attachTimeCellEditor(tdEnd, "endTime", `Окончание работы, строка ${idx + 1}`);
+            attachTimeCellEditor(tdDur, "durationText", `За смену (ч), строка ${idx + 1}`);
+
+            if (idx === focusEmployeeRowIdx) {
+              focusTargetCell = tdEmp;
+            }
           }
         } else {
-          tdEmp.append(el("span", "", row.employeeName || "—"));
-        }
-
-        // 3. Start time
-        const tdStart = el("td", "dr-col-time dr-col-start");
-        tdStart.append(el("span", "dr-mobile-row-label", "Начало работы"));
-        const startInput = document.createElement("input");
-        startInput.type = "time";
-        startInput.className = "dg-input dr-time-input";
-        startInput.setAttribute("aria-label", `Начало работы, строка ${idx + 1}`);
-        startInput.value = row.startTime || "";
-        startInput.disabled = !canEdit;
-
-        // 4. End time
-        const tdEnd = el("td", "dr-col-time dr-col-end");
-        tdEnd.append(el("span", "dr-mobile-row-label", "Окончание работы"));
-        const endInput = document.createElement("input");
-        endInput.type = "time";
-        endInput.className = "dg-input dr-time-input";
-        endInput.setAttribute("aria-label", `Окончание работы, строка ${idx + 1}`);
-        endInput.value = row.endTime || "";
-        endInput.disabled = !canEdit;
-
-        // 5. Duration ("За смену (ч)")
-        const tdDur = el("td", "dr-col-dur");
-        tdDur.append(el("span", "dr-mobile-row-label", "За смену (ч)"));
-        const durInput = document.createElement("input");
-        durInput.type = "time";
-        durInput.className = "dg-input dr-time-input";
-        durInput.setAttribute("aria-label", `За смену (ч), строка ${idx + 1}`);
-        durInput.value = calc.valid ? (calc.text || row.durationText || "") : "";
-        durInput.disabled = !canEdit;
-        if (!calc.valid) endInput.classList.add("is-invalid");
-
-        const recomputeTimeRow = () => {
-          const nextCalc = computeRowDuration(row);
-          tr.classList.toggle("dr-work-row--invalid", !nextCalc.valid);
-          endInput.classList.toggle("is-invalid", !nextCalc.valid);
-          if (nextCalc.valid) {
-            row.durationText = nextCalc.text;
-            durInput.value = nextCalc.text;
+          // ── Mobile / Tablet touch-friendly direct inputs inside cards ──
+          tdEmp.append(el("span", "dr-mobile-row-label", "Сотрудник"));
+          if (canEdit) {
+            const combo = createSearchableCombobox({
+              placeholder: "Выберите сотрудника…",
+              ariaLabel: `Сотрудник, строка ${idx + 1}`,
+              options: rowEmpOptions,
+              value: row.employeeId,
+              displayValue: row.employeeName,
+              allowClear: true,
+              onSelect: (empId, empName) => {
+                row.employeeId = empId || "";
+                row.employeeName = empName || "";
+                docDirty = true;
+              },
+              onClear: () => {
+                row.employeeId = "";
+                row.employeeName = "";
+                docDirty = true;
+              },
+            });
+            activeRowCombos.push(combo);
+            tdEmp.append(combo.el);
+            if (idx === focusEmployeeRowIdx) focusInputTarget = combo.input;
           } else {
-            row.durationText = "";
-            durInput.value = "";
+            tdEmp.append(el("span", "", row.employeeName || "—"));
           }
-          syncHeaderDayUi();
-        };
 
-        startInput.addEventListener("change", () => {
-          row.startTime = startInput.value;
-          docDirty = true;
-          recomputeTimeRow();
-        });
-        endInput.addEventListener("change", () => {
-          row.endTime = endInput.value;
-          docDirty = true;
-          recomputeTimeRow();
-        });
-        durInput.addEventListener("change", () => {
-          row.durationText = durInput.value;
-          docDirty = true;
-          syncHeaderDayUi();
-        });
+          tdStart.append(el("span", "dr-mobile-row-label", "Начало работы"));
+          const startInput = document.createElement("input");
+          startInput.type = "time";
+          startInput.className = "dg-input dr-time-input";
+          startInput.setAttribute("aria-label", `Начало работы, строка ${idx + 1}`);
+          startInput.value = row.startTime || "";
+          startInput.disabled = !canEdit;
 
-        tdStart.append(startInput);
-        tdEnd.append(endInput);
-        tdDur.append(durInput);
+          tdEnd.append(el("span", "dr-mobile-row-label", "Окончание работы"));
+          const endInput = document.createElement("input");
+          endInput.type = "time";
+          endInput.className = "dg-input dr-time-input";
+          endInput.setAttribute("aria-label", `Окончание работы, строка ${idx + 1}`);
+          endInput.value = row.endTime || "";
+          endInput.disabled = !canEdit;
+
+          tdDur.append(el("span", "dr-mobile-row-label", "За смену (ч)"));
+          const durInput = document.createElement("input");
+          durInput.type = "time";
+          durInput.className = "dg-input dr-time-input";
+          durInput.setAttribute("aria-label", `За смену (ч), строка ${idx + 1}`);
+          durInput.value = calc.valid ? (calc.text || row.durationText || "") : "";
+          durInput.disabled = !canEdit;
+          if (!calc.valid) endInput.classList.add("is-invalid");
+
+          const recomputeTimeRow = () => {
+            const nextCalc = computeRowDuration(row);
+            tr.classList.toggle("dr-work-row--invalid", !nextCalc.valid);
+            endInput.classList.toggle("is-invalid", !nextCalc.valid);
+            if (nextCalc.valid) {
+              row.durationText = nextCalc.text;
+              durInput.value = nextCalc.text;
+            } else {
+              row.durationText = "";
+              durInput.value = "";
+            }
+            syncHeaderDayUi();
+          };
+          startInput.addEventListener("change", () => {
+            row.startTime = startInput.value;
+            docDirty = true;
+            recomputeTimeRow();
+          });
+          endInput.addEventListener("change", () => {
+            row.endTime = endInput.value;
+            docDirty = true;
+            recomputeTimeRow();
+          });
+          durInput.addEventListener("change", () => {
+            row.durationText = durInput.value;
+            docDirty = true;
+            syncHeaderDayUi();
+          });
+          tdStart.append(startInput);
+          tdEnd.append(endInput);
+          tdDur.append(durInput);
+        }
 
         tr.append(tdNum, tdEmp, tdStart, tdEnd, tdDur);
 
@@ -1811,7 +2199,9 @@ export function bootstrapDailyReports(section, { onSwitchCompanySection } = {}) 
         compact: true,
       });
       syncRowToolbarButtons();
-      if (focusInputTarget) {
+      if (focusTargetCell) {
+        requestAnimationFrame(() => triggerPcCellEdit(focusTargetCell));
+      } else if (focusInputTarget) {
         requestAnimationFrame(() => focusInputTarget.focus());
       }
     }
@@ -1885,7 +2275,7 @@ export function bootstrapDailyReports(section, { onSwitchCompanySection } = {}) 
     initialized = true;
 
     section.replaceChildren();
-    shellEl = el("div", "dg-doc-section dr-shell");
+    shellEl = el("div", "dg-shell dg-doc-section dr-shell");
 
     // Mobile/tablet Company header + subtabs (hidden on PC desktop-workspace via CSS)
     const mobileHeader = el("header", "personnel-header company-mobile-header");
