@@ -2279,7 +2279,7 @@ export function bootstrapDailyReports(section, { onSwitchCompanySection } = {}) 
     initialized = true;
 
     section.replaceChildren();
-    shellEl = el("div", "dg-shell dg-doc-section dr-shell");
+    shellEl = el("div", "dg-shell dr-shell");
 
     // Mobile/tablet Company header + subtabs (hidden on PC desktop-workspace via CSS)
     const mobileHeader = el("header", "personnel-header company-mobile-header");

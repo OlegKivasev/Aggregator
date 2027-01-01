@@ -183,7 +183,7 @@ export function bootstrapEmployees(section, { onSwitchCompanySection } = {}) {
   mobileBrand.append(titleEl, mobileNav);
   mobileHeader.append(mobileBrand);
 
-  const shell = el("div", "dg-doc-section emp-shell");
+  const shell = el("div", "dg-shell emp-shell");
 
   // Top 1C toolbar: search + "Ещё ▾" on the right (matches screenshot & onec-documents-ui.md)
   const toolbar = el("div", "dg-toolbar emp-toolbar");

@@ -183,7 +183,7 @@ export function bootstrapMoney(section) {
 
   section.replaceChildren();
 
-  const shell = node("div", undefined, "dg-doc-section mny-shell");
+  const shell = node("div", undefined, "dg-shell mny-shell");
 
   // Mobile/Classic header (hidden inside PC desktop-workspace where tab bar shows title)
   const mobileHeader = node("header", undefined, "mny-mobile-header");

@@ -472,6 +472,11 @@ test("Playwright E2E: Daily Reports PC (1440x900), Tablet (960x600), Phone (390x
         };
       });
       const nativeSelects = [...sec.querySelectorAll("select")].filter((s) => s.offsetParent !== null).length;
+      const shell = sec.querySelector(".dr-shell");
+      const toolbar = sec.querySelector(".dr-list-view .dg-toolbar");
+      const secRect = sec.getBoundingClientRect();
+      const tbRect = toolbar?.getBoundingClientRect();
+      const shellStyle = shell ? getComputedStyle(shell) : null;
       const rows = [...sec.querySelectorAll("tbody tr[data-doc-id]")].map((tr) => ({
         id: tr.dataset.docId,
         date: tr.querySelector(".dr-col-date")?.textContent?.trim(),
@@ -479,10 +484,29 @@ test("Playwright E2E: Daily Reports PC (1440x900), Tablet (960x600), Phone (390x
         isDev: tr.classList.contains("dr-row--deviation"),
         bg: getComputedStyle(tr.querySelector("td:nth-child(2)")).backgroundColor,
       }));
-      return { headers, nativeSelects, rows };
+      return {
+        headers,
+        nativeSelects,
+        rows,
+        shellHasDocSection: Boolean(shell?.classList.contains("dg-doc-section")),
+        shellPadding: shellStyle
+          ? [shellStyle.paddingTop, shellStyle.paddingRight, shellStyle.paddingBottom, shellStyle.paddingLeft]
+          : [],
+        toolbarBg: toolbar ? getComputedStyle(toolbar).backgroundColor : "",
+        toolbarFlush: Boolean(
+          tbRect
+          && Math.abs(tbRect.top - secRect.top) <= 1
+          && Math.abs(tbRect.left - secRect.left) <= 1
+          && Math.abs(tbRect.right - secRect.right) <= 1,
+        ),
+      };
     });
 
     assert.equal(listAudit.nativeSelects, 0, "PC view must have 0 visible native <select>");
+    assert.equal(listAudit.shellHasDocSection, false, "Outer ledger shell must NOT use padded .dg-doc-section");
+    assert.deepEqual(listAudit.shellPadding, ["0px", "0px", "0px", "0px"], "Outer ledger shell must have 0px padding");
+    assert.equal(listAudit.toolbarBg, "rgb(255, 255, 255)", "Top command toolbar with Создать must have pure white background");
+    assert.equal(listAudit.toolbarFlush, true, "Top command toolbar must sit flush edge-to-edge with section");
     assert.ok(!listAudit.headers.some((h) => h.text.includes("Продолжительность дня")), "Empty Продолжительность дня column must be hidden");
     assert.ok(!listAudit.headers.some((h) => h.clipped), `No clipped table headers: ${JSON.stringify(listAudit.headers)}`);
     // Newest on top: 30.12.2026 -> 26.12.2026 -> 20.12.2026

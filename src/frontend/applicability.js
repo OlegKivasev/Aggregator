@@ -9,14 +9,14 @@ import { bootstrapRepairs } from "./repairs-ui.js?v=partial-import-17";
 import { bootstrapNomenclature } from "./nomenclature-ui.js?v=row-sel-2";
 import { bootstrapSupplierOrders } from "./supplier-orders-ui.js?v=partial-import-6";
 import { bootstrapPersonnel } from "./personnel-ui.js?v=company-1";
-import { bootstrapEmployees } from "./employees-ui.js?v=company-2";
-import { bootstrapDailyReports, getDailyReportsAccess } from "./daily-reports-ui.js?v=daily-reports-5";
+import { bootstrapEmployees } from "./employees-ui.js?v=company-3";
+import { bootstrapDailyReports, getDailyReportsAccess } from "./daily-reports-ui.js?v=daily-reports-6";
 import { bootstrapSalary } from "./salary-ui.js?v=company-payout-6";
-import { bootstrapMoney } from "./money-ui.js?v=money-3";
+import { bootstrapMoney } from "./money-ui.js?v=money-4";
 import { bootstrapSales } from "./sales-certificates-ui.js?v=certs-2";
 import { bootstrapCustomers } from "./customers-ui.js?v=customers-11";
 import { bootstrapVehicleParts } from "./vehicle-parts-ui.js";
-import { bootstrapLabelPrinting } from "./label-printing-ui.js?v=label-print-11";
+import { bootstrapLabelPrinting } from "./label-printing-ui.js?v=label-print-12";
 import { bootstrapDesktopWorkspace } from "./desktop-workspace.js?v=dw-daily-reports-1";
 import { moveApplicabilityGroupRelative, moveApplicabilityTabIntoGroup, moveApplicabilityTabOutOfGroup, moveApplicabilityTabRelative, nextApplicabilityGroupNumber, normalizeApplicabilityGroupName, restoreApplicabilityGroups } from "./applicability-tab-groups.js";
 

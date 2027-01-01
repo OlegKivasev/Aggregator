@@ -1388,7 +1388,7 @@ export function bootstrapLabelPrinting(section, { onClose } = {}) {
   void loadGlobalFormLayoutsOnce();
 
   // --- Root Shell (no duplicate top title bar — active form title is in desktop-workspace topbar) ---
-  const shell = node("div", undefined, "lp-shell dg-doc-section");
+  const shell = node("div", undefined, "dg-shell lp-shell");
 
   const openColumnsDialog = () => {
     const globalDef = getCachedGlobalFormLayout(FORM_KEY);

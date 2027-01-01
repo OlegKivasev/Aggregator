@@ -61,7 +61,7 @@ html:not(.desktop-workspace) .mny-mobile-header {
   gap: 10px;
   padding: 8px 12px;
   border-bottom: 1px solid var(--dg-border, #dbe3ec);
-  background: var(--dg-toolbar-bg, #f7f9fc);
+  background: var(--dg-canvas, #ffffff);
   flex-shrink: 0;
   flex-wrap: wrap;
 }

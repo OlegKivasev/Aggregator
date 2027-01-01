@@ -95,6 +95,11 @@ html.desktop-workspace .dg-shell {
   min-height: 0;
   flex: 1 1 auto;
 }
+html.desktop-workspace .function-content > section[id$="-function"] > .dg-shell,
+html.desktop-workspace .dg-ledger-section > .dg-shell,
+html.desktop-workspace .dg-ledger-section > .dg-doc-section {
+  padding: 0 !important;
+}
 
 .dg-toolbar {
   flex: 0 0 auto;
@@ -103,7 +108,7 @@ html.desktop-workspace .dg-shell {
   justify-content: space-between;
   gap: 10px;
   padding: 7px 12px;
-  background: var(--dg-chrome);
+  background: var(--dg-canvas);
   border-bottom: 1px solid var(--dg-rule);
   flex-wrap: wrap;
 }
@@ -5098,7 +5103,7 @@ html.desktop-workspace .dg-doc-section > .dg-doc-scroll {
   flex-wrap: wrap;
   gap: 8px;
   padding: 8px 12px;
-  background: var(--dg-surface-2, #f8fafc);
+  background: var(--dg-canvas, #ffffff);
   border-bottom: 1px solid var(--dg-rule, #d8e1ec);
 }
 .dg-inventory .dg-toolbar__group {

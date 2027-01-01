@@ -1078,7 +1078,8 @@ html:not(.desktop-workspace) .repairs-pc-filters-toggle {
     box-shadow: none !important;
     background: var(--surface);
   }
-  html.desktop-workspace .function-content > section[id$="-function"]:not([hidden]):has(> .dg-doc-section) {
+  html.desktop-workspace .function-content > section[id$="-function"]:not([hidden]):has(> .dg-doc-section),
+  html.desktop-workspace .function-content > section[id$="-function"]:not([hidden]):has(> .dg-shell) {
     height: calc(100dvh - var(--dw-topbar-h) - var(--dw-garland-offset));
     display: flex;
     flex-direction: column;
