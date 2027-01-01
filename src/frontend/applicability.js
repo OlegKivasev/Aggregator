@@ -11,14 +11,15 @@ import { bootstrapSupplierOrders } from "./supplier-orders-ui.js?v=partial-impor
 import { bootstrapPersonnel } from "./personnel-ui.js?v=company-1";
 import { bootstrapEmployees } from "./employees-ui.js?v=company-6";
 import { bootstrapDailyReports, getDailyReportsAccess } from "./daily-reports-ui.js?v=daily-reports-8";
-import { bootstrapReminders } from "./reminders-ui.js?v=reminders-1";
+import { bootstrapReminders } from "./reminders-ui.js?v=reminders-2";
+import { bootstrapTasks } from "./tasks-ui.js?v=tasks-1";
 import { bootstrapSalary } from "./salary-ui.js?v=company-payout-12";
 import { bootstrapMoney } from "./money-ui.js?v=money-4";
 import { bootstrapSales } from "./sales-certificates-ui.js?v=certs-2";
 import { bootstrapCustomers } from "./customers-ui.js?v=customers-12";
 import { bootstrapVehicleParts } from "./vehicle-parts-ui.js";
 import { bootstrapLabelPrinting } from "./label-printing-ui.js?v=label-print-12";
-import { bootstrapDesktopWorkspace } from "./desktop-workspace.js?v=dw-reminders-1";
+import { bootstrapDesktopWorkspace } from "./desktop-workspace.js?v=dw-tasks-1";
 import { moveApplicabilityGroupRelative, moveApplicabilityTabIntoGroup, moveApplicabilityTabOutOfGroup, moveApplicabilityTabRelative, nextApplicabilityGroupNumber, normalizeApplicabilityGroupName, restoreApplicabilityGroups } from "./applicability-tab-groups.js";
 
 const markupFunction = document.querySelector("#markup-function");
@@ -131,6 +132,8 @@ const employeesFunction = document.querySelector("#employees-function");
 const employeesTab = document.querySelector("#employees-function-tab");
 const dailyReportsFunction = document.querySelector("#daily-reports-function");
 const dailyReportsTab = document.querySelector("#daily-reports-function-tab");
+const tasksFunction = document.querySelector("#tasks-function");
+const tasksTab = document.querySelector("#tasks-function-tab");
 const remindersFunction = document.querySelector("#reminders-function");
 const remindersTab = document.querySelector("#reminders-function-tab");
 const salaryFunction = document.querySelector("#salary-function");
@@ -143,22 +146,24 @@ const onSwitchCompanySection = (target) => {
 const personnelUi = bootstrapPersonnel(personnelFunction, { onSwitchCompanySection });
 const employeesUi = bootstrapEmployees(employeesFunction, { onSwitchCompanySection });
 const dailyReportsUi = bootstrapDailyReports(dailyReportsFunction, { onSwitchCompanySection });
+const openSectionFromWidgets = (fnKey) => {
+  if (desktopWorkspace?.isEnabled?.()) {
+    document.dispatchEvent(new CustomEvent("aggregator-dw-open-function", { detail: { functionKey: fnKey } }));
+  } else {
+    setActiveFunction(fnKey);
+  }
+};
+const openPricingSearchFromWidgets = (article) => {
+  openSectionFromWidgets("markup");
+  document.dispatchEvent(new CustomEvent("aggregator-pricing-search", { detail: article }));
+};
 const remindersUi = bootstrapReminders(remindersFunction, {
-  openFunction: (fnKey) => {
-    if (desktopWorkspace?.isEnabled?.()) {
-      document.dispatchEvent(new CustomEvent("aggregator-dw-open-function", { detail: { functionKey: fnKey } }));
-    } else {
-      setActiveFunction(fnKey);
-    }
-  },
-  openPricingSearch: (article) => {
-    if (desktopWorkspace?.isEnabled?.()) {
-      document.dispatchEvent(new CustomEvent("aggregator-dw-open-function", { detail: { functionKey: "markup" } }));
-    } else {
-      setActiveFunction("markup");
-    }
-    document.dispatchEvent(new CustomEvent("aggregator-pricing-search", { detail: article }));
-  },
+  openFunction: openSectionFromWidgets,
+  openPricingSearch: openPricingSearchFromWidgets,
+});
+const tasksUi = bootstrapTasks(tasksFunction, {
+  openFunction: openSectionFromWidgets,
+  openPricingSearch: openPricingSearchFromWidgets,
 });
 const salaryUi = bootstrapSalary(salaryFunction, { onSwitchCompanySection });
 const moneyFunction = document.querySelector("#money-function");
@@ -336,9 +341,9 @@ let desktopWorkspace = null;
 
 const setActiveFunction = (name, options = {}) => {
   const user = window.aggregatorAuthState?.user;
-  const permissionFor = { markup: "markup", applicability: "applicability", repairs: "repairs", nomenclature: "nomenclature", purchasing: "purchasing", receipts: "purchasing", inventory: "admin", "label-printing": ["nomenclature", "purchasing"], brands: "admin", sales: "sales", rmk: "sales", batteries: "nomenclature", cart: "markup", history: "markup", customers: "customers", "vehicle-parts": ["customers", "repairs", "nomenclature"], money: "money", employees: "personnel", "daily-reports": "daily-reports", reminders: "reminders", salary: "personnel", personnel: "personnel" };
+  const permissionFor = { markup: "markup", applicability: "applicability", repairs: "repairs", nomenclature: "nomenclature", purchasing: "purchasing", receipts: "purchasing", inventory: "admin", "label-printing": ["nomenclature", "purchasing"], brands: "admin", sales: "sales", rmk: "sales", batteries: "nomenclature", cart: "markup", history: "markup", customers: "customers", "vehicle-parts": ["customers", "repairs", "nomenclature"], money: "money", employees: "personnel", "daily-reports": "daily-reports", tasks: "tasks", reminders: "reminders", salary: "personnel", personnel: "personnel" };
   const hasFnPerm = (key) => {
-    if (key === "reminders") return Boolean(user);
+    if (key === "reminders" || key === "tasks") return Boolean(user);
     if (key === "daily-reports") return getDailyReportsAccess(user).canView;
     const req = permissionFor[key];
     if (!req) return false;
@@ -363,6 +368,7 @@ const setActiveFunction = (name, options = {}) => {
     ["money", moneyFunction, moneyTab],
     ["employees", employeesFunction, employeesTab],
     ["daily-reports", dailyReportsFunction, dailyReportsTab],
+    ["tasks", tasksFunction, tasksTab],
     ["reminders", remindersFunction, remindersTab],
     ["salary", salaryFunction, salaryTab],
     ["personnel", personnelFunction, personnelTab],
@@ -395,6 +401,7 @@ const setActiveFunction = (name, options = {}) => {
   personnelUi.setActive(name, options);
   employeesUi.setActive(name, options);
   dailyReportsUi.setActive(name, options);
+  tasksUi.setActive(name, options);
   remindersUi.setActive(name, options);
   salaryUi.setActive(name, options);
   moneyUi.setActive(name, options);
@@ -1717,6 +1724,7 @@ personnelTab.addEventListener("click", () => setActiveFunction("personnel"));
 moneyTab?.addEventListener("click", () => setActiveFunction("money"));
 employeesTab?.addEventListener("click", () => setActiveFunction("employees"));
 dailyReportsTab?.addEventListener("click", () => setActiveFunction("daily-reports"));
+tasksTab?.addEventListener("click", () => setActiveFunction("tasks"));
 remindersTab?.addEventListener("click", () => setActiveFunction("reminders"));
 salaryTab?.addEventListener("click", () => setActiveFunction("salary"));
 salesTab.addEventListener("click", () => setActiveFunction("sales"));
@@ -2276,7 +2284,7 @@ const makesReady = loadMakes();
 const apiKeyReady = loadApiKeyState();
 try {
   const savedFunction = localStorage.getItem(activeFunctionStorageKey);
-  setActiveFunction(["applicability", "repairs", "nomenclature", "purchasing", "receipts", "label-printing", "brands", "sales", "rmk", "cart", "history", "customers", "money", "employees", "daily-reports", "reminders", "salary", "personnel"].includes(savedFunction) ? savedFunction : "markup");
+  setActiveFunction(["applicability", "repairs", "nomenclature", "purchasing", "receipts", "label-printing", "brands", "sales", "rmk", "cart", "history", "customers", "money", "employees", "daily-reports", "tasks", "reminders", "salary", "personnel"].includes(savedFunction) ? savedFunction : "markup");
 } catch {
   // The selected function is a convenience preference.
 }
@@ -2297,6 +2305,7 @@ const syncVisibleFunctions = (names) => {
   personnelUi.setActive(visible.has("personnel") ? "personnel" : null);
   employeesUi.setActive(visible.has("employees") ? "employees" : null);
   dailyReportsUi.setActive(visible.has("daily-reports") ? "daily-reports" : null);
+  tasksUi.setActive(visible.has("tasks") ? "tasks" : null);
   remindersUi.setActive(visible.has("reminders") ? "reminders" : null);
   salaryUi.setActive(visible.has("salary") ? "salary" : null);
   moneyUi.setActive(visible.has("money") ? "money" : null);

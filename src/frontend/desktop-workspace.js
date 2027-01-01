@@ -139,6 +139,10 @@ const ICONS = {
     "M6.8 11.4h6.4",
     "M6.8 14h4.2",
   ],
+  tasks: [
+    "M3.5 4.2h13v11.6h-13Z",
+    "M6.5 9.8 8.9 12.2 13.5 7.4",
+  ],
   reminders: [
     "M10 3.2a4.6 4.6 0 0 0-4.6 4.6v2.8L4 12.6c-.2.3 0 .8.4.8h11.2c.4 0 .6-.5.4-.8l-1.4-2V7.8A4.6 4.6 0 0 0 10 3.2Z",
     "M8.1 15.2a2 2 0 0 0 3.8 0",
@@ -332,6 +336,15 @@ const FUNCTION_META = {
     permissionTabButtonId: "personnel-function-tab",
     sectionId: "salary-function",
     icon: "salary",
+  },
+  tasks: {
+    key: "tasks",
+    title: "Задачи",
+    tabButtonId: "tasks-function-tab",
+    sectionId: "tasks-function",
+    icon: "tasks",
+    bypassTabVisibility: true,
+    isAllowed: () => Boolean(window.aggregatorAuthState?.user),
   },
   reminders: {
     key: "reminders",
@@ -544,6 +557,24 @@ const FORM_ITEMS = {
     icon: "personnel",
     keywords: "компания персонал валовая прибыль отчёты сотрудники",
   },
+  "fn:tasks": {
+    id: "fn:tasks",
+    functionKey: "tasks",
+    title: "Задачи",
+    description: "Таск-менеджер: список задач сотрудников, чек-листы, отметки «Выполнено» / «Не выполнено»",
+    icon: "tasks",
+    keywords: "задачи таск менеджер список поручения чек лист выполнено не выполнено",
+  },
+  "act:create-task": {
+    id: "act:create-task",
+    functionKey: "tasks",
+    title: "Создать задачу",
+    description: "Поставить задачу сотруднику, должности или себе",
+    icon: "plus",
+    keywords: "создать задачу новая задача поручение",
+    isAction: true,
+    run: () => window.__aggregatorTasksBridge?.openCreate(),
+  },
   "fn:reminders": {
     id: "fn:reminders",
     functionKey: "reminders",
@@ -680,12 +711,23 @@ const UNIFIED_SECTIONS = [
     ],
   },
   {
+    id: "tasks",
+    title: "Задачи",
+    icon: "tasks",
+    columns: [
+      {
+        title: "Таск-менеджер",
+        items: ["fn:tasks", "act:create-task"],
+      },
+    ],
+  },
+  {
     id: "reminders",
     title: "Напоминания",
     icon: "reminders",
     columns: [
       {
-        title: "Задачи и напоминания",
+        title: "Напоминания по расписанию",
         items: ["fn:reminders", "act:create-reminder"],
       },
     ],
@@ -3555,6 +3597,59 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
 
     const blocks = [header];
 
+    // Live Tasks widget on Home page
+    const tasksBridge = window.__aggregatorTasksBridge;
+    if (tasksBridge && window.aggregatorAuthState?.user) {
+      const tSum = tasksBridge.getSummary();
+      const tStrip = el("section", "dw-home-reminders");
+      const tHead = el("div", "dw-home-reminders__head");
+      const tTitle = el("h2", "dw-home-reminders__title");
+      tTitle.append(createIcon("tasks", "dw-home__col-icon"), el("span", "", "Мои задачи"));
+      if (tSum?.openMineCount > 0) {
+        tTitle.append(el("span", `rem-pill ${tSum.overdueMineCount > 0 ? "rem-pill--overdue" : "rem-pill--active"}`, `К выполнению: ${tSum.openMineCount}`));
+      }
+      const tActions = el("div", "dw-home-reminders__actions");
+      const newTaskBtn = el("button", "dg-btn dg-btn--primary", "+ Задача");
+      newTaskBtn.type = "button";
+      newTaskBtn.addEventListener("click", () => tasksBridge.openCreate());
+      const allTasksBtn = el("button", "dg-btn", "Открыть все");
+      allTasksBtn.type = "button";
+      allTasksBtn.addEventListener("click", () => openFunction("tasks"));
+      tActions.append(newTaskBtn, allTasksBtn);
+      tHead.append(tTitle, tActions);
+
+      const tList = el("div", "dw-home-reminders__list");
+      tStrip.append(tHead, tList);
+      blocks.push(tStrip);
+
+      tasksBridge.fetchMine().then((mineTasks) => {
+        if (!tList.isConnected) return;
+        tList.replaceChildren();
+        const openTasks = mineTasks.filter((t) => t.myAssignee?.status !== "done").slice(0, 6);
+        if (openTasks.length === 0) {
+          tList.append(el("div", "dw-home__subtitle", "Открытых задач нет."));
+          return;
+        }
+        for (const task of openTasks) {
+          const st = task.myAssignee?.status || "todo";
+          const card = el("div", `rem-card rem-card--priority-${task.priority}${st === "not_done" || task.myAssignee?.isOverdue ? " rem-card--overdue" : ""}`);
+          const topRow = el("div", "task-mcard__head");
+          const chk = el("button", st === "done" ? "✓" : st === "not_done" ? "✕" : "", `task-check-btn${st === "done" ? " is-done" : st === "not_done" ? " is-not-done" : ""}`);
+          chk.type = "button";
+          chk.title = "Отметить выполненной";
+          chk.addEventListener("click", () => void tasksBridge.setStatus(task.id, st === "done" ? "todo" : "done", ""));
+          const t = el("h3", "rem-card__title", task.title);
+          t.addEventListener("click", () => tasksBridge.openDetail(task.id));
+          topRow.append(chk, t);
+          card.append(topRow);
+          if (task.checklistTotal > 0) {
+            card.append(el("div", "rem-card__meta", `Чек-лист: ${task.checklistDone}/${task.checklistTotal}`));
+          }
+          tList.append(card);
+        }
+      }).catch(() => {});
+    }
+
     // Live Reminders widget on Home page
     const remBridge = window.__aggregatorRemindersBridge;
     if (remBridge && window.aggregatorAuthState?.user) {
@@ -5404,6 +5499,9 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
   };
 
   document.addEventListener("aggregator-reminders-summary-changed", () => {
+    if (!homeView.hidden) renderHomeView();
+  });
+  document.addEventListener("aggregator-tasks-summary-changed", () => {
     if (!homeView.hidden) renderHomeView();
   });
 

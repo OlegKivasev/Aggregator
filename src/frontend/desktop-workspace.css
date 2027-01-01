@@ -1067,6 +1067,7 @@ html:not(.desktop-workspace) .repairs-pc-filters-toggle {
   html.desktop-workspace #sales-function,
   html.desktop-workspace #employees-function,
   html.desktop-workspace #daily-reports-function,
+  html.desktop-workspace #tasks-function,
   html.desktop-workspace #reminders-function,
   html.desktop-workspace #salary-function,
   html.desktop-workspace #personnel-function,
@@ -1095,6 +1096,7 @@ html:not(.desktop-workspace) .repairs-pc-filters-toggle {
   html.desktop-workspace #sales-title,
   html.desktop-workspace #employees-title,
   html.desktop-workspace #daily-reports-title,
+  html.desktop-workspace #tasks-title,
   html.desktop-workspace #reminders-title,
   html.desktop-workspace #salary-title,
   html.desktop-workspace #personnel-title,
@@ -1124,6 +1126,7 @@ html:not(.desktop-workspace) .repairs-pc-filters-toggle {
 
   html.desktop-workspace #employees-function,
   html.desktop-workspace #daily-reports-function,
+  html.desktop-workspace #tasks-function,
   html.desktop-workspace #reminders-function {
     padding: 0;
   }

@@ -1,0 +1,409 @@
+/* ==========================================================================
+   Таск-менеджер «Задачи» (ПК UI Kit .dg-* + Мобильный/Планшетный UI Kit .mt-*)
+   ========================================================================== */
+
+/* --- Main Section (#tasks-function) --- */
+#tasks-function .dg-shell {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* Inline Quick-Add Bar */
+.tasks-quickbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  background: var(--dg-surface, #f8fafc);
+  border-bottom: 1px solid var(--dg-line, #e2e8f0);
+  flex-shrink: 0;
+}
+
+.tasks-quickbar__input {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.tasks-quickbar__assignee {
+  flex: 0 0 210px;
+  min-width: 170px;
+}
+
+.tasks-quickbar__submit {
+  flex-shrink: 0;
+}
+
+/* Interactive Status Checkbox Button */
+.task-check-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 2px solid var(--dg-rule, #94a3b8);
+  border-radius: 6px;
+  background: var(--dg-canvas, #ffffff);
+  color: transparent;
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+  flex-shrink: 0;
+}
+
+.task-check-btn:hover {
+  border-color: var(--dg-primary, var(--accent, #165b49));
+}
+
+.task-check-btn.is-done {
+  background: #16a34a;
+  border-color: #16a34a;
+  color: #ffffff;
+}
+
+.task-check-btn.is-not-done {
+  background: #fee2e2;
+  border-color: #dc2626;
+  color: #b91c1c;
+}
+
+.task-check-btn.is-in-progress {
+  border-color: #d97706;
+  background: #fef3c7;
+  color: #b45309;
+}
+
+/* Row states — NEVER override .is-selected */
+#tasks-function .dg-table tbody tr.task-row--done:not(.is-selected) td {
+  color: #64748b;
+}
+
+#tasks-function .dg-table tbody tr.task-row--done .task-cell-title {
+  text-decoration: line-through;
+  text-decoration-color: rgba(100, 116, 139, 0.55);
+}
+
+#tasks-function .dg-table tbody tr.task-row--not-done:not(.is-selected) td {
+  background-color: #fff6f5;
+}
+
+#tasks-function .dg-table tbody tr.task-row--overdue:not(.is-selected) td {
+  background-color: #fffbeb;
+}
+
+.task-cell-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.task-cell-title-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.task-cell-title {
+  font-weight: 600;
+  color: var(--dg-ink, #0f172a);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-checklist-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.task-checklist-chip.is-all-done {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.task-cell-sub {
+  font-size: 11.5px;
+  color: var(--dg-muted, #64748b);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-cell-sub--reason {
+  color: #b91c1c;
+  font-weight: 600;
+}
+
+/* Status Pills specific to tasks */
+.task-pill--todo {
+  background: #f1f5f9;
+  color: #334155;
+}
+
+.task-pill--in_progress {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.task-pill--done {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.task-pill--not_done {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+/* Checklist Builder inside Editor & Interactive Checklist inside Detail */
+.task-checklist-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.task-checklist-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--dg-line, #e2e8f0);
+  background: var(--dg-canvas, #ffffff);
+  font-size: 13px;
+}
+
+.task-checklist-item.is-done .task-checklist-item__text {
+  text-decoration: line-through;
+  color: #64748b;
+}
+
+.task-checklist-item__text {
+  flex: 1 1 auto;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.task-checklist-item__meta {
+  font-size: 11px;
+  color: var(--dg-muted, #64748b);
+  white-space: nowrap;
+}
+
+.task-checklist-add-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.task-checklist-add-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Status Switcher inside Detail Dialog */
+.task-status-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.task-status-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 11px;
+  border: 1px solid var(--dg-rule, #cbd5e1);
+  border-radius: 7px;
+  background: var(--dg-canvas, #ffffff);
+  color: var(--dg-ink, #1e293b);
+  font: 600 12.5px/1 inherit;
+  cursor: pointer;
+}
+
+.task-status-btn:hover {
+  border-color: var(--dg-primary, var(--accent, #165b49));
+}
+
+.task-status-btn.is-active[data-status="todo"] {
+  background: #e2e8f0;
+  border-color: #64748b;
+  color: #0f172a;
+}
+
+.task-status-btn.is-active[data-status="in_progress"] {
+  background: #fef3c7;
+  border-color: #d97706;
+  color: #92400e;
+}
+
+.task-status-btn.is-active[data-status="done"] {
+  background: #16a34a;
+  border-color: #16a34a;
+  color: #ffffff;
+}
+
+.task-status-btn.is-active[data-status="not_done"] {
+  background: #dc2626;
+  border-color: #dc2626;
+  color: #ffffff;
+}
+
+/* Comments section */
+.task-comment-form {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.task-comment-form input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Mobile list inside #tasks-function (hidden on PC) */
+.tasks-mobile-list {
+  display: none;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px 24px;
+  overflow-y: auto;
+  flex: 1 1 auto;
+}
+
+.task-mcard__head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.task-mcard__head-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+/* --- Tablet & Mobile Responsive Rules (docs/mobile-tablet-ui.md) --- */
+html:not(.desktop-workspace) #tasks-function {
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+@media (max-width: 1200px) {
+  html:not(.desktop-workspace) .tasks-rail-host-pc {
+    display: none !important;
+  }
+
+  html:not(.desktop-workspace) #tasks-function .rem-table-scroll table {
+    min-width: 0;
+  }
+
+  html:not(.desktop-workspace) #tasks-function th:last-child,
+  html:not(.desktop-workspace) #tasks-function td.task-actions-cell {
+    position: sticky;
+    right: 0;
+    z-index: 2;
+    background: var(--dg-canvas, #ffffff);
+    box-shadow: -4px 0 10px rgba(15, 23, 42, 0.06);
+  }
+
+  html:not(.desktop-workspace) #tasks-function thead th:last-child {
+    background: var(--dg-surface, #f1f5f9);
+    z-index: 3;
+  }
+
+  html:not(.desktop-workspace) #tasks-function tbody tr.task-row--not-done:not(.is-selected) td.task-actions-cell {
+    background: #fff6f5;
+  }
+
+  html:not(.desktop-workspace) #tasks-function tbody tr.is-selected td.task-actions-cell {
+    background: var(--dg-selected-row, #fde68a);
+  }
+}
+
+@media (max-width: 880px) {
+  html:not(.desktop-workspace) #tasks-function .rem-table-scroll,
+  html:not(.desktop-workspace) #tasks-function .dg-footer {
+    display: none !important;
+  }
+
+  html:not(.desktop-workspace) #tasks-function .tasks-mobile-list {
+    display: flex;
+  }
+
+  html:not(.desktop-workspace) #tasks-function .dg-toolbar {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 12px;
+  }
+
+  html:not(.desktop-workspace) #tasks-function .dg-toolbar__left,
+  html:not(.desktop-workspace) #tasks-function .dg-toolbar__right {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  html:not(.desktop-workspace) #tasks-function .rem-scope-tabs {
+    width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  html:not(.desktop-workspace) #tasks-function .rem-scope-tab {
+    height: 36px;
+    padding: 0 9px;
+    font-size: 12px;
+    flex: 1 0 auto;
+    justify-content: center;
+  }
+
+  html:not(.desktop-workspace) #tasks-function .dg-btn {
+    min-height: 40px;
+  }
+
+  .tasks-quickbar {
+    flex-wrap: wrap;
+    padding: 8px 12px;
+  }
+
+  .tasks-quickbar__input {
+    flex: 1 1 100%;
+    font-size: 16px !important;
+    min-height: 40px;
+  }
+
+  .tasks-quickbar__assignee {
+    flex: 1 1 160px;
+  }
+
+  .task-check-btn {
+    width: 28px;
+    height: 28px;
+    font-size: 15px;
+  }
+
+  .task-status-btn {
+    min-height: 40px;
+    flex: 1 1 calc(50% - 4px);
+    justify-content: center;
+  }
+}

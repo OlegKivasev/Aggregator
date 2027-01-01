@@ -2393,6 +2393,8 @@ export function bootstrapReminders(sectionEl, callbacks = {}) {
       } else if (msg.type === "creator_notification") {
         showCreatorNotificationToast(msg);
         if (state.active) void loadList();
+      } else if (msg.type === "tasks_changed" || msg.type === "task_status_notification") {
+        document.dispatchEvent(new CustomEvent("aggregator-tasks-sse-event", { detail: msg }));
       }
     };
 

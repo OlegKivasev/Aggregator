@@ -319,6 +319,7 @@ const applyAccess = (user, options = {}) => {
   const employeesTab = document.querySelector("#employees-function-tab");
   const dailyReportsTab = document.querySelector("#daily-reports-function-tab");
   const salaryTab = document.querySelector("#salary-function-tab");
+  const tasksTab = document.querySelector("#tasks-function-tab");
   const remindersTab = document.querySelector("#reminders-function-tab");
   const markupSection = document.querySelector("#markup-function");
   const applicabilitySection = document.querySelector("#applicability-function");
@@ -334,6 +335,7 @@ const applyAccess = (user, options = {}) => {
   const employeesSection = document.querySelector("#employees-function");
   const dailyReportsSection = document.querySelector("#daily-reports-function");
   const salarySection = document.querySelector("#salary-function");
+  const tasksSection = document.querySelector("#tasks-function");
   const remindersSection = document.querySelector("#reminders-function");
   if (markupTab) markupTab.hidden = !canMarkup;
   if (applicabilityTab) applicabilityTab.hidden = !canApplicability;
@@ -363,6 +365,7 @@ const applyAccess = (user, options = {}) => {
   if (employeesTab) employeesTab.hidden = true;
   if (dailyReportsTab) dailyReportsTab.hidden = !(canDailyReports && !canPersonnel);
   if (salaryTab) salaryTab.hidden = true;
+  if (tasksTab) tasksTab.hidden = !isAuthenticated;
   if (remindersTab) remindersTab.hidden = !isAuthenticated;
   document.querySelectorAll('[data-company-tab="daily-reports"]').forEach((btn) => {
     btn.hidden = !canDailyReports;
@@ -387,6 +390,7 @@ const applyAccess = (user, options = {}) => {
   if (employeesSection && !canPersonnel) employeesSection.hidden = true;
   if (dailyReportsSection && !canDailyReports) dailyReportsSection.hidden = true;
   if (salarySection && !canPersonnel) salarySection.hidden = true;
+  if (tasksSection && !isAuthenticated) tasksSection.hidden = true;
   if (remindersSection && !isAuthenticated) remindersSection.hidden = true;
   document.querySelectorAll("[data-admin-only]").forEach((element) => { element.hidden = !user?.isAdmin; });
   const pricingAccess = getPricingAccess(user);

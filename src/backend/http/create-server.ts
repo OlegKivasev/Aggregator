@@ -68,6 +68,8 @@ import { DocumentLockManager } from "../documents/document-lock-manager.ts";
 import { serveDocumentLocks } from "./document-locks.ts";
 import { ReminderService } from "../reminders/reminder-store.ts";
 import { serveReminders } from "./reminders.ts";
+import { TaskService } from "../tasks/task-store.ts";
+import { serveTasks } from "./tasks.ts";
 import { serveCustomers } from "./customers.ts";
 import { serveSupplierCounterparties } from "./supplier-counterparties.ts";
 import { SupplierCounterparties } from "../purchasing/supplier-counterparties.ts";
@@ -207,6 +209,7 @@ function requiredPermission(url: URL, method = "GET"): UserPermission | "admin" 
   if (pathname.startsWith("/api/sales/")) return "sales";
   if (pathname.startsWith("/api/document-locks")) return null;
   if (pathname === "/api/reminders" || pathname.startsWith("/api/reminders/")) return null;
+  if (pathname === "/api/tasks" || pathname.startsWith("/api/tasks/")) return null;
   if (pathname === "/api/batteries" || pathname.startsWith("/api/batteries/")) return null;
   if (pathname === "/api/customers/vehicle-parts-init"
     || pathname === "/api/customers/vehicle-parts-sales"
@@ -236,7 +239,9 @@ function isAllowedRemoteReadOnlyRequest(url: URL, method = "GET"): boolean {
       || pathname === "/api/document-locks/release"
       || pathname === "/api/reminders/due"
       || pathname === "/api/reminders/events/read"
-      || /^\/api\/reminders\/[a-f0-9-]{36}\/(seen|snooze|complete)$/i.test(pathname);
+      || /^\/api\/reminders\/[a-f0-9-]{36}\/(seen|snooze|complete)$/i.test(pathname)
+      || /^\/api\/tasks\/[a-f0-9-]{36}\/(status|comments)$/i.test(pathname)
+      || /^\/api\/tasks\/[a-f0-9-]{36}\/checklist\/[a-f0-9-]{36}\/toggle$/i.test(pathname);
   }
   if (upper === "DELETE") {
     return /^\/api\/nomenclature\/lookups\/[^/]+$/.test(pathname);
@@ -445,6 +450,10 @@ export function createAggregatorServer({
   const reminders = new ReminderService(getGarageDatabasePath(), {
     getAssigneesCatalog: () => (auth ? auth.listReminderAssignees() : { users: [], positions: [] }),
   });
+  const tasks = new TaskService(getGarageDatabasePath(), {
+    getAssigneesCatalog: () => (auth ? auth.listReminderAssignees() : { users: [], positions: [] }),
+    broadcastEvent: (userIds, event) => reminders.broadcastCustomEvent(userIds, event),
+  });
   const shutdownController = new AbortController();
   auth?.setAutoLogoutListener(async (event) => {
     await autoCloseRmkShiftOnLogout({
@@ -613,6 +622,16 @@ export function createAggregatorServer({
       reminders,
       auth?.enabled ? () => readCurrentUser?.() ?? authenticatedUser ?? null : undefined,
       (error) => reportError({ operation: "reminders", category: classifyOperationalError(error) }),
+    )) {
+      return;
+    }
+    if (await serveTasks(
+      request,
+      response,
+      url,
+      tasks,
+      auth?.enabled ? () => readCurrentUser?.() ?? authenticatedUser ?? null : undefined,
+      (error) => reportError({ operation: "tasks", category: classifyOperationalError(error) }),
     )) {
       return;
     }
@@ -1422,7 +1441,7 @@ export function createAggregatorServer({
     shutdownController.abort();
     auth?.setAutoLogoutListener(null);
     auth?.setBeforeManualLogoutListener(null);
-    garage.close(); cart.close(); cancellations.close(); repairs.close(); nomenclature.close(); supplierOrderNotes.close(); supplierCounterparties.close(); importedSupplierOrders.close(); salaryOfficialStore.close(); reminders.close(); auth?.close();
+    garage.close(); cart.close(); cancellations.close(); repairs.close(); nomenclature.close(); supplierOrderNotes.close(); supplierCounterparties.close(); importedSupplierOrders.close(); salaryOfficialStore.close(); reminders.close(); tasks.close(); auth?.close();
   });
   return server;
 }

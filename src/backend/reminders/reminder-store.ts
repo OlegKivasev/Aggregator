@@ -591,6 +591,15 @@ export class ReminderService {
     if (clients.size === 0) this.sseClients.delete(userId);
   }
 
+  public broadcastCustomEvent(userIds: Iterable<string>, event: unknown): void {
+    const seen = new Set<string>();
+    for (const userId of userIds) {
+      if (!userId || seen.has(userId)) continue;
+      seen.add(userId);
+      this.pushToUser(userId, event);
+    }
+  }
+
   private notifyUsersChanged(userIds: Iterable<string>): void {
     const seen = new Set<string>();
     for (const userId of userIds) {
