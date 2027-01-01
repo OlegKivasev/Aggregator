@@ -34,7 +34,7 @@ import {
   stepPcRowCellEditor,
   syncTableEmptyState,
   triggerPcCellEdit,
-} from "./onec-ui-kit.js?v=dg-kit-33";
+} from "./onec-ui-kit.js?v=dg-kit-34";
 import {
   createMobileDisclosure,
   createTouchButton,

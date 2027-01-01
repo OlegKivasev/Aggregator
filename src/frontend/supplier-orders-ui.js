@@ -35,7 +35,7 @@ import {
   applyPcRowSelectionClick,
   showDocLoadingOverlay,
   syncTableEmptyState,
-} from "./onec-ui-kit.js?v=dg-kit-33";
+} from "./onec-ui-kit.js?v=dg-kit-34";
 
 const endpoint = "/api/purchasing/supplier-orders";
 const decimals = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });

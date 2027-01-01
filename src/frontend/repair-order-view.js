@@ -55,7 +55,7 @@ import {
   syncDocPostingOverlay,
   showDocPostingOverlay,
   syncTableEmptyState,
-} from "./onec-ui-kit.js?v=dg-kit-33";
+} from "./onec-ui-kit.js?v=dg-kit-34";
 
 const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
 const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB" });

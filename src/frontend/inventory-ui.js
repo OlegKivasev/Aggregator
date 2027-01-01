@@ -20,7 +20,7 @@ import {
   showDocLoadingOverlay,
   showDocPostingOverlay,
   syncTableEmptyState,
-} from "./onec-ui-kit.js?v=dg-kit-33";
+} from "./onec-ui-kit.js?v=dg-kit-34";
 
 const AUTOSAVE_SETTINGS_PREFIX = "autoservice.invAutosave.v1";
 const COL_ORDER_PREFIX = "autoservice.invCols.v1";

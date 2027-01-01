@@ -40,7 +40,7 @@ import {
   showDocLoadingOverlay,
   showDocPostingOverlay,
   syncTableEmptyState,
-} from "./onec-ui-kit.js?v=dg-kit-33";
+} from "./onec-ui-kit.js?v=dg-kit-34";
 
 const PREVIEWABLE_FILE_EXTS = new Set(["pdf", "png", "jpg", "jpeg", "gif", "webp", "bmp", "txt"]);
 const FILE_DATE_FMT = new Intl.DateTimeFormat("ru-RU", {

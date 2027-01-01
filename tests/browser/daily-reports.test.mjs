@@ -562,16 +562,26 @@ test("Playwright E2E: Daily Reports PC (1440x900), Tablet (960x600), Phone (390x
     }, { times: 1 });
     const dblPromise = page.dblclick(`#daily-reports-function tbody tr[data-doc-id="${doc1Id}"]`);
     await page.waitForSelector(".dr-shell .dg-loading-overlay.is-visible", { timeout: 5000 });
-    const loadingOverlayAudit = await page.evaluate(() => ({
-      hasLoadingOverlay: Boolean(document.querySelector(".dr-shell .dg-loading-overlay")),
-      hasPostingOverlay: Boolean(document.querySelector(".dr-shell .dg-posting-overlay")),
-      title: document.querySelector(".dr-shell .dg-loading-card__title")?.textContent?.trim() || "",
-      skeletonBars: document.querySelectorAll(".dr-shell .dg-loading-skeleton__bar").length,
-    }));
-    assert.equal(loadingOverlayAudit.hasLoadingOverlay, true, "Opening document must display distinct blue .dg-loading-overlay");
-    assert.equal(loadingOverlayAudit.hasPostingOverlay, false, "Opening document must NOT reuse green .dg-posting-overlay");
+    const loadingOverlayAudit = await page.evaluate(() => {
+      const card = document.querySelector(".dr-shell .dg-loading-card");
+      const visual = document.querySelector(".dr-shell .dg-loading-visual");
+      const primary = getComputedStyle(document.documentElement).getPropertyValue("--dg-primary").trim();
+      return {
+        hasLoadingOverlay: Boolean(document.querySelector(".dr-shell .dg-loading-overlay")),
+        hasPostingOverlay: Boolean(document.querySelector(".dr-shell .dg-posting-overlay")),
+        title: document.querySelector(".dr-shell .dg-loading-card__title")?.textContent?.trim() || "",
+        skeletonBars: document.querySelectorAll(".dr-shell .dg-loading-skeleton__bar").length,
+        borderTopColor: card ? getComputedStyle(card).borderTopColor : "",
+        visualColor: visual ? getComputedStyle(visual).color : "",
+        primary,
+      };
+    });
+    assert.equal(loadingOverlayAudit.hasLoadingOverlay, true, "Opening document must display distinct .dg-loading-overlay");
+    assert.equal(loadingOverlayAudit.hasPostingOverlay, false, "Opening document must NOT reuse .dg-posting-overlay");
     assert.equal(loadingOverlayAudit.title, "Открытие ежедневного отчёта");
     assert.equal(loadingOverlayAudit.skeletonBars, 3, "Loading overlay must render 3 skeleton shimmer bars");
+    assert.notEqual(loadingOverlayAudit.borderTopColor, "rgb(37, 99, 235)", "Opening overlay must inherit active site theme (--dg-primary), NOT hardcoded blue");
+    assert.equal(loadingOverlayAudit.borderTopColor, loadingOverlayAudit.visualColor, "Opening overlay card accent and icon must share theme --dg-primary");
     await page.screenshot({ path: join(screenshotDir, "dr-pc-loading-overlay.png") });
     releaseDocGet();
     await dblPromise;

@@ -5147,10 +5147,10 @@ export function syncDocPostingOverlay(containerEl, active, opts = {}) {
 
 /**
  * Unified PC UI Kit — Document / Card Opening & Loading Overlay (.dg-loading-*).
- * Visually distinct from showDocPostingOverlay (green spinning ring = save/post/close):
- * uses a cool sky/blue palette, an opening-folder/sheet peek icon, and animated
- * document-skeleton shimmer bars so opening a document from 1C is immediately
- * recognizable and never confused with saving or posting.
+ * Visually distinct from showDocPostingOverlay (vertical card + spinning ring = save/post/close):
+ * uses the active theme palette (var(--dg-primary)), a horizontal card with an opening-folder/sheet
+ * peek icon, and animated document-skeleton shimmer bars so opening a document from 1C is
+ * immediately recognizable and always matches the active site theme.
  */
 export function showDocLoadingOverlay(containerEl, {
   title = "Открытие документа",
@@ -5194,12 +5194,12 @@ export function showDocLoadingOverlay(containerEl, {
   badge.setAttribute("aria-hidden", "true");
   badge.innerHTML = `
     <svg class="dg-loading-visual__svg" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <path class="dg-loading-visual__back" d="M5 10.5A2.5 2.5 0 0 1 7.5 8h6.4l2.4 2.5H28.5A2.5 2.5 0 0 1 31 13v14a2.5 2.5 0 0 1-2.5 2.5h-21A2.5 2.5 0 0 1 5 27V10.5Z" fill="#dbeafe" stroke="#2563eb" stroke-width="1.6" stroke-linejoin="round"/>
+      <path class="dg-loading-visual__back" d="M5 10.5A2.5 2.5 0 0 1 7.5 8h6.4l2.4 2.5H28.5A2.5 2.5 0 0 1 31 13v14a2.5 2.5 0 0 1-2.5 2.5h-21A2.5 2.5 0 0 1 5 27V10.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
       <g class="dg-loading-visual__sheet">
-        <rect x="11" y="6.5" width="14" height="17" rx="2" fill="#ffffff" stroke="#2563eb" stroke-width="1.6"/>
-        <path d="M14.5 11.5h7M14.5 15h5" stroke="#60a5fa" stroke-width="1.6" stroke-linecap="round"/>
+        <rect x="11" y="6.5" width="14" height="17" rx="2" fill="#ffffff" stroke="currentColor" stroke-width="1.6"/>
+        <path class="dg-loading-visual__lines" d="M14.5 11.5h7M14.5 15h5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
       </g>
-      <path class="dg-loading-visual__flap" d="M5 15.5h26l-1.8 11.8a2 2 0 0 1-2 1.7H8.8a2 2 0 0 1-2-1.7L5 15.5Z" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6" stroke-linejoin="round"/>
+      <path class="dg-loading-visual__flap" d="M5 15.5h26l-1.8 11.8a2 2 0 0 1-2 1.7H8.8a2 2 0 0 1-2-1.7L5 15.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
     </svg>
   `;
 

@@ -11302,8 +11302,9 @@ dialog.dg-repl-picker-dialog::backdrop {
 
 /* ============================================================================
    PC UI Kit — Document / Card Opening & Loading Overlay (.dg-loading-*)
-   Distinct from Posting/Saving (.dg-posting-*): cool blue palette, opening
-   folder/document peek icon, and skeleton shimmer bars instead of green ring.
+   Always inherits active site theme (var(--dg-primary)), visually distinct
+   from Posting/Saving (.dg-posting-*): horizontal card, opening folder/sheet
+   peek icon, and document-skeleton shimmer bars instead of spinning ring.
    ============================================================================ */
 
 .dg-loading-host > :not(.dg-loading-overlay) {
@@ -11317,7 +11318,7 @@ dialog.dg-repl-picker-dialog::backdrop {
   position: absolute;
   inset: 0;
   z-index: 78;
-  background: rgba(248, 251, 255, 0.58);
+  background: color-mix(in srgb, var(--dg-canvas, #ffffff) 62%, transparent);
   backdrop-filter: blur(3px);
   -webkit-backdrop-filter: blur(3px);
   opacity: 0;
@@ -11357,10 +11358,10 @@ dialog.dg-repl-picker-dialog::backdrop {
   padding: 18px 20px 18px;
   border-radius: 14px;
   background: rgba(255, 255, 255, 0.97);
-  border: 1px solid #bfdbfe;
-  border-top: 3px solid #2563eb;
+  border: 1px solid color-mix(in srgb, var(--dg-primary) 24%, #ffffff);
+  border-top: 3px solid var(--dg-primary);
   box-shadow:
-    0 18px 38px -14px rgba(30, 64, 175, 0.18),
+    0 18px 38px -14px color-mix(in srgb, var(--dg-primary) 22%, rgba(15, 23, 42, 0.14)),
     0 4px 12px -4px rgba(15, 23, 42, 0.08);
   transform: translateY(8px) scale(0.97);
   transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -11382,8 +11383,9 @@ dialog.dg-repl-picker-dialog::backdrop {
   width: 44px;
   height: 44px;
   border-radius: 11px;
-  background: #eff6ff;
-  border: 1px solid #dbeafe;
+  color: var(--dg-primary);
+  background: color-mix(in srgb, var(--dg-primary) 10%, #ffffff);
+  border: 1px solid color-mix(in srgb, var(--dg-primary) 22%, #ffffff);
   display: grid;
   place-items: center;
 }
@@ -11392,6 +11394,18 @@ dialog.dg-repl-picker-dialog::backdrop {
   width: 32px;
   height: 32px;
   overflow: visible;
+}
+
+.dg-loading-visual__back {
+  fill: color-mix(in srgb, var(--dg-primary) 16%, #ffffff);
+}
+
+.dg-loading-visual__flap {
+  fill: color-mix(in srgb, var(--dg-primary) 8%, #ffffff);
+}
+
+.dg-loading-visual__lines {
+  opacity: 0.55;
 }
 
 .dg-loading-visual__sheet {
@@ -11409,13 +11423,13 @@ dialog.dg-repl-picker-dialog::backdrop {
   font-size: 14px;
   font-weight: 700;
   letter-spacing: -0.01em;
-  color: #1e293b;
+  color: var(--dg-ink);
   line-height: 1.25;
 }
 
 .dg-loading-card__sub {
   font-size: 12.5px;
-  color: #475569;
+  color: var(--dg-ink-muted);
   line-height: 1.35;
 }
 
@@ -11430,14 +11444,14 @@ dialog.dg-repl-picker-dialog::backdrop {
   display: block;
   height: 8px;
   border-radius: 999px;
-  background: #e2ecf8;
+  background: color-mix(in srgb, var(--dg-primary) 10%, #e9eef4);
   overflow: hidden;
 }
 
 .dg-loading-skeleton__bar--head {
   width: 56%;
   height: 9px;
-  background: #dbeafe;
+  background: color-mix(in srgb, var(--dg-primary) 18%, #e9eef4);
 }
 
 .dg-loading-skeleton__bar--row1 {
@@ -11452,7 +11466,13 @@ dialog.dg-repl-picker-dialog::backdrop {
   content: "";
   position: absolute;
   inset: 0;
-  background: linear-gradient(90deg, transparent 0%, rgba(59, 130, 246, 0.34) 48%, rgba(255, 255, 255, 0.72) 56%, transparent 100%);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--dg-primary) 34%, transparent) 48%,
+    rgba(255, 255, 255, 0.72) 56%,
+    transparent 100%
+  );
   transform: translateX(-100%);
   animation: dg-loading-shimmer 1.25s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
