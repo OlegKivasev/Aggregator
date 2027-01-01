@@ -9,6 +9,7 @@ import {
   formatMonthLabelRu,
   openSalaryReceiptPreview,
 } from "./salary-receipt-print.js?v=company-payout-7";
+import { openEmployeeWorkSheetPreview } from "./salary-work-sheet-print.js?v=worksheet-1";
 
 const MONTH_NAMES_FULL_RU = [
   "Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
@@ -421,6 +422,7 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
   const dialogPayoutsWrap = byId("salary-detail-payouts-wrap");
   const dialogPayoutsRows = byId("salary-detail-payouts-rows");
   const dialogFooter = byId("salary-dialog-footer");
+  const worksheetPrintBtn = byId("salary-worksheet-print-btn");
   const payoutOpenBtn = byId("salary-payout-open-btn");
   const officialWrap = byId("salary-official-wrap");
   const officialEditBtn = byId("salary-official-edit-btn");
@@ -1453,7 +1455,17 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
       dialogSummary.append(box);
     }
     syncOfficialButton(employee);
-    if (payoutOpenBtn) {
+    if (worksheetPrintBtn) {
+    worksheetPrintBtn.addEventListener("click", () => {
+      const targetEmp = detailData?.employee || detailEmployee;
+      if (!targetEmp) return;
+      openEmployeeWorkSheetPreview({
+        name: targetEmp.name || "",
+        position: targetEmp.position || "",
+      });
+    });
+  }
+  if (payoutOpenBtn) {
       payoutOpenBtn.hidden = isReadOnlySession();
     }
   }
@@ -3095,6 +3107,16 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
     }
   }
 
+  if (worksheetPrintBtn) {
+    worksheetPrintBtn.addEventListener("click", () => {
+      const targetEmp = detailData?.employee || detailEmployee;
+      if (!targetEmp) return;
+      openEmployeeWorkSheetPreview({
+        name: targetEmp.name || "",
+        position: targetEmp.position || "",
+      });
+    });
+  }
   if (payoutOpenBtn) {
     payoutOpenBtn.addEventListener("click", () => openPayoutDialog());
   }

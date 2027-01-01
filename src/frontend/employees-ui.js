@@ -10,6 +10,7 @@ import {
   svgIcon,
   syncTableEmptyState,
 } from "./onec-ui-kit.js?v=dg-kit-29";
+import { openEmployeeWorkSheetPreview } from "./salary-work-sheet-print.js?v=worksheet-1";
 
 const EMPLOYEES_ENDPOINT = "/api/personnel/employees";
 const EMPLOYEES_COLS_STORAGE_KEY = "autoservice.companyEmployees.columns.v1";
@@ -185,10 +186,53 @@ export function bootstrapEmployees(section, { onSwitchCompanySection } = {}) {
 
   const shell = el("div", "dg-shell emp-shell");
 
-  // Top 1C toolbar: search + "Ещё ▾" on the right (matches screenshot & onec-documents-ui.md)
+  // Top 1C toolbar: optional selected-employee print button on the left, search + "Ещё ▾" on the right
   const toolbar = el("div", "dg-toolbar emp-toolbar");
   const toolbarLeft = el("div", "dg-toolbar__left");
   const toolbarRight = el("div", "dg-toolbar__right");
+
+  function selectedEmployeeItem() {
+    if (!selectedId) return null;
+    const hit = visibleRows.find((r) => r.item.id === selectedId) || null;
+    const item = hit?.item || allItems.find((i) => i.id === selectedId) || null;
+    return item && !item.isGroup ? item : null;
+  }
+
+  const worksheetBtn = el("button", "dg-btn dg-btn--outline salary-worksheet-btn");
+  worksheetBtn.id = "employees-worksheet-btn";
+  worksheetBtn.type = "button";
+  worksheetBtn.hidden = true;
+  worksheetBtn.title = "Распечатать бланк учёта выполненных работ выбранного сотрудника (А4)";
+  const printSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  printSvg.setAttribute("viewBox", "0 0 20 20");
+  printSvg.setAttribute("fill", "none");
+  printSvg.setAttribute("stroke", "currentColor");
+  printSvg.setAttribute("stroke-width", "1.7");
+  printSvg.setAttribute("aria-hidden", "true");
+  const pTop = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  pTop.setAttribute("d", "M5.5 7V3.5h9V7");
+  pTop.setAttribute("stroke-linejoin", "round");
+  const pBody = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+  pBody.setAttribute("x", "3");
+  pBody.setAttribute("y", "7");
+  pBody.setAttribute("width", "14");
+  pBody.setAttribute("height", "7");
+  pBody.setAttribute("rx", "1.5");
+  const pSheet = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  pSheet.setAttribute("d", "M5.5 11.5h9V16.5h-9z");
+  pSheet.setAttribute("fill", "#ffffff");
+  printSvg.append(pTop, pBody, pSheet);
+  worksheetBtn.append(printSvg, el("span", "", "Листок работ"));
+  worksheetBtn.addEventListener("click", () => {
+    const emp = selectedEmployeeItem();
+    if (!emp) return;
+    openEmployeeWorkSheetPreview({ name: emp.name || "", position: emp.position || "" });
+  });
+  toolbarLeft.append(worksheetBtn);
+
+  function syncWorksheetToolbarBtn() {
+    worksheetBtn.hidden = !selectedEmployeeItem();
+  }
 
   const searchCtrl = createToolbarSearch({
     id: "employees-search",
@@ -207,38 +251,52 @@ export function bootstrapEmployees(section, { onSwitchCompanySection } = {}) {
   const moreBtn = createMoreMenuButton({
     id: "employees-more",
     onRefresh: () => loadEmployees(),
-    items: () => [
-      {
-        label: showInvalid ? "✓ Показывать недействительных" : "Показывать недействительных",
-        onClick: () => {
-          showInvalid = !showInvalid;
-          renderRows();
+    items: () => {
+      const selEmp = selectedEmployeeItem();
+      const out = [];
+      if (selEmp) {
+        out.push(
+          {
+            label: `Листок работ (${selEmp.name})`,
+            onClick: () => openEmployeeWorkSheetPreview({ name: selEmp.name || "", position: selEmp.position || "" }),
+          },
+          { divider: true },
+        );
+      }
+      out.push(
+        {
+          label: showInvalid ? "✓ Показывать недействительных" : "Показывать недействительных",
+          onClick: () => {
+            showInvalid = !showInvalid;
+            renderRows();
+          },
         },
-      },
-      { divider: true },
-      {
-        label: "Развернуть все группы",
-        onClick: () => {
-          for (const item of allItems) {
-            if (item.isGroup) expandedGroups.add(item.id);
-          }
-          renderRows();
+        { divider: true },
+        {
+          label: "Развернуть все группы",
+          onClick: () => {
+            for (const item of allItems) {
+              if (item.isGroup) expandedGroups.add(item.id);
+            }
+            renderRows();
+          },
         },
-      },
-      {
-        label: "Свернуть все группы",
-        onClick: () => {
-          expandedGroups.clear();
-          renderRows();
+        {
+          label: "Свернуть все группы",
+          onClick: () => {
+            expandedGroups.clear();
+            renderRows();
+          },
         },
-      },
-      { divider: true },
-      {
-        label: "Изменить форму",
-        icon: ICONS.columns,
-        onClick: () => openFormColumnsDialog(),
-      },
-    ],
+        { divider: true },
+        {
+          label: "Изменить форму",
+          icon: ICONS.columns,
+          onClick: () => openFormColumnsDialog(),
+        },
+      );
+      return out;
+    },
   });
 
   toolbarRight.append(searchCtrl.el, moreBtn);
@@ -570,10 +628,12 @@ export function bootstrapEmployees(section, { onSwitchCompanySection } = {}) {
     totalCountEl.textContent = searchQuery
       ? `Найдено: ${shownEmployees} из ${filteredCount}`
       : `Всего сотрудников: ${filteredCount}`;
+    syncWorksheetToolbarBtn();
   }
 
   function selectRowById(id, { scroll = true } = {}) {
     selectedId = id;
+    syncWorksheetToolbarBtn();
     if (!grid) return;
     for (const tr of grid.tbody.querySelectorAll("tr.is-selected")) {
       tr.classList.remove("is-selected");

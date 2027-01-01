@@ -22,7 +22,7 @@
     <link rel="stylesheet" href="/nomenclature-brand-flow.css?v=flow-scan-3" />
     <link rel="stylesheet" href="/repair-order.css?v=mobile-uikit-12" />
     <link rel="stylesheet" href="/supplier-orders.css?v=dg-supplier-1" />
-    <link rel="stylesheet" href="/personnel.css?v=company-payout-7" />
+    <link rel="stylesheet" href="/personnel.css?v=company-payout-8" />
     <link rel="stylesheet" href="/daily-reports.css?v=daily-reports-3" />
     <link rel="stylesheet" href="/money.css?v=money-3" />
     <link rel="stylesheet" href="/sales-certificates.css?v=certs-1" />
@@ -902,6 +902,14 @@
               <p class="personnel-dialog__meta" id="salary-dialog-meta"></p>
             </div>
             <div class="salary-dialog__header-actions">
+              <button type="button" class="dg-btn dg-btn--outline salary-worksheet-btn" id="salary-worksheet-print-btn" title="Распечатать бланк учёта выполненных работ сотрудника (А4)">
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+                  <path d="M5.5 7V3.5h9V7" stroke-linejoin="round"/>
+                  <rect x="3" y="7" width="14" height="7" rx="1.5"/>
+                  <path d="M5.5 11.5h9V16.5h-9z" fill="#ffffff"/>
+                </svg>
+                <span>Листок работ</span>
+              </button>
               <div class="salary-official-wrap" id="salary-official-wrap">
                 <button type="button" class="dg-btn dg-btn--outline salary-official-btn" id="salary-official-edit-btn" aria-haspopup="dialog" aria-expanded="false">+ Белая ЗП</button>
                 <div class="salary-official-popover" id="salary-official-popover" role="dialog" aria-label="Настройка белой зарплаты" hidden>
@@ -3983,6 +3991,25 @@ OEM-артикул: 09117557 | Chevrolet</pre></div>
     </aside>
 
     <script type="module" src="/auth-ui.js?v=daily-reports-1"></script>
+    <dialog class="personnel-dialog salary-receipt-dialog employee-worksheet-dialog" id="employee-worksheet-dialog" aria-labelledby="employee-worksheet-title">
+      <header class="personnel-dialog__header">
+        <div class="personnel-dialog__heading">
+          <h2 id="employee-worksheet-title">Листок учёта выполненных работ</h2>
+          <p class="personnel-dialog__meta" id="employee-worksheet-subtitle"></p>
+        </div>
+        <div class="salary-dialog__header-actions">
+          <label class="salary-receipt-toggle">
+            <input type="checkbox" id="employee-worksheet-double-sided">
+            <span>2 страницы (двусторонняя)</span>
+          </label>
+          <button type="button" class="dg-btn dg-btn--primary" id="employee-worksheet-print-btn">Печать / Сохранить PDF</button>
+          <button type="button" class="personnel-dialog__close" id="employee-worksheet-close-btn" aria-label="Закрыть предпросмотр листка работ">×</button>
+        </div>
+      </header>
+      <div class="salary-receipt-preview-body">
+        <iframe id="employee-worksheet-preview-frame" class="salary-receipt-preview-frame" title="Предпросмотр листка учёта выполненных работ"></iframe>
+      </div>
+    </dialog>
     <dialog class="autopiter-return-dialog" id="autopiter-return-dialog" aria-labelledby="autopiter-return-dialog-title">
       <div class="autopiter-return-dialog__header">
         <div>

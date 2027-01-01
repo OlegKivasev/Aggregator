@@ -824,6 +824,24 @@ test("Company tab: Employees 1C tree & Mechanic Salary (60%/40%) with hover brea
     // Local search auto-expands & filters with 0 network requests
     await page.locator("#employees-search").fill("Иванов");
     assert.equal(await empRows.count(), 2, "Group Автомеханики + Иванов Алексей");
+    // Select employee row -> "Листок работ" button appears in toolbar and opens printable A4 preview (0 network requests)
+    await page.locator(`#employees-function tr[data-row-id="${empMech1}"]`).click();
+    await page.locator("#employees-worksheet-btn").waitFor({ state: "visible" });
+    await page.locator("#employees-worksheet-btn").click();
+    const wsDialog = page.locator("#employee-worksheet-dialog");
+    await wsDialog.waitFor({ state: "visible" });
+    const wsFrame = page.frameLocator("#employee-worksheet-preview-frame");
+    await wsFrame.locator(".work-table").waitFor({ state: "visible" });
+    const wsText = await wsFrame.locator("body").innerText();
+    assert.match(wsText, /Иванов Алексей/);
+    assert.match(wsText, /Дата/);
+    assert.match(wsText, /Автомобиль/);
+    assert.match(wsText, /Выполненные работы/);
+    assert.match(wsText, /Сумма/);
+    assert.match(wsText, /Подпись старшего механика/);
+    assert.match(wsText, /Подпись сотрудника \(внёс в базу\)/);
+    await page.locator("#employee-worksheet-close-btn").click();
+    await wsDialog.waitFor({ state: "hidden" });
     await page.locator("#employees-search").fill("");
     assert.equal(personnelRequests.length, reqsBeforeExpand);
 
@@ -919,6 +937,21 @@ test("Company tab: Employees 1C tree & Mechanic Salary (60%/40%) with hover brea
     if (process.env.COMPANY_SCREENSHOT_DIR) {
       await page.screenshot({ path: join(process.env.COMPANY_SCREENSHOT_DIR, "salary-desktop-modal-works.png") });
     }
+
+    // Open printable Employee Work Sheet directly from employee modal (0 extra requests) + toggle 2-page mode
+    await page.locator("#salary-worksheet-print-btn").click();
+    await wsDialog.waitFor({ state: "visible" });
+    await wsFrame.locator(".work-table").waitFor({ state: "visible" });
+    assert.match(await wsFrame.locator("body").innerText(), /Иванов Алексей/);
+    assert.equal(await wsFrame.locator(".sheet-page").count(), 1);
+    if (process.env.COMPANY_SCREENSHOT_DIR) {
+      await page.screenshot({ path: join(process.env.COMPANY_SCREENSHOT_DIR, "employee-worksheet-preview.png") });
+    }
+    await page.locator("#employee-worksheet-double-sided").check();
+    assert.equal(await wsFrame.locator(".sheet-page").count(), 2);
+    await page.locator("#employee-worksheet-close-btn").click();
+    await wsDialog.waitFor({ state: "hidden" });
+    assert.equal(personnelRequests.length, reqsBeforeDetail + 1);
 
     // Local search inside modal makes 0 extra network requests
     await page.locator("#salary-detail-search").fill("ГРМ");
