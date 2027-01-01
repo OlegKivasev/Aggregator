@@ -123,6 +123,32 @@ export function amountToWordsRu(amount) {
   return `${capitalized} ${rubWord} ${kopStr} ${kopWord}`;
 }
 
+export function buildReceiptFromHistoryItem(item) {
+  return {
+    documentNumber: item?.documentNumber || "",
+    documentDate: item?.date || "",
+    organizationName: item?.organizationName || "",
+    organizationInn: item?.organizationInn || "",
+    cashDeskName: item?.cashDeskName || "",
+    employeeName: item?.employeeName || "",
+    employeePosition: item?.employeePosition || "Автомеханик",
+    periodFrom: "",
+    periodTo: "",
+    periodMonth: item?.periodMonth || "",
+    worksTotal: 0,
+    salaryAmount: 0,
+    companyAmount: 0,
+    previousOverpayment: 0,
+    paidBefore: 0,
+    amount: Number(item?.amount) || 0,
+    availableAfter: 0,
+    overpaymentAfter: 0,
+    issuerName: item?.issuerName || "",
+    reason: item?.reason || "Выплата заработной платы",
+    comment: item?.comment || "",
+  };
+}
+
 export function buildReceiptFromPayout(payout, employeeSummary, periodFrom, periodTo, issuerName = "") {
   const worksTotal = Number(employeeSummary?.worksTotal) || 0;
   const salaryAmount = Number(employeeSummary?.salaryAmount) || 0;

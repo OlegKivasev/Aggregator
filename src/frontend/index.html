@@ -22,7 +22,7 @@
     <link rel="stylesheet" href="/nomenclature-brand-flow.css?v=flow-scan-3" />
     <link rel="stylesheet" href="/repair-order.css?v=mobile-uikit-12" />
     <link rel="stylesheet" href="/supplier-orders.css?v=dg-supplier-1" />
-    <link rel="stylesheet" href="/personnel.css?v=company-payout-1" />
+    <link rel="stylesheet" href="/personnel.css?v=company-payout-2" />
     <link rel="stylesheet" href="/sales-certificates.css?v=certs-1" />
     <link rel="stylesheet" href="/rmk.css?v=rmk-2" />
     <link rel="stylesheet" href="/customers.css?v=order-edit-1" />
@@ -732,10 +732,15 @@
                 <button type="button" class="personnel-preset" data-salary-preset="second-half">16–конец</button>
                 <button type="button" class="personnel-preset" data-salary-preset="prev-month">Прошлый месяц</button>
                 <button type="button" class="personnel-preset" data-salary-preset="quarter">Квартал</button>
+                <button type="button" class="personnel-preset" data-salary-preset="year">Год</button>
               </div>
             </div>
             <div class="personnel-controls__right">
-              <div class="personnel-segmented" role="group" aria-label="Тип клиентов">
+              <div class="personnel-segmented salary-view-switch" role="tablist" aria-label="Режим раздела Заработная плата">
+                <button type="button" role="tab" class="personnel-segmented__btn" data-salary-view="accruals" aria-selected="true">Начисления</button>
+                <button type="button" role="tab" class="personnel-segmented__btn" data-salary-view="history" aria-selected="false">История выплат</button>
+              </div>
+              <div class="personnel-segmented" id="salary-client-type-group" role="group" aria-label="Тип клиентов">
                 <button type="button" class="personnel-segmented__btn" data-salary-client-type="all" aria-pressed="true">Все</button>
                 <button type="button" class="personnel-segmented__btn" data-salary-client-type="individual" aria-pressed="false">Физ. лица</button>
                 <button type="button" class="personnel-segmented__btn" data-salary-client-type="legal" aria-pressed="false">Юр. лица</button>
@@ -802,6 +807,65 @@
               </thead>
               <tbody id="salary-ranking-body"></tbody>
             </table>
+          </div>
+
+          <div id="salary-history-panel" class="salary-history-panel" hidden>
+            <div class="personnel-ledger" id="salary-history-ledger" hidden>
+              <div class="personnel-ledger__cell">
+                <span class="personnel-ledger__label">Всего выдано за период</span>
+                <div class="personnel-ledger__value-row">
+                  <strong class="personnel-ledger__value personnel-ledger__value--profit" id="salary-history-total-amount">0 ₽</strong>
+                </div>
+                <div class="personnel-ledger__sub">
+                  <span id="salary-history-total-period"></span>
+                </div>
+              </div>
+              <div class="personnel-ledger__cell">
+                <span class="personnel-ledger__label">Выплаты</span>
+                <div class="personnel-ledger__value-row">
+                  <strong class="personnel-ledger__value" id="salary-history-total-count">0</strong>
+                </div>
+                <div class="personnel-ledger__sub">
+                  <span id="salary-history-total-employees">сотрудников: 0</span>
+                </div>
+              </div>
+              <div class="personnel-ledger__cell">
+                <span class="personnel-ledger__label">По кассам</span>
+                <div class="salary-history-desks-list" id="salary-history-desks-list"></div>
+              </div>
+            </div>
+
+            <div class="salary-history-filters" id="salary-history-filters">
+              <label class="personnel-dialog__search salary-history-search">
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                  <circle cx="9" cy="9" r="5.5"/>
+                  <path d="m13.5 13.5 3.5 3.5" stroke-linecap="round"/>
+                </svg>
+                <input type="search" id="salary-history-search" placeholder="Поиск по сотруднику, № РКО, кассе или комментарию" aria-label="Поиск по истории выплат">
+              </label>
+              <div class="salary-history-filter-select" id="salary-history-employee-host"></div>
+              <div class="salary-history-filter-select" id="salary-history-cashdesk-host"></div>
+              <span class="personnel-dialog__count" id="salary-history-count"></span>
+            </div>
+
+            <div class="personnel-feedback" id="salary-history-feedback" role="status" aria-live="polite" hidden></div>
+
+            <div class="personnel-ranking-frame salary-history-frame" id="salary-history-frame" hidden>
+              <table class="personnel-detail-table salary-history-table" aria-label="История выплат заработной платы">
+                <thead>
+                  <tr>
+                    <th scope="col">Дата и документ</th>
+                    <th scope="col">Сотрудник</th>
+                    <th scope="col">Касса</th>
+                    <th scope="col">Месяц</th>
+                    <th scope="col">Основание / комментарий</th>
+                    <th scope="col" class="personnel-col-num">Сумма</th>
+                    <th scope="col" class="salary-payout-action-col">Квитанция</th>
+                  </tr>
+                </thead>
+                <tbody id="salary-history-body"></tbody>
+              </table>
+            </div>
           </div>
         </div>
 

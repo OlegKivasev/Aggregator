@@ -524,6 +524,53 @@ test("personnel contracts validate requests, versions, and 1C responses strictly
     { ...createPayoutReq, amount: 72000 },
     createPayoutRes,
   ));
+
+  // Salary payout history contract (worker v52)
+  const historyReq = parsePersonnelRequest(
+    "/api/personnel/salary/payouts",
+    new URLSearchParams({ from: "2026-12-01", to: "2026-12-31" }),
+  );
+  assert.deepEqual(historyReq, { view: "salaryPayoutHistory", from: "2026-12-01", to: "2026-12-31" });
+  assert.equal(
+    stockRequiredVersion("", { field: "id", direction: "asc" }, { availability: "all", priceType: null, personnel: historyReq }),
+    52,
+  );
+  const historyRes = parsePersonnelResult({
+    view: "salaryPayoutHistory",
+    from: "2026-12-01",
+    to: "2026-12-31",
+    summary: {
+      payoutsCount: 1,
+      employeesCount: 1,
+      totalAmount: 80000,
+      byCashDesk: [{ cashDeskId, cashDeskName: "Касса основная", payoutsCount: 1, totalAmount: 80000 }],
+    },
+    items: [
+      {
+        documentId: payoutDocId,
+        documentNumber: "РКО-000125",
+        documentName: "Расход из кассы РКО-000125 от 25.12.2026",
+        date: "2026-12-25T16:30:00",
+        periodMonth: "2026-12-01",
+        employeeId: empId,
+        employeeName: "Иванов Алексей",
+        employeePosition: "Автомеханик",
+        cashDeskId,
+        cashDeskName: "Касса основная",
+        organizationName: "ООО Автосервис",
+        organizationInn: "6315000001",
+        issuerName: "Администратор",
+        amount: 80000,
+        reason: "Выплата заработной платы",
+        comment: "Выплата с авансом",
+      },
+    ],
+  });
+  validatePersonnelResponse(historyReq, historyRes);
+  assert.throws(() => validatePersonnelResponse(
+    { view: "salaryPayoutHistory", from: "2026-11-01", to: "2026-11-30" },
+    historyRes,
+  ));
 });
 
 test("salary receipt formatting: amountToWordsRu declensions, month labels, and HTML escaping", () => {

@@ -326,7 +326,7 @@ test("Company tab: Employees 1C tree & Mechanic Salary (60%/40%) with hover brea
     const token = (await (await post("/api/nomenclature/connection", {}, { Cookie: adminCookie })).json()).token;
     const workerHeaders = { Authorization: `Bearer ${token}` };
 
-    const initialPoll = await fetch(`${origin}${integration}/requests?stock=51&waitSeconds=0`, { headers: workerHeaders });
+    const initialPoll = await fetch(`${origin}${integration}/requests?stock=52&waitSeconds=0`, { headers: workerHeaders });
     assert.equal(initialPoll.status, 200);
 
     const payoutsByEmployee = new Map();
@@ -339,7 +339,7 @@ test("Company tab: Employees 1C tree & Mechanic Salary (60%/40%) with hover brea
     const workerLoop = (async () => {
       while (workerRunning) {
         try {
-          const poll = await fetch(`${origin}${integration}/requests?stock=51&waitSeconds=1`, { headers: workerHeaders });
+          const poll = await fetch(`${origin}${integration}/requests?stock=52&waitSeconds=1`, { headers: workerHeaders });
           if (!poll.ok) break;
           const { request: job } = await poll.json();
           if (!job?.options?.personnel) continue;
@@ -369,6 +369,46 @@ test("Company tab: Employees 1C tree & Mechanic Salary (60%/40%) with hover brea
                 overpaymentAmount: det.employee.overpaymentAmount,
               },
               cashDesks: cashDesks.map((d) => ({ ...d })),
+            };
+          } else if (req.view === "salaryPayoutHistory") {
+            const allItems = [];
+            const deskSummary = new Map();
+            const empSet = new Set();
+            let totalAmount = 0;
+            for (const [eid, list] of payoutsByEmployee.entries()) {
+              const ename = eid === empMech2 ? "Петров Дмитрий" : "Иванов Алексей";
+              for (const p of list) {
+                empSet.add(eid);
+                totalAmount = Math.round((totalAmount + p.amount) * 100) / 100;
+                const prevDesk = deskSummary.get(p.cashDeskId) || {
+                  cashDeskId: p.cashDeskId,
+                  cashDeskName: p.cashDeskName,
+                  payoutsCount: 0,
+                  totalAmount: 0,
+                };
+                prevDesk.payoutsCount += 1;
+                prevDesk.totalAmount = Math.round((prevDesk.totalAmount + p.amount) * 100) / 100;
+                deskSummary.set(p.cashDeskId, prevDesk);
+                allItems.push({
+                  ...p,
+                  employeeId: eid,
+                  employeeName: ename,
+                  employeePosition: "Автомеханик",
+                  issuerName: "Администратор",
+                });
+              }
+            }
+            result = {
+              view: "salaryPayoutHistory",
+              from: req.from,
+              to: req.to,
+              summary: {
+                payoutsCount: allItems.length,
+                employeesCount: empSet.size,
+                totalAmount,
+                byCashDesk: [...deskSummary.values()],
+              },
+              items: allItems,
             };
           } else if (req.view === "createSalaryPayout") {
             const detBefore = salaryDetailsFixture(req.employeeId, req.from, req.to, "all", payoutsByEmployee);
@@ -702,6 +742,44 @@ test("Company tab: Employees 1C tree & Mechanic Salary (60%/40%) with hover brea
       const pill = document.querySelector("#salary-ranking-body .salary-payout-status");
       return Boolean(pill && pill.textContent && pill.textContent.includes("62"));
     });
+
+    // 5. Switch to "История выплат" tab -> verify general payout history, filters (0 extra requests), and receipt reprint
+    await page.locator('[data-salary-view="history"]').click();
+    const historyRows = page.locator("#salary-history-body tr");
+    await historyRows.first().waitFor({ state: "visible" });
+    assert.equal(await historyRows.count(), 1);
+    assert.match(await historyRows.first().innerText(), /РКО-000125/);
+    assert.match(await historyRows.first().innerText(), /Иванов Алексей/);
+    assert.match(await historyRows.first().innerText(), /Сейф директора/);
+    assert.match(await historyRows.first().innerText(), /10\s?000/);
+    assert.equal(await page.locator("#salary-history-panel select").count(), 0, "No native <select> in payout history");
+    assert.match(await page.locator("#salary-history-total-amount").innerText(), /10\s?000/);
+
+    if (process.env.COMPANY_SCREENSHOT_DIR) {
+      await page.screenshot({ path: join(process.env.COMPANY_SCREENSHOT_DIR, "salary-payout-history-desktop.png") });
+    }
+
+    // Local search in History makes 0 extra network requests
+    const reqsBeforeHistorySearch = personnelRequests.length;
+    await page.locator("#salary-history-search").fill("Сейф");
+    assert.equal(await historyRows.count(), 1);
+    await page.locator("#salary-history-search").fill("НесуществующаяКасса");
+    assert.equal(await historyRows.count(), 0);
+    await page.locator("#salary-history-search").fill("");
+    assert.equal(await historyRows.count(), 1);
+    assert.equal(personnelRequests.length, reqsBeforeHistorySearch, "History search makes 0 network requests");
+
+    // Reprint receipt directly from general History tab (0 extra requests)
+    await historyRows.first().locator(".salary-receipt-row-btn").click();
+    await receiptDialog.waitFor({ state: "visible" });
+    assert.match(await receiptFrame.locator("body").innerText(), /РКО-000125/);
+    await page.locator("#salary-receipt-close-btn").click();
+    await receiptDialog.waitFor({ state: "hidden" });
+    assert.equal(personnelRequests.length, reqsBeforeHistorySearch);
+
+    // Switch back to "Начисления" tab before mobile check
+    await page.locator('[data-salary-view="accruals"]').click();
+    await salRows.first().waitFor({ state: "visible" });
 
     // Check desktop & mobile (390px) overflow on Salary
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);

@@ -11,6 +11,7 @@ export type PersonnelRequest =
   | { view: "salaryRanking"; from: string; to: string; clientType: PersonnelClientType }
   | { view: "salaryDetails"; employeeId: string; from: string; to: string; clientType: PersonnelClientType }
   | { view: "salaryPayoutContext"; employeeId: string; from: string; to: string }
+  | { view: "salaryPayoutHistory"; from: string; to: string }
   | {
       view: "createSalaryPayout";
       employeeId: string;
@@ -110,6 +111,27 @@ export interface PersonnelSalaryPayoutItem {
   amount: number;
   reason: string;
   comment: string;
+}
+
+export interface PersonnelSalaryPayoutHistoryCashDesk {
+  cashDeskId: string;
+  cashDeskName: string;
+  payoutsCount: number;
+  totalAmount: number;
+}
+
+export interface PersonnelSalaryPayoutHistorySummary {
+  payoutsCount: number;
+  employeesCount: number;
+  totalAmount: number;
+  byCashDesk: PersonnelSalaryPayoutHistoryCashDesk[];
+}
+
+export interface PersonnelSalaryPayoutHistoryItem extends PersonnelSalaryPayoutItem {
+  employeeId: string;
+  employeeName: string;
+  employeePosition: string;
+  issuerName: string;
 }
 
 export interface PersonnelSalaryCashDesk {
@@ -286,6 +308,13 @@ export type PersonnelResult =
       cashDesks: PersonnelSalaryCashDesk[];
     }
   | {
+      view: "salaryPayoutHistory";
+      from: string;
+      to: string;
+      summary: PersonnelSalaryPayoutHistorySummary;
+      items: PersonnelSalaryPayoutHistoryItem[];
+    }
+  | {
       view: "createSalaryPayout";
       payout: PersonnelSalaryPayoutItem;
       receipt: PersonnelSalaryReceipt;
@@ -337,6 +366,9 @@ export function parsePersonnelRequest(pathname: string, searchParams: URLSearchP
   }
   if (pathname === "/api/personnel/salary") {
     return { view: "salaryRanking", from, to, clientType };
+  }
+  if (pathname === "/api/personnel/salary/payouts") {
+    return { view: "salaryPayoutHistory", from, to };
   }
   const match = detailsRoute.exec(pathname);
   if (match) {
@@ -876,6 +908,65 @@ export function parsePersonnelResult(value: unknown): PersonnelResult {
     };
   }
 
+  if (view === "salaryPayoutHistory") {
+    const data = objectFields(value, ["view", "from", "to", "summary", "items"]);
+    if (!validCalendarDate(data.from) || !validCalendarDate(data.to) || data.from > data.to) {
+      throw new NomenclatureError(400, "invalid_personnel", "Некорректный период истории выплат.");
+    }
+    const sumRaw = objectFields(data.summary, ["payoutsCount", "employeesCount", "totalAmount", "byCashDesk"]);
+    if (!Array.isArray(sumRaw.byCashDesk) || sumRaw.byCashDesk.length > 500) {
+      throw new NomenclatureError(400, "invalid_personnel", "Некорректная сводка по кассам.");
+    }
+    const byCashDesk: PersonnelSalaryPayoutHistoryCashDesk[] = sumRaw.byCashDesk.map((entry) => {
+      const row = objectFields(entry, ["cashDeskId", "cashDeskName", "payoutsCount", "totalAmount"]);
+      return {
+        cashDeskId: row.cashDeskId === "" ? "" : parseUuid(row.cashDeskId),
+        cashDeskName: cleanString(row.cashDeskName ?? "", "byCashDesk.cashDeskName", 200),
+        payoutsCount: finiteNumber(row.payoutsCount, "byCashDesk.payoutsCount", 0, 1e7),
+        totalAmount: finiteNumber(row.totalAmount, "byCashDesk.totalAmount", 0),
+      };
+    });
+    const summary: PersonnelSalaryPayoutHistorySummary = {
+      payoutsCount: finiteNumber(sumRaw.payoutsCount, "summary.payoutsCount", 0, 1e7),
+      employeesCount: finiteNumber(sumRaw.employeesCount, "summary.employeesCount", 0, 1e6),
+      totalAmount: finiteNumber(sumRaw.totalAmount, "summary.totalAmount", 0),
+      byCashDesk,
+    };
+    if (!Array.isArray(data.items) || data.items.length > 10_000) {
+      throw new NomenclatureError(400, "invalid_personnel", "Некорректный список истории выплат.");
+    }
+    const items: PersonnelSalaryPayoutHistoryItem[] = data.items.map((entry) => {
+      const row = objectFields(entry, [
+        "documentId", "documentNumber", "documentName", "date", "periodMonth",
+        "employeeId", "employeeName", "employeePosition",
+        "cashDeskId", "cashDeskName", "organizationName", "organizationInn",
+        "issuerName", "amount", "reason", "comment",
+      ]);
+      const base = parseSalaryPayoutItem({
+        documentId: row.documentId,
+        documentNumber: row.documentNumber,
+        documentName: row.documentName,
+        date: row.date,
+        periodMonth: row.periodMonth,
+        cashDeskId: row.cashDeskId,
+        cashDeskName: row.cashDeskName,
+        organizationName: row.organizationName,
+        organizationInn: row.organizationInn,
+        amount: row.amount,
+        reason: row.reason,
+        comment: row.comment,
+      });
+      return {
+        ...base,
+        employeeId: row.employeeId === "" ? "" : parseUuid(row.employeeId),
+        employeeName: cleanString(row.employeeName ?? "", "history.employeeName", 250),
+        employeePosition: cleanString(row.employeePosition ?? "", "history.employeePosition", 200),
+        issuerName: cleanString(row.issuerName ?? "", "history.issuerName", 200),
+      };
+    });
+    return { view: "salaryPayoutHistory", from: data.from, to: data.to, summary, items };
+  }
+
   if (view === "createSalaryPayout") {
     const data = objectFields(value, ["view", "payout", "receipt", "balance"]);
     const payout = parseSalaryPayoutItem(data.payout);
@@ -984,10 +1075,18 @@ export function validatePersonnelResponse(expected: PersonnelRequest, actual: Pe
     }
     return;
   }
+  if (expected.view === "salaryPayoutHistory" && actual.view === "salaryPayoutHistory") {
+    if (actual.from !== expected.from || actual.to !== expected.to) {
+      throw new NomenclatureError(400, "invalid_personnel", "Период истории выплат 1С не соответствует запросу.");
+    }
+    return;
+  }
   if (actual.view === "employees"
     || actual.view === "salaryPayoutContext"
+    || actual.view === "salaryPayoutHistory"
     || actual.view === "createSalaryPayout"
     || expected.view === "salaryPayoutContext"
+    || expected.view === "salaryPayoutHistory"
     || expected.view === "createSalaryPayout"
     || actual.from !== expected.from
     || actual.to !== expected.to

@@ -3,10 +3,11 @@ import {
   showDocPostingOverlay,
 } from "./onec-ui-kit.js?v=dg-kit-29";
 import {
+  buildReceiptFromHistoryItem,
   buildReceiptFromPayout,
   formatMonthLabelRu,
   openSalaryReceiptPreview,
-} from "./salary-receipt-print.js?v=company-payout-1";
+} from "./salary-receipt-print.js?v=company-payout-2";
 
 const endpoint = "/api/personnel/salary";
 
@@ -74,6 +75,12 @@ function currentQuarterRange(now = new Date()) {
   const startMonth = Math.floor(now.getMonth() / 3) * 3;
   const from = new Date(now.getFullYear(), startMonth, 1);
   const to = new Date(now.getFullYear(), startMonth + 3, 0);
+  return { from: formatDateInput(from), to: formatDateInput(to) };
+}
+
+function currentYearRange(now = new Date()) {
+  const from = new Date(now.getFullYear(), 0, 1);
+  const to = new Date(now.getFullYear(), 11, 31);
   return { from: formatDateInput(from), to: formatDateInput(to) };
 }
 
@@ -258,6 +265,8 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
   const dateFromInput = byId("salary-date-from");
   const dateToInput = byId("salary-date-to");
   const presetButtons = [...section.querySelectorAll("[data-salary-preset]")];
+  const viewTabButtons = [...section.querySelectorAll("[data-salary-view]")];
+  const clientTypeGroup = byId("salary-client-type-group");
   const clientTypeButtons = [...section.querySelectorAll("[data-salary-client-type]")];
   const refreshButton = byId("salary-refresh");
   const ledger = byId("salary-ledger");
@@ -277,6 +286,22 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
   const rankingBody = byId("salary-ranking-body");
   const sortButtons = [...section.querySelectorAll("[data-salary-sort]")];
   const popover = byId("salary-breakdown-popover");
+
+  // Payout History panel
+  const historyPanel = byId("salary-history-panel");
+  const historyLedger = byId("salary-history-ledger");
+  const historyTotalAmount = byId("salary-history-total-amount");
+  const historyTotalPeriod = byId("salary-history-total-period");
+  const historyTotalCount = byId("salary-history-total-count");
+  const historyTotalEmployees = byId("salary-history-total-employees");
+  const historyDesksList = byId("salary-history-desks-list");
+  const historySearch = byId("salary-history-search");
+  const historyEmployeeHost = byId("salary-history-employee-host");
+  const historyCashDeskHost = byId("salary-history-cashdesk-host");
+  const historyCount = byId("salary-history-count");
+  const historyFeedback = byId("salary-history-feedback");
+  const historyFrame = byId("salary-history-frame");
+  const historyBody = byId("salary-history-body");
 
   // Drill-down dialog
   const dialog = byId("salary-employee-dialog");
@@ -324,11 +349,19 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
   const payoutSubmitBtn = byId("salary-payout-submit");
 
   let active = false;
+  let salaryView = "accruals";
   let clientType = "all";
   let sortKey = "salaryAmount";
   let sortDir = "desc";
   let rankingData = null;
   let rankingController = null;
+  let historyData = null;
+  let historyPeriodKey = "";
+  let historyController = null;
+  let historyEmployeeFilter = "";
+  let historyCashDeskFilter = "";
+  let historyEmployeeSelectCtrl = null;
+  let historyCashDeskSelectCtrl = null;
   let detailController = null;
   let detailData = null;
   let detailWorkOrders = [];
@@ -353,6 +386,7 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
     if (preset === "second-half") return secondHalfMonthRange();
     if (preset === "prev-month") return previousMonthRange();
     if (preset === "quarter") return currentQuarterRange();
+    if (preset === "year") return currentYearRange();
     return currentMonthRange();
   }
 
@@ -1428,6 +1462,314 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
     await loadEmployeeDetails(true);
   }
 
+  // --- Payout History View ("История выплат") ---
+  function setHistoryFeedback(message, tone = "info", retryAction = null) {
+    if (!historyFeedback) return;
+    historyFeedback.replaceChildren();
+    if (!message) {
+      historyFeedback.hidden = true;
+      delete historyFeedback.dataset.tone;
+      return;
+    }
+    historyFeedback.hidden = false;
+    historyFeedback.dataset.tone = tone;
+    historyFeedback.append(el("span", "", message));
+    if (retryAction) {
+      const retry = el("button", "personnel-feedback__retry", "Повторить");
+      retry.type = "button";
+      retry.addEventListener("click", retryAction);
+      historyFeedback.append(retry);
+    }
+  }
+
+  function rebuildHistoryFilterControls() {
+    const items = historyData?.items || [];
+    const empMap = new Map();
+    const deskMap = new Map();
+    for (const item of items) {
+      const ek = item.employeeId || item.employeeName;
+      if (ek && !empMap.has(ek)) empMap.set(ek, item.employeeName || "Не указан");
+      const dk = item.cashDeskId || item.cashDeskName;
+      if (dk && !deskMap.has(dk)) deskMap.set(dk, item.cashDeskName || "Без кассы");
+    }
+    if (historyEmployeeFilter && !empMap.has(historyEmployeeFilter)) historyEmployeeFilter = "";
+    if (historyCashDeskFilter && !deskMap.has(historyCashDeskFilter)) historyCashDeskFilter = "";
+
+    const empOptions = [
+      { value: "", label: "Все сотрудники" },
+      ...[...empMap.entries()]
+        .sort((a, b) => a[1].localeCompare(b[1], "ru-RU"))
+        .map(([value, label]) => ({ value, label })),
+    ];
+    const deskOptions = [
+      { value: "", label: "Все кассы" },
+      ...[...deskMap.entries()]
+        .sort((a, b) => a[1].localeCompare(b[1], "ru-RU"))
+        .map(([value, label]) => ({ value, label })),
+    ];
+
+    if (historyEmployeeHost) {
+      historyEmployeeSelectCtrl?.destroy?.();
+      historyEmployeeHost.replaceChildren();
+      historyEmployeeSelectCtrl = createUiKitSelect({
+        ariaLabel: "Фильтр по сотруднику",
+        options: empOptions,
+        value: historyEmployeeFilter,
+        onChange: (nextVal) => {
+          historyEmployeeFilter = nextVal || "";
+          renderHistoryTable();
+        },
+      });
+      historyEmployeeHost.append(historyEmployeeSelectCtrl.el);
+    }
+
+    if (historyCashDeskHost) {
+      historyCashDeskSelectCtrl?.destroy?.();
+      historyCashDeskHost.replaceChildren();
+      historyCashDeskSelectCtrl = createUiKitSelect({
+        ariaLabel: "Фильтр по кассе",
+        options: deskOptions,
+        value: historyCashDeskFilter,
+        onChange: (nextVal) => {
+          historyCashDeskFilter = nextVal || "";
+          renderHistoryTable();
+        },
+      });
+      historyCashDeskHost.append(historyCashDeskSelectCtrl.el);
+    }
+  }
+
+  function renderHistoryTable() {
+    if (!historyData || !historyBody) return;
+    const allItems = historyData.items || [];
+    const query = (historySearch?.value || "").trim().toLocaleLowerCase("ru-RU");
+    const terms = query ? query.split(/\s+/).filter(Boolean) : [];
+
+    const filtered = allItems.filter((item) => {
+      if (historyEmployeeFilter) {
+        const ek = item.employeeId || item.employeeName;
+        if (ek !== historyEmployeeFilter) return false;
+      }
+      if (historyCashDeskFilter) {
+        const dk = item.cashDeskId || item.cashDeskName;
+        if (dk !== historyCashDeskFilter) return false;
+      }
+      if (!terms.length) return true;
+      const haystack = [
+        item.documentNumber,
+        item.documentName,
+        formatDisplayDate(item.date),
+        formatMonthLabelRu(item.periodMonth),
+        item.employeeName,
+        item.employeePosition,
+        item.cashDeskName,
+        item.reason,
+        item.comment,
+        String(item.amount),
+      ].join(" ").toLocaleLowerCase("ru-RU");
+      return terms.every((term) => haystack.includes(term));
+    });
+
+    // Update summary ledger (reflects current filtered rows when filters are active)
+    const filteredTotal = Math.round(filtered.reduce((sum, r) => sum + r.amount, 0) * 100) / 100;
+    const uniqueEmps = new Set(filtered.map((r) => r.employeeId || r.employeeName).filter(Boolean)).size;
+    const deskTotals = new Map();
+    for (const r of filtered) {
+      const k = r.cashDeskName || "Без кассы";
+      deskTotals.set(k, Math.round(((deskTotals.get(k) || 0) + r.amount) * 100) / 100);
+    }
+
+    if (historyLedger) historyLedger.hidden = false;
+    if (historyTotalAmount) historyTotalAmount.textContent = formatMoney(filteredTotal);
+    if (historyTotalPeriod) {
+      historyTotalPeriod.textContent = `${formatDisplayDate(historyData.from)} — ${formatDisplayDate(historyData.to)}`;
+    }
+    if (historyTotalCount) historyTotalCount.textContent = integerFormatter.format(filtered.length);
+    if (historyTotalEmployees) historyTotalEmployees.textContent = `сотрудников: ${integerFormatter.format(uniqueEmps)}`;
+    if (historyDesksList) {
+      historyDesksList.replaceChildren();
+      if (!deskTotals.size) {
+        historyDesksList.append(el("span", "salary-history-desk-empty", "—"));
+      } else {
+        for (const [deskName, sum] of deskTotals.entries()) {
+          const row = el("div", "salary-history-desk-row");
+          row.append(el("span", "salary-history-desk-name", deskName), el("strong", "", formatMoney(sum)));
+          historyDesksList.append(row);
+        }
+      }
+    }
+    if (historyCount) {
+      historyCount.textContent = filtered.length === allItems.length
+        ? `Выплат: ${integerFormatter.format(allItems.length)}`
+        : `Показано ${integerFormatter.format(filtered.length)} из ${integerFormatter.format(allItems.length)}`;
+    }
+
+    historyBody.replaceChildren();
+    if (!filtered.length) {
+      if (historyFrame) historyFrame.hidden = true;
+      setHistoryFeedback(
+        allItems.length
+          ? "По выбранным фильтрам выплаты не найдены."
+          : "За выбранный период выплат заработной платы из кассы в 1С не было.",
+        "info",
+      );
+      return;
+    }
+
+    setHistoryFeedback("");
+    if (historyFrame) historyFrame.hidden = false;
+    for (const item of filtered) {
+      const tr = document.createElement("tr");
+
+      const docTd = document.createElement("td");
+      const timePart = item.date && item.date.length >= 16 && item.date.includes("T") ? ` ${item.date.slice(11, 16)}` : "";
+      docTd.append(
+        el("span", "personnel-doc-date", `${formatDisplayDate(item.date)}${timePart}`),
+        el("span", "personnel-doc-name", item.documentName || `Расход из кассы № ${item.documentNumber}`),
+      );
+
+      const empTd = document.createElement("td");
+      if (item.employeeId) {
+        const empBtn = el("button", "salary-history-emp-btn", item.employeeName || "Сотрудник");
+        empBtn.type = "button";
+        empBtn.addEventListener("click", () => {
+          const matched = rankingData?.employees?.find((e) => e.id === item.employeeId);
+          openEmployeeDetails(matched || {
+            id: item.employeeId,
+            name: item.employeeName,
+            worksTotal: 0,
+            salaryAmount: 0,
+            companyAmount: 0,
+            salaryPercent: 60,
+            companyPercent: 40,
+            workOrdersCount: 0,
+            worksCount: 0,
+            liveClients: 0,
+          });
+        });
+        empTd.append(empBtn);
+      } else {
+        empTd.append(el("span", "personnel-doc-name", item.employeeName || "—"));
+      }
+      if (item.employeePosition) {
+        empTd.append(el("span", "personnel-doc-meta", item.employeePosition));
+      }
+
+      const deskTd = el("td", "", item.cashDeskName || "—");
+      const monthTd = el("td", "", formatMonthLabelRu(item.periodMonth));
+
+      const noteTd = document.createElement("td");
+      const noteText = item.comment || item.reason || "Выплата заработной платы";
+      noteTd.append(el("span", "personnel-doc-name", noteText));
+      if (item.issuerName) {
+        noteTd.append(el("span", "personnel-doc-meta", `Выдал: ${item.issuerName}`));
+      }
+
+      const sumTd = el("td", "personnel-col-num");
+      sumTd.append(el("span", "personnel-sum-profit", formatMoney(item.amount)));
+
+      const actTd = el("td", "salary-payout-action-cell");
+      const printBtn = el("button", "dg-btn dg-btn--outline salary-receipt-row-btn", "Квитанция");
+      printBtn.type = "button";
+      printBtn.addEventListener("click", () => {
+        openSalaryReceiptPreview(buildReceiptFromHistoryItem(item));
+      });
+      actTd.append(printBtn);
+
+      tr.append(docTd, empTd, deskTd, monthTd, noteTd, sumTd, actTd);
+      historyBody.append(tr);
+    }
+  }
+
+  async function loadPayoutHistory(force = false) {
+    const from = dateFromInput.value;
+    const to = dateToInput.value;
+    if (!from || !to) {
+      setHistoryFeedback("Укажите даты начала и окончания периода.", "error");
+      return;
+    }
+    if (from > to) {
+      setHistoryFeedback("Дата начала периода не может быть больше даты окончания.", "error");
+      return;
+    }
+    const periodKey = `${from}|${to}`;
+    if (!force && historyData && historyPeriodKey === periodKey) {
+      renderHistoryTable();
+      return;
+    }
+
+    syncPresetState();
+    historyController?.abort();
+    const controller = new AbortController();
+    historyController = controller;
+    refreshButton.disabled = true;
+    if (historyFrame) historyFrame.hidden = true;
+    setHistoryFeedback("Загружаем историю выплат из 1С…", "info");
+
+    try {
+      const params = new URLSearchParams({ from, to });
+      const response = await fetch(`${endpoint}/payouts?${params.toString()}`, {
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      const payload = await response.json().catch(() => null);
+      if (historyController !== controller) return;
+      if (!response.ok || !payload || payload.view !== "salaryPayoutHistory") {
+        throw new Error(payload?.message || "Не удалось загрузить историю выплат из 1С.");
+      }
+      historyData = payload;
+      historyPeriodKey = periodKey;
+      rebuildHistoryFilterControls();
+      renderHistoryTable();
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      if (historyLedger) historyLedger.hidden = true;
+      if (historyFrame) historyFrame.hidden = true;
+      setHistoryFeedback(
+        error instanceof Error ? error.message : "Не удалось загрузить историю выплат.",
+        "error",
+        () => loadPayoutHistory(true),
+      );
+    } finally {
+      if (historyController === controller) {
+        refreshButton.disabled = false;
+      }
+    }
+  }
+
+  function setSalaryView(nextView, { reload = true } = {}) {
+    if (nextView !== "accruals" && nextView !== "history") return;
+    salaryView = nextView;
+    hidePopover();
+    const isHistory = salaryView === "history";
+    for (const btn of viewTabButtons) {
+      btn.setAttribute("aria-selected", String(btn.dataset.salaryView === salaryView));
+    }
+    if (clientTypeGroup) clientTypeGroup.hidden = isHistory;
+    if (historyPanel) historyPanel.hidden = !isHistory;
+    if (isHistory) {
+      ledger.hidden = true;
+      feedback.hidden = true;
+      rankingFrame.hidden = true;
+      if (reload) void loadPayoutHistory(false);
+    } else {
+      if (rankingData) {
+        rankingFrame.hidden = false;
+        renderRanking();
+      } else if (reload) {
+        void loadRanking();
+      }
+    }
+  }
+
+  for (const button of viewTabButtons) {
+    button.addEventListener("click", () => setSalaryView(button.dataset.salaryView));
+  }
+
+  if (historySearch) {
+    historySearch.addEventListener("input", () => renderHistoryTable());
+  }
+
   // Company sub-tabs (mobile/tablet switcher)
   for (const button of companyTabButtons) {
     button.addEventListener("click", () => {
@@ -1440,13 +1782,15 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
       const range = presetRange(button.dataset.salaryPreset);
       dateFromInput.value = range.from;
       dateToInput.value = range.to;
-      loadRanking();
+      if (salaryView === "history") void loadPayoutHistory(true);
+      else void loadRanking();
     });
   }
 
   dateFromInput.addEventListener("change", () => {
     if (dateFromInput.value && dateToInput.value && dateFromInput.value <= dateToInput.value) {
-      loadRanking();
+      if (salaryView === "history") void loadPayoutHistory(true);
+      else void loadRanking();
     } else {
       syncPresetState();
     }
@@ -1454,7 +1798,8 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
 
   dateToInput.addEventListener("change", () => {
     if (dateFromInput.value && dateToInput.value && dateFromInput.value <= dateToInput.value) {
-      loadRanking();
+      if (salaryView === "history") void loadPayoutHistory(true);
+      else void loadRanking();
     } else {
       syncPresetState();
     }
@@ -1472,7 +1817,10 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
     });
   }
 
-  refreshButton.addEventListener("click", () => loadRanking());
+  refreshButton.addEventListener("click", () => {
+    if (salaryView === "history") void loadPayoutHistory(true);
+    else void loadRanking();
+  });
 
   for (const button of sortButtons) {
     button.addEventListener("click", () => {
@@ -1759,9 +2107,13 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
         const receiptData = payload.receipt;
         payoutDialog.close();
 
-        // Refresh both open employee details and main salary ranking
+        // Refresh open employee details, main salary ranking, and invalidate history cache
+        historyPeriodKey = "";
         void loadEmployeeDetails(false);
         void loadRanking();
+        if (salaryView === "history") {
+          void loadPayoutHistory(true);
+        }
 
         if (shouldPrint && receiptData) {
           openSalaryReceiptPreview(receiptData);
@@ -1845,7 +2197,8 @@ export function bootstrapSalary(section, { onSwitchCompanySection } = {}) {
         return;
       }
       if (!options?.skipSectionRefresh && !refreshButton.disabled && Date.now() - lastRankingLoadAt >= 250) {
-        loadRanking();
+        if (salaryView === "history") void loadPayoutHistory(true);
+        else void loadRanking();
       }
     },
   };
