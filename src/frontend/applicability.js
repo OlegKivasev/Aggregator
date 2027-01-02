@@ -11,15 +11,14 @@ import { bootstrapSupplierOrders } from "./supplier-orders-ui.js?v=partial-impor
 import { bootstrapPersonnel } from "./personnel-ui.js?v=company-1";
 import { bootstrapEmployees } from "./employees-ui.js?v=company-6";
 import { bootstrapDailyReports, getDailyReportsAccess } from "./daily-reports-ui.js?v=daily-reports-8";
-import { bootstrapReminders } from "./reminders-ui.js?v=reminders-2";
-import { bootstrapTasks } from "./tasks-ui.js?v=tasks-1";
+import { bootstrapTasks } from "./tasks-ui.js?v=tasks-2";
 import { bootstrapSalary } from "./salary-ui.js?v=company-payout-12";
 import { bootstrapMoney } from "./money-ui.js?v=money-4";
 import { bootstrapSales } from "./sales-certificates-ui.js?v=certs-2";
 import { bootstrapCustomers } from "./customers-ui.js?v=customers-12";
 import { bootstrapVehicleParts } from "./vehicle-parts-ui.js";
 import { bootstrapLabelPrinting } from "./label-printing-ui.js?v=label-print-12";
-import { bootstrapDesktopWorkspace } from "./desktop-workspace.js?v=dw-tasks-1";
+import { bootstrapDesktopWorkspace } from "./desktop-workspace.js?v=dw-tasks-2";
 import { moveApplicabilityGroupRelative, moveApplicabilityTabIntoGroup, moveApplicabilityTabOutOfGroup, moveApplicabilityTabRelative, nextApplicabilityGroupNumber, normalizeApplicabilityGroupName, restoreApplicabilityGroups } from "./applicability-tab-groups.js";
 
 const markupFunction = document.querySelector("#markup-function");
@@ -134,8 +133,6 @@ const dailyReportsFunction = document.querySelector("#daily-reports-function");
 const dailyReportsTab = document.querySelector("#daily-reports-function-tab");
 const tasksFunction = document.querySelector("#tasks-function");
 const tasksTab = document.querySelector("#tasks-function-tab");
-const remindersFunction = document.querySelector("#reminders-function");
-const remindersTab = document.querySelector("#reminders-function-tab");
 const salaryFunction = document.querySelector("#salary-function");
 const salaryTab = document.querySelector("#salary-function-tab");
 const onSwitchCompanySection = (target) => {
@@ -157,10 +154,6 @@ const openPricingSearchFromWidgets = (article) => {
   openSectionFromWidgets("markup");
   document.dispatchEvent(new CustomEvent("aggregator-pricing-search", { detail: article }));
 };
-const remindersUi = bootstrapReminders(remindersFunction, {
-  openFunction: openSectionFromWidgets,
-  openPricingSearch: openPricingSearchFromWidgets,
-});
 const tasksUi = bootstrapTasks(tasksFunction, {
   openFunction: openSectionFromWidgets,
   openPricingSearch: openPricingSearchFromWidgets,
@@ -341,9 +334,9 @@ let desktopWorkspace = null;
 
 const setActiveFunction = (name, options = {}) => {
   const user = window.aggregatorAuthState?.user;
-  const permissionFor = { markup: "markup", applicability: "applicability", repairs: "repairs", nomenclature: "nomenclature", purchasing: "purchasing", receipts: "purchasing", inventory: "admin", "label-printing": ["nomenclature", "purchasing"], brands: "admin", sales: "sales", rmk: "sales", batteries: "nomenclature", cart: "markup", history: "markup", customers: "customers", "vehicle-parts": ["customers", "repairs", "nomenclature"], money: "money", employees: "personnel", "daily-reports": "daily-reports", tasks: "tasks", reminders: "reminders", salary: "personnel", personnel: "personnel" };
+  const permissionFor = { markup: "markup", applicability: "applicability", repairs: "repairs", nomenclature: "nomenclature", purchasing: "purchasing", receipts: "purchasing", inventory: "admin", "label-printing": ["nomenclature", "purchasing"], brands: "admin", sales: "sales", rmk: "sales", batteries: "nomenclature", cart: "markup", history: "markup", customers: "customers", "vehicle-parts": ["customers", "repairs", "nomenclature"], money: "money", employees: "personnel", "daily-reports": "daily-reports", tasks: "tasks", salary: "personnel", personnel: "personnel" };
   const hasFnPerm = (key) => {
-    if (key === "reminders" || key === "tasks") return Boolean(user);
+    if (key === "tasks") return Boolean(user);
     if (key === "daily-reports") return getDailyReportsAccess(user).canView;
     const req = permissionFor[key];
     if (!req) return false;
@@ -369,7 +362,6 @@ const setActiveFunction = (name, options = {}) => {
     ["employees", employeesFunction, employeesTab],
     ["daily-reports", dailyReportsFunction, dailyReportsTab],
     ["tasks", tasksFunction, tasksTab],
-    ["reminders", remindersFunction, remindersTab],
     ["salary", salaryFunction, salaryTab],
     ["personnel", personnelFunction, personnelTab],
   ]) {
@@ -402,7 +394,6 @@ const setActiveFunction = (name, options = {}) => {
   employeesUi.setActive(name, options);
   dailyReportsUi.setActive(name, options);
   tasksUi.setActive(name, options);
-  remindersUi.setActive(name, options);
   salaryUi.setActive(name, options);
   moneyUi.setActive(name, options);
   salesUi.setActive(name, options);
@@ -1725,7 +1716,6 @@ moneyTab?.addEventListener("click", () => setActiveFunction("money"));
 employeesTab?.addEventListener("click", () => setActiveFunction("employees"));
 dailyReportsTab?.addEventListener("click", () => setActiveFunction("daily-reports"));
 tasksTab?.addEventListener("click", () => setActiveFunction("tasks"));
-remindersTab?.addEventListener("click", () => setActiveFunction("reminders"));
 salaryTab?.addEventListener("click", () => setActiveFunction("salary"));
 salesTab.addEventListener("click", () => setActiveFunction("sales"));
 customersTab.addEventListener("click", () => setActiveFunction("customers"));
@@ -2284,7 +2274,7 @@ const makesReady = loadMakes();
 const apiKeyReady = loadApiKeyState();
 try {
   const savedFunction = localStorage.getItem(activeFunctionStorageKey);
-  setActiveFunction(["applicability", "repairs", "nomenclature", "purchasing", "receipts", "label-printing", "brands", "sales", "rmk", "cart", "history", "customers", "money", "employees", "daily-reports", "tasks", "reminders", "salary", "personnel"].includes(savedFunction) ? savedFunction : "markup");
+  setActiveFunction(["applicability", "repairs", "nomenclature", "purchasing", "receipts", "label-printing", "brands", "sales", "rmk", "cart", "history", "customers", "money", "employees", "daily-reports", "tasks", "salary", "personnel"].includes(savedFunction) ? savedFunction : "markup");
 } catch {
   // The selected function is a convenience preference.
 }
@@ -2306,7 +2296,6 @@ const syncVisibleFunctions = (names) => {
   employeesUi.setActive(visible.has("employees") ? "employees" : null);
   dailyReportsUi.setActive(visible.has("daily-reports") ? "daily-reports" : null);
   tasksUi.setActive(visible.has("tasks") ? "tasks" : null);
-  remindersUi.setActive(visible.has("reminders") ? "reminders" : null);
   salaryUi.setActive(visible.has("salary") ? "salary" : null);
   moneyUi.setActive(visible.has("money") ? "money" : null);
   salesUi.setActive(visible.has("sales") ? "sales" : null);

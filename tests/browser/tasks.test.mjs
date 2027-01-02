@@ -11,8 +11,8 @@ const adminPassword = "admin-password";
 const employeePassword = "employee-password";
 const screenshotDir = process.env.TASKS_SCREENSHOT_DIR || "";
 
-test("Tasks E2E: Separate Task Manager — Admin assigns tasks with checklist -> Employee marks done & not_done with reason on PC, Tablet, Phone", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "tasks-e2e-"));
+test("Unified Tasks + Reminders E2E: Single Tasks section with checklist, reminder login digest, done/not_done, live SSE on PC, Tablet, Phone", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "tasks-unified-e2e-"));
   const prevDb = process.env.GARAGE_DB_PATH;
   const dbPath = join(dir, "auth.sqlite");
   process.env.GARAGE_DB_PATH = dbPath;
@@ -60,39 +60,51 @@ test("Tasks E2E: Separate Task Manager — Admin assigns tasks with checklist ->
     await adminPage.waitForFunction(() => window.aggregatorAuthState?.ready && window.aggregatorAuthState?.user?.isAdmin);
     await adminPage.waitForSelector("html.desktop-workspace");
 
-    // Open dedicated "Задачи" section (separate from "Напоминания"!)
+    // Verify ONLY ONE unified section "Задачи" (NO duplicate "Напоминания" sidebar item or topbar button!)
+    assert.equal(await adminPage.locator('#dw-sections-nav [data-dw-section-id="reminders"]').count(), 0);
+    assert.equal(await adminPage.locator("#reminders-topbar-trigger").count(), 0);
+
     await adminPage.locator('#dw-sections-nav .dw-section-btn[data-dw-section-id="tasks"]').click();
     await adminPage.locator('#dw-section-flyout [data-dw-catalog-id="fn:tasks"]').click();
     await adminPage.waitForSelector("#tasks-function:not([hidden])");
 
-    // Create Task #1 with checklist for "Козлов Дмитрий"
+    // Admin creates Task #1 WITH Reminder + Checklist + Required Comment
     await adminPage.click("#tasks-create-btn");
     await adminPage.waitForSelector("#tasks-editor-dialog[open]");
     const nativeSelects = await adminPage.evaluate(() => document.querySelectorAll("#tasks-function select, #tasks-editor-dialog select").length);
     assert.equal(nativeSelects, 0, "PC Tasks UI must have 0 native <select>");
 
-    await adminPage.fill("#task-ed-title", "Подготовить Skoda Octavia к выдаче");
-    await adminPage.fill("#task-ed-desc", "Полная проверка перед звонком клиенту");
-    await adminPage.locator('#tasks-editor-dialog .rem-preset-chip[data-mode="users"]').click();
-    await adminPage.locator('#tasks-editor-dialog .rem-user-chip', { hasText: "Козлов Дмитрий" }).click();
-    const admChip = adminPage.locator('#tasks-editor-dialog .rem-user-chip', { hasText: "Администратор" });
+    await adminPage.fill("#task-ed-title", "Проверить остаток масла 5W-30");
+    await adminPage.fill("#task-ed-desc", "Сверить 4-литровые канистры на складе и указать остаток.");
+    await adminPage.locator('#tasks-editor-dialog .task-preset-chip[data-mode="users"]').click();
+    await adminPage.locator('#tasks-editor-dialog .task-user-chip', { hasText: "Козлов Дмитрий" }).click();
+    const admChip = adminPage.locator('#tasks-editor-dialog .task-user-chip', { hasText: "Администратор" });
     if (await admChip.evaluate((el) => el.classList.contains("is-selected"))) await admChip.click();
 
-    await adminPage.fill("#task-ed-checklist-input", "Проверить давление в шинах");
+    await adminPage.fill("#task-ed-checklist-input", "Посчитать канистры 4л");
     await adminPage.click("#task-ed-checklist-add");
-    await adminPage.fill("#task-ed-checklist-input", "Протереть салон и положить наряд");
+    await adminPage.fill("#task-ed-checklist-input", "Сверить с остатком в 1С");
     await adminPage.click("#task-ed-checklist-add");
+
+    // Enable built-in reminder on this task!
+    await adminPage.check("#task-ed-rem-enabled");
+    await adminPage.locator('#tasks-editor-dialog label:has-text("Требовать комментарий") input').check();
+
+    if (screenshotDir) {
+      await adminPage.screenshot({ path: join(screenshotDir, "01-pc-editor-with-reminder-1440.png") });
+    }
+
     await adminPage.click("#task-ed-submit");
     await adminPage.waitForSelector("#tasks-editor-dialog", { state: "hidden" });
 
-    // Create Task #2 for "Козлов Дмитрий" via fast inline quickbar!
+    // Admin creates quiet Task #2 (WITHOUT reminder) via quickbar!
     await adminPage.locator("#tasks-function .tasks-quickbar__assignee .dg-select-btn").click();
     await adminPage.locator("#tasks-function .tasks-quickbar__assignee .dg-ctx-menu__item", { hasText: "Козлов" }).click();
     await adminPage.fill("#tasks-quick-title", "Проверить завоз фильтров MANN");
     await adminPage.click("#tasks-quick-submit");
 
-    // Switch to "Поставленные" and verify both rows + UI Kit contract
-    await adminPage.locator('#tasks-function .rem-scope-tab[data-scope="assigned"]').click();
+    // Switch to "Поставленные" and verify UI Kit contract
+    await adminPage.locator('#tasks-function .tasks-scope-tab[data-scope="assigned"]').click();
     await adminPage.waitForFunction(() => document.querySelectorAll("#tasks-function tbody tr.dg-row").length === 2);
 
     const uiAudit = await adminPage.evaluate(() => {
@@ -116,7 +128,7 @@ test("Tasks E2E: Separate Task Manager — Admin assigns tasks with checklist ->
     assert.equal(uiAudit.preselected, 0);
     assert.deepEqual(uiAudit.clipped, [], `Clipped headers: ${JSON.stringify(uiAudit.clipped)}`);
 
-    // --- 2. Employee opens "Задачи" on Desktop (1440x900) ---
+    // --- 2. Employee logs in on Desktop -> Login Digest pops up ONLY for Task #1 (the one WITH reminder)! ---
     const empCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const empPage = await empCtx.newPage();
     empPage.on("pageerror", (err) => pageErrors.push(`emp: ${err.message}`));
@@ -125,23 +137,32 @@ test("Tasks E2E: Separate Task Manager — Admin assigns tasks with checklist ->
     await empPage.fill("#auth-fio", "Козлов Дмитрий");
     await empPage.fill("#auth-password", employeePassword);
     await empPage.click("#auth-login-button");
-    await empPage.waitForFunction(() => window.aggregatorAuthState?.ready && window.aggregatorAuthState?.user);
 
-    // Click dedicated topbar button "Задачи" -> opens task list!
+    await empPage.waitForSelector("#tasks-due-dialog[open]", { timeout: 10_000 });
+    const dueCardsCount = await empPage.locator("#tasks-due-dialog .task-card").count();
+    assert.equal(dueCardsCount, 1, "Only the task WITH reminder enabled should appear in login digest");
+    assert.equal(await empPage.locator("#tasks-due-dialog .task-card__title").first().textContent(), "Проверить остаток масла 5W-30");
+
+    if (screenshotDir) {
+      await empPage.screenshot({ path: join(screenshotDir, "02-pc-emp-login-digest-1440.png") });
+    }
+
+    // Employee completes Task #1 with required comment right from the login digest!
+    await empPage.locator("#tasks-due-dialog button:has-text('✓ Выполнено')").first().click();
+    const commentInp = empPage.locator("#tasks-due-dialog .task-card__comment-row input").first();
+    await commentInp.waitFor({ state: "visible" });
+    await commentInp.fill("В наличии 8 канистр");
+    await empPage.locator("#tasks-due-dialog button:has-text('Подтвердить')").first().click();
+    await empPage.waitForSelector("#tasks-due-dialog", { state: "hidden", timeout: 5_000 });
+
+    // Employee opens "Задачи" via topbar popover -> "Открыть все задачи"
     await empPage.click("#tasks-topbar-trigger");
+    await empPage.waitForSelector("#tasks-popover:not([hidden])");
+    await empPage.locator('#tasks-popover button:has-text("Открыть все задачи")').click();
     await empPage.waitForSelector("#tasks-function:not([hidden])");
     await empPage.waitForFunction(() => document.querySelectorAll("#tasks-function tbody tr.dg-row").length === 2);
 
-    // Employee checks off Task #1 via 1-click checkbox -> Done!
-    const skodaRow = empPage.locator("#tasks-function tbody tr.dg-row", { hasText: "Подготовить Skoda Octavia" });
-    await skodaRow.locator(".task-check-btn").click();
-    await empPage.waitForFunction(() => {
-      const rows = [...document.querySelectorAll("#tasks-function tbody tr.dg-row")];
-      const r = rows.find((tr) => tr.textContent.includes("Skoda Octavia"));
-      return r?.classList.contains("task-row--done");
-    });
-
-    // Employee marks Task #2 as "✕ Не выполнено" with reason!
+    // Employee marks quiet Task #2 as "✕ Не выполнено" with reason
     const mannRow = empPage.locator("#tasks-function tbody tr.dg-row", { hasText: "Проверить завоз фильтров MANN" });
     await mannRow.locator('button[aria-label="Отметить невыполненной"]').click();
     await empPage.waitForSelector("#tasks-not-done-dialog[open]");
@@ -149,34 +170,19 @@ test("Tasks E2E: Separate Task Manager — Admin assigns tasks with checklist ->
     await empPage.click("#tasks-not-done-confirm");
     await empPage.waitForSelector("#tasks-not-done-dialog", { state: "hidden" });
 
-    if (screenshotDir) {
-      await empPage.screenshot({ path: join(screenshotDir, "01-pc-emp-tasks-list-1440.png") });
-    }
-
-    // Employee opens Task #1 detail and toggles a checklist subtask
-    await skodaRow.dblclick();
-    await empPage.waitForSelector("#tasks-detail-dialog[open]");
-    await empPage.locator("#tasks-detail-dialog .task-checklist-item .task-check-btn").first().click();
-    await empPage.waitForFunction(() => document.querySelector("#tasks-detail-dialog")?.textContent?.includes("Чек-лист (1/2)"));
-    if (screenshotDir) {
-      await empPage.screenshot({ path: join(screenshotDir, "02-pc-emp-task-detail-1440.png") });
-    }
-    await empPage.keyboard.press("Escape");
-
-    // Admin's open browser receives live status notification AND shows both statuses without F5!
-    await adminPage.locator(".reminders-toast--admin-event").first().waitFor({ state: "visible", timeout: 6_000 });
+    // Admin sees both live notifications & updated table without F5!
+    await adminPage.locator(".tasks-toast--admin-event").first().waitFor({ state: "visible", timeout: 6_000 });
     await adminPage.waitForFunction(() => {
       const txt = document.querySelector("#tasks-function tbody")?.textContent || "";
       return txt.includes("Выполнено (1/1)") && txt.includes("Не выполнено (1/1)") && txt.includes("Поставка перенесена на завтра");
     }, { timeout: 6_000 });
 
-    // Select a row and verify yellow UI Kit highlight + context menu
-    const admFirstRow = adminPage.locator("#tasks-function tbody tr.dg-row").first();
-    await admFirstRow.click();
-    const selBg = await admFirstRow.evaluate((tr) => getComputedStyle(tr.querySelector("td")).backgroundColor);
+    const admRow = adminPage.locator("#tasks-function tbody tr.dg-row").first();
+    await admRow.click();
+    const selBg = await admRow.evaluate((tr) => getComputedStyle(tr.querySelector("td")).backgroundColor);
     assert.match(selBg, /rgb\(253,\s*230,\s*138\)|rgb\(252,\s*211,\s*77\)/);
     if (screenshotDir) {
-      await adminPage.screenshot({ path: join(screenshotDir, "03-pc-admin-tasks-control-1440.png") });
+      await adminPage.screenshot({ path: join(screenshotDir, "03-pc-admin-unified-1440.png") });
     }
 
     // --- 3. Tablet (960x600) & Phone (390x844) ---
@@ -188,13 +194,13 @@ test("Tasks E2E: Separate Task Manager — Admin assigns tasks with checklist ->
     await tabletPage.fill("#auth-password", employeePassword);
     await tabletPage.click("#auth-login-button");
     await tabletPage.waitForFunction(() => window.aggregatorAuthState?.ready && window.aggregatorAuthState?.user);
-    await tabletPage.click("#tasks-topbar-trigger");
+    await tabletPage.click("#tasks-function-tab");
     await tabletPage.waitForSelector("#tasks-function:not([hidden])");
     await tabletPage.waitForFunction(() => document.querySelectorAll("#tasks-function tbody tr.dg-row").length === 2);
     const tabletOverflow = await tabletPage.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     assert.ok(tabletOverflow <= 2, `Tablet overflow: ${tabletOverflow}px`);
     if (screenshotDir) {
-      await tabletPage.screenshot({ path: join(screenshotDir, "04-tablet-tasks-960x600.png") });
+      await tabletPage.screenshot({ path: join(screenshotDir, "04-tablet-unified-960x600.png") });
     }
 
     const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
@@ -205,13 +211,13 @@ test("Tasks E2E: Separate Task Manager — Admin assigns tasks with checklist ->
     await phonePage.fill("#auth-password", employeePassword);
     await phonePage.click("#auth-login-button");
     await phonePage.waitForFunction(() => window.aggregatorAuthState?.ready && window.aggregatorAuthState?.user);
-    await phonePage.click("#tasks-topbar-trigger");
+    await phonePage.click("#tasks-function-tab");
     await phonePage.waitForSelector("#tasks-function:not([hidden])");
-    await phonePage.waitForFunction(() => document.querySelectorAll("#tasks-function .tasks-mobile-list .rem-card").length === 2);
+    await phonePage.waitForFunction(() => document.querySelectorAll("#tasks-function .tasks-mobile-list .task-card").length === 2);
     const phoneOverflow = await phonePage.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     assert.ok(phoneOverflow <= 1, `Phone overflow: ${phoneOverflow}px`);
     if (screenshotDir) {
-      await phonePage.screenshot({ path: join(screenshotDir, "05-phone-tasks-390x844.png") });
+      await phonePage.screenshot({ path: join(screenshotDir, "05-phone-unified-390x844.png") });
     }
 
     assert.deepEqual(pageErrors, [], `Unexpected JS errors: ${pageErrors.join("; ")}`);

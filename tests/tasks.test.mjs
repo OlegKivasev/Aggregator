@@ -5,18 +5,79 @@ import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { UserAuthService } from "../src/backend/auth/user-auth-service.ts";
 import { createAggregatorServer } from "../src/backend/http/create-server.ts";
+import {
+  buildSamaraMs,
+  clampToWorkHours,
+  computeNextNagAt,
+  computeNextRecurrenceAt,
+  formatReminderSummary,
+  getSamaraParts,
+} from "../src/backend/tasks/task-schedule.ts";
 import { TaskService } from "../src/backend/tasks/task-store.ts";
 
 const adminPassword = "admin-password";
 const employeePassword = "employee-password";
 
-test("TaskService manages checklists, done/not_done/todo toggling, shared completion, comments, and RBAC", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "tasks-unit-"));
+test("task reminder schedule computes work-hours clamping, custom nagging, and recurrence in Europe/Samara", () => {
+  const monday21 = buildSamaraMs(2027, 1, 4, 21, 15);
+  const clamped = clampToWorkHours(monday21, true);
+  const cp = getSamaraParts(clamped);
+  assert.equal(cp.day, 5);
+  assert.equal(cp.hour, 8);
+  assert.equal(cp.minute, 0);
+  assert.equal(clampToWorkHours(monday21, false), monday21);
+
+  const monday1930 = buildSamaraMs(2027, 1, 4, 19, 30);
+  const np = getSamaraParts(computeNextNagAt(monday1930, 45, true));
+  assert.equal(np.day, 5);
+  assert.equal(np.hour, 8);
+
+  const fri10 = buildSamaraMs(2027, 1, 8, 10, 0);
+  const wp = getSamaraParts(computeNextRecurrenceAt(
+    { kind: "weekdays", interval: 1, unit: "days", weekdays: [], monthDay: null, time: "09:00", endAt: null },
+    fri10,
+    fri10,
+  ));
+  assert.equal(wp.day, 11);
+  assert.equal(wp.isoWeekday, 1);
+
+  const jan31 = buildSamaraMs(2027, 1, 31, 9, 0);
+  const mp = getSamaraParts(computeNextRecurrenceAt(
+    { kind: "monthly", interval: 1, unit: "months", weekdays: [], monthDay: 31, time: "09:00", endAt: null },
+    jan31,
+    buildSamaraMs(2027, 1, 31, 10, 0),
+  ));
+  assert.equal(mp.month, 2);
+  assert.equal(mp.day, 28);
+
+  const afterComp = computeNextRecurrenceAt(
+    { kind: "after_completion", interval: 90, unit: "minutes", weekdays: [], monthDay: null, time: null, endAt: null },
+    jan31,
+    buildSamaraMs(2027, 1, 4, 12, 0),
+  );
+  assert.equal(afterComp, buildSamaraMs(2027, 1, 4, 13, 30));
+
+  const sum = formatReminderSummary(
+    true,
+    { kind: "weekly", interval: 1, unit: "weeks", weekdays: [1, 3, 5], monthDay: null, time: "09:30", endAt: null },
+    45,
+    true,
+    true,
+  );
+  assert.match(sum, /Пн, Ср, Пт/);
+  assert.match(sum, /45 мин/);
+});
+
+test("TaskService integrates quiet tasks, checklists, done/not_done toggling, login/nagging reminders, and recurring cycle reset", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "tasks-unified-unit-"));
+  let fakeNow = buildSamaraMs(2027, 1, 4, 9, 0);
   const admin = { id: "u-admin", fio: "Кивасёв Олег", isAdmin: true, permissions: [] };
   const emp1 = { id: "u-emp1", fio: "Петров Иван", isAdmin: false, permissions: ["repairs"] };
   const emp2 = { id: "u-emp2", fio: "Сидоров Павел", isAdmin: false, permissions: ["repairs"] };
 
   const service = new TaskService(join(dir, "tasks.sqlite"), {
+    now: () => fakeNow,
+    tickIntervalMs: 0,
     getAssigneesCatalog: () => ({
       users: [
         { id: admin.id, fio: admin.fio, isAdmin: true, positionId: null, online: true },
@@ -28,63 +89,90 @@ test("TaskService manages checklists, done/not_done/todo toggling, shared comple
   });
 
   try {
-    // Admin creates task for emp1 with 2 checklist items
-    const t = service.createTask(admin, {
-      title: "Подготовить Camry к выдаче",
-      description: "Проверить всё по списку перед звонком клиенту",
+    // 1. Quiet task (reminder OFF) -> never pops up on login!
+    const quiet = service.createTask(admin, {
+      title: "Разобрать стеллаж фильтров",
+      targetMode: "user",
+      assigneeUserIds: [emp1.id],
+      reminder: { enabled: false },
+    });
+    assert.equal(quiet.reminder.enabled, false);
+    assert.equal(service.collectAndMarkDue(emp1, "login").items.length, 0);
+
+    // 2. Task WITH reminder (every 30 min, work hours, show on login, checklist)
+    const reminded = service.createTask(admin, {
+      title: "Проверить подъёмник №2",
       priority: "high",
       targetMode: "user",
       assigneeUserIds: [emp1.id],
-      checklist: ["Помыть кузов", "Проверить давление в шинах"],
+      checklist: ["Уровень масла", "Тросы"],
+      reminder: {
+        enabled: true,
+        startAt: fakeNow,
+        showOnLogin: true,
+        nagIntervalMinutes: 30,
+        workHoursOnly: true,
+      },
     });
-    assert.equal(t.assignedByAdmin, true);
-    assert.equal(t.checklistTotal, 2);
-    assert.equal(t.checklistDone, 0);
+    assert.equal(reminded.reminder.enabled, true);
 
-    // Employee opens task -> seenAt recorded
-    const empDetail = service.getTaskDetail(emp1, t.id);
-    assert.ok(empDetail.myAssignee.seenAt !== null);
+    // Login digest returns ONLY the task with reminder enabled!
+    const dueLogin = service.collectAndMarkDue(emp1, "login");
+    assert.equal(dueLogin.shouldOpenModal, true);
+    assert.equal(dueLogin.items.length, 1);
+    assert.equal(dueLogin.items[0].id, reminded.id);
+    assert.equal(dueLogin.items[0].myAssignee.nextRemindAt, fakeNow + 30 * 60_000);
 
-    // Employee toggles checklist item 1
-    const afterCl = service.toggleChecklistItem(emp1, t.id, t.checklist[0].id);
-    assert.equal(afterCl.item.checklistDone, 1);
+    // F5 5 minutes later -> NOT shown again
+    fakeNow += 5 * 60_000;
+    assert.equal(service.collectAndMarkDue(emp1, "session").items.length, 0);
 
-    // Employee marks task NOT DONE with reason
-    const notDone = service.setTaskStatus(emp1, t.id, "not_done", "Не работает мойка");
-    assert.equal(notDone.item.myAssignee.status, "not_done");
-    assert.equal(notDone.item.myAssignee.statusNote, "Не работает мойка");
+    // 25 more minutes -> nagging fires
+    fakeNow += 25 * 60_000;
+    const dueNag = service.collectAndMarkDue(emp1, "poll");
+    assert.equal(dueNag.items.length, 1);
+    assert.equal(dueNag.items[0].myAssignee.nagCount, 1);
 
-    // Employee later completes it (done), then toggles back to todo
-    const doneRes = service.setTaskStatus(emp1, t.id, "done", "Готово");
-    assert.equal(doneRes.item.myAssignee.status, "done");
-    const todoRes = service.setTaskStatus(emp1, t.id, "todo", "");
-    assert.equal(todoRes.item.myAssignee.status, "todo");
+    // Employee marks quiet task NOT DONE with reason, then DONE, then back to TODO
+    const nd = service.setTaskStatus(emp1, quiet.id, "not_done", "Нет времени");
+    assert.equal(nd.item.myAssignee.status, "not_done");
+    assert.equal(nd.item.myAssignee.statusNote, "Нет времени");
+    assert.equal(service.setTaskStatus(emp1, quiet.id, "done", "Сделал").item.myAssignee.status, "done");
+    assert.equal(service.setTaskStatus(emp1, quiet.id, "todo", "").item.myAssignee.status, "todo");
 
     // Employee cannot delete admin task
-    assert.throws(() => service.deleteTask(emp1, t.id), (err) => err.statusCode === 403);
+    assert.throws(() => service.deleteTask(emp1, quiet.id), (err) => err.statusCode === 403);
 
-    // Shared group task by position: emp1 marks done -> updates both emp1 and emp2
-    const shared = service.createTask(admin, {
-      title: "Принять поставку фильтров",
+    // 3. Shared recurring task with checklist -> completing reschedules AND resets checklist!
+    const recurring = service.createTask(admin, {
+      title: "Ежедневная уборка ремзоны",
       targetMode: "position",
       targetPositionId: "pos-mech",
       completionMode: "shared",
+      checklist: ["Вынести мусор", "Выключить компрессор"],
+      reminder: {
+        enabled: true,
+        startAt: fakeNow,
+        recurrence: { kind: "daily", interval: 1, unit: "days", time: "18:00" },
+      },
     });
-    assert.equal(shared.assigneeCount, 2);
-    const sharedDone = service.setTaskStatus(emp1, shared.id, "done", "Принято на склад");
-    assert.equal(sharedDone.item.myAssignee.status, "done");
-    assert.equal(service.getTaskDetail(admin, shared.id).doneAssigneeCount, 2);
-    const emp2View = service.getTaskDetail(emp2, shared.id);
-    assert.equal(emp2View.myAssignee.status, "done");
-    assert.equal(emp2View.myAssignee.statusChangedByFio, emp1.fio);
+    service.toggleChecklistItem(emp1, recurring.id, recurring.checklist[0].id, true);
+    assert.equal(service.getTaskDetail(admin, recurring.id).checklistDone, 1);
+
+    const comp = service.setTaskStatus(emp1, recurring.id, "done", "Убрано");
+    assert.ok(comp.rescheduledTo > fakeNow);
+    const afterCycle = service.getTaskDetail(admin, recurring.id);
+    assert.equal(afterCycle.checklistDone, 0, "Checklist must reset for next recurring cycle");
+    assert.equal(afterCycle.assignees.every((a) => a.status === "todo"), true);
+    assert.ok(service.getSummary(admin).unreadNotificationsCount >= 1);
   } finally {
     service.close();
     await rm(dir, { recursive: true, force: true });
   }
 });
 
-test("HTTP /api/tasks/* enforces RBAC, supports checklist/comments, and pushes status over unified SSE stream", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "tasks-http-"));
+test("HTTP /api/tasks/* enforces RBAC, snooze lock, required comment, and unified live SSE push", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "tasks-unified-http-"));
   const prevDb = process.env.GARAGE_DB_PATH;
   const dbPath = join(dir, "auth.sqlite");
   process.env.GARAGE_DB_PATH = dbPath;
@@ -122,31 +210,30 @@ test("HTTP /api/tasks/* enforces RBAC, supports checklist/comments, and pushes s
     const empUser = (await empRes.json()).user;
     const empCookie = await login("Механик Смирнов", employeePassword);
 
-    // Employee forbidden from assigning to others or viewing assigned/all
+    // Employee forbidden from assigning to others
     assert.equal((await fetch(`${base}/api/tasks`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: empCookie, Origin: base },
       body: JSON.stringify({ title: "Чужая", targetMode: "all" }),
     })).status, 403);
-    assert.equal((await fetch(`${base}/api/tasks?scope=assigned`, { headers: { Cookie: empCookie } })).status, 403);
 
-    // Admin opens single unified SSE stream to catch live task status update
+    // Open single unified SSE stream for employee
     const sseController = new AbortController();
-    const sseResponse = await fetch(`${base}/api/reminders/stream`, {
-      headers: { Cookie: adminCookie },
+    const sseResponse = await fetch(`${base}/api/tasks/stream`, {
+      headers: { Cookie: empCookie },
       signal: sseController.signal,
     });
     assert.equal(sseResponse.status, 200);
     const reader = sseResponse.body.getReader();
     const decoder = new TextDecoder();
-    let sseBuf = "";
+    let buf = "";
     const waitSse = async (type, timeoutMs = 4000) => {
       const deadline = Date.now() + timeoutMs;
       while (Date.now() < deadline) {
-        const idx = sseBuf.indexOf("\n\n");
+        const idx = buf.indexOf("\n\n");
         if (idx >= 0) {
-          const chunk = sseBuf.slice(0, idx);
-          sseBuf = sseBuf.slice(idx + 2);
+          const chunk = buf.slice(0, idx);
+          buf = buf.slice(idx + 2);
           const line = chunk.split("\n").find((l) => l.startsWith("data: "));
           if (line) {
             const parsed = JSON.parse(line.slice(6));
@@ -156,47 +243,59 @@ test("HTTP /api/tasks/* enforces RBAC, supports checklist/comments, and pushes s
         }
         const { value, done } = await reader.read();
         if (done) break;
-        sseBuf += decoder.decode(value, { stream: true });
+        buf += decoder.decode(value, { stream: true });
       }
       throw new Error(`Timed out waiting for SSE ${type}`);
     };
     await waitSse("connected");
 
-    // Admin assigns task with checklist to employee
+    // Admin creates urgent task with non-snoozable reminder + required comment due NOW
     const createRes = await fetch(`${base}/api/tasks`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: adminCookie, Origin: base },
       body: JSON.stringify({
-        title: "Проверить стенд развала",
+        title: "Срочно сверить VIN",
+        priority: "urgent",
         targetMode: "user",
         assigneeUserIds: [empUser.id],
-        checklist: ["Калибровка датчиков", "Очистка мишеней"],
+        reminder: {
+          enabled: true,
+          startAt: Date.now() - 1000,
+          allowSnooze: false,
+          requireComment: true,
+          nagIntervalMinutes: 15,
+        },
       }),
     });
     assert.equal(createRes.status, 201);
     const task = (await createRes.json()).item;
 
-    // Employee marks task NOT DONE with reason -> Admin gets live task_status_notification over SSE!
-    const statusRes = await fetch(`${base}/api/tasks/${task.id}/status`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Cookie: empCookie, Origin: base },
-      body: JSON.stringify({ status: "not_done", note: "Требуется калибровочный ключ" }),
-    });
-    assert.equal(statusRes.status, 200);
-    const notif = await waitSse("task_status_notification");
-    assert.equal(notif.status, "not_done");
-    assert.equal(notif.note, "Требуется калибровочный ключ");
+    // Live due SSE delivered immediately!
+    const liveDue = await waitSse("due");
+    assert.equal(liveDue.payload.shouldOpenModal, true);
+    assert.equal(liveDue.payload.items[0].id, task.id);
     sseController.abort();
 
-    // Employee adds comment
-    const commRes = await fetch(`${base}/api/tasks/${task.id}/comments`, {
+    // Snooze rejected (403), empty comment on done rejected (400), done with comment succeeds (200)
+    assert.equal((await fetch(`${base}/api/tasks/${task.id}/snooze`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: empCookie, Origin: base },
-      body: JSON.stringify({ body: "Ключ заказал у поставщика" }),
+      body: JSON.stringify({ minutes: 30 }),
+    })).status, 403);
+
+    assert.equal((await fetch(`${base}/api/tasks/${task.id}/status`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: empCookie, Origin: base },
+      body: JSON.stringify({ status: "done", note: "" }),
+    })).status, 400);
+
+    const okDone = await fetch(`${base}/api/tasks/${task.id}/status`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: empCookie, Origin: base },
+      body: JSON.stringify({ status: "done", note: "VIN проверен" }),
     });
-    assert.equal(commRes.status, 201);
-    const commDetail = (await commRes.json()).item;
-    assert.ok(commDetail.comments.some((c) => c.body === "Ключ заказал у поставщика"));
+    assert.equal(okDone.status, 200);
+    assert.equal((await okDone.json()).item.myAssignee.status, "done");
   } finally {
     await new Promise((res) => server.close(res));
     if (prevDb === undefined) delete process.env.GARAGE_DB_PATH;

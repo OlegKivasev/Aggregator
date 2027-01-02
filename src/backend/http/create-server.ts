@@ -66,8 +66,6 @@ import { serveBatteries } from "./batteries.ts";
 import { autoCloseRmkShiftOnLogout, closeRmkShiftOnManualLogout, serveSalesRmk } from "./sales-rmk.ts";
 import { DocumentLockManager } from "../documents/document-lock-manager.ts";
 import { serveDocumentLocks } from "./document-locks.ts";
-import { ReminderService } from "../reminders/reminder-store.ts";
-import { serveReminders } from "./reminders.ts";
 import { TaskService } from "../tasks/task-store.ts";
 import { serveTasks } from "./tasks.ts";
 import { serveCustomers } from "./customers.ts";
@@ -208,7 +206,6 @@ function requiredPermission(url: URL, method = "GET"): UserPermission | "admin" 
   if (pathname === "/api/inventory/documents") return "admin";
   if (pathname.startsWith("/api/sales/")) return "sales";
   if (pathname.startsWith("/api/document-locks")) return null;
-  if (pathname === "/api/reminders" || pathname.startsWith("/api/reminders/")) return null;
   if (pathname === "/api/tasks" || pathname.startsWith("/api/tasks/")) return null;
   if (pathname === "/api/batteries" || pathname.startsWith("/api/batteries/")) return null;
   if (pathname === "/api/customers/vehicle-parts-init"
@@ -237,10 +234,9 @@ function isAllowedRemoteReadOnlyRequest(url: URL, method = "GET"): boolean {
       || pathname === "/api/applicability/search"
       || pathname === "/api/nomenclature/lookups"
       || pathname === "/api/document-locks/release"
-      || pathname === "/api/reminders/due"
-      || pathname === "/api/reminders/events/read"
-      || /^\/api\/reminders\/[a-f0-9-]{36}\/(seen|snooze|complete)$/i.test(pathname)
-      || /^\/api\/tasks\/[a-f0-9-]{36}\/(status|comments)$/i.test(pathname)
+      || pathname === "/api/tasks/due"
+      || pathname === "/api/tasks/notifications/read"
+      || /^\/api\/tasks\/[a-f0-9-]{36}\/(status|snooze|comments)$/i.test(pathname)
       || /^\/api\/tasks\/[a-f0-9-]{36}\/checklist\/[a-f0-9-]{36}\/toggle$/i.test(pathname);
   }
   if (upper === "DELETE") {
@@ -447,12 +443,8 @@ export function createAggregatorServer({
   const importedSupplierOrders = new ImportedSupplierOrders(getGarageDatabasePath());
   const salaryOfficialStore = new SalaryOfficialStore(getGarageDatabasePath());
   const documentLocks = new DocumentLockManager();
-  const reminders = new ReminderService(getGarageDatabasePath(), {
-    getAssigneesCatalog: () => (auth ? auth.listReminderAssignees() : { users: [], positions: [] }),
-  });
   const tasks = new TaskService(getGarageDatabasePath(), {
     getAssigneesCatalog: () => (auth ? auth.listReminderAssignees() : { users: [], positions: [] }),
-    broadcastEvent: (userIds, event) => reminders.broadcastCustomEvent(userIds, event),
   });
   const shutdownController = new AbortController();
   auth?.setAutoLogoutListener(async (event) => {
@@ -612,16 +604,6 @@ export function createAggregatorServer({
       documentLocks,
       auth?.enabled ? readCurrentUser ?? (() => null) : undefined,
       (token) => nomenclature.authenticate(token),
-    )) {
-      return;
-    }
-    if (await serveReminders(
-      request,
-      response,
-      url,
-      reminders,
-      auth?.enabled ? () => readCurrentUser?.() ?? authenticatedUser ?? null : undefined,
-      (error) => reportError({ operation: "reminders", category: classifyOperationalError(error) }),
     )) {
       return;
     }
@@ -1441,7 +1423,7 @@ export function createAggregatorServer({
     shutdownController.abort();
     auth?.setAutoLogoutListener(null);
     auth?.setBeforeManualLogoutListener(null);
-    garage.close(); cart.close(); cancellations.close(); repairs.close(); nomenclature.close(); supplierOrderNotes.close(); supplierCounterparties.close(); importedSupplierOrders.close(); salaryOfficialStore.close(); reminders.close(); tasks.close(); auth?.close();
+    garage.close(); cart.close(); cancellations.close(); repairs.close(); nomenclature.close(); supplierOrderNotes.close(); supplierCounterparties.close(); importedSupplierOrders.close(); salaryOfficialStore.close(); tasks.close(); auth?.close();
   });
   return server;
 }

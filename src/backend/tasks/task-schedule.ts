@@ -1,12 +1,11 @@
-import type { ReminderIntervalUnit, ReminderRecurrenceRule } from "./reminder-contract.ts";
+import type { TaskIntervalUnit, TaskRecurrenceRule } from "./task-contract.ts";
 
-export const REMINDER_TIMEZONE = "Europe/Samara";
-// Europe/Samara is permanently UTC+4 (no DST since 2014), but we still compute via Intl for safety.
+export const TASK_TIMEZONE = "Europe/Samara";
 export const WORK_HOURS_START = 8; // 08:00
 export const WORK_HOURS_END = 20; // 20:00
 
 const samaraPartsFormatter = new Intl.DateTimeFormat("en-GB", {
-  timeZone: REMINDER_TIMEZONE,
+  timeZone: TASK_TIMEZONE,
   year: "numeric",
   month: "2-digit",
   day: "2-digit",
@@ -27,8 +26,7 @@ export interface SamaraParts {
 }
 
 export function getSamaraParts(ms: number): SamaraParts {
-  const date = new Date(ms);
-  const parts = samaraPartsFormatter.formatToParts(date);
+  const parts = samaraPartsFormatter.formatToParts(new Date(ms));
   let year = 1970;
   let month = 1;
   let day = 1;
@@ -57,13 +55,8 @@ export function daysInMonth(year: number, month: number): number {
   return new Date(Date.UTC(year, month, 0)).getUTCDate();
 }
 
-/**
- * Convert a wall-clock date/time in Europe/Samara (UTC+4) to UTC epoch milliseconds.
- * Uses iterative offset resolution against Intl so it remains exact even if timezone rules ever shift.
- */
 export function buildSamaraMs(year: number, month: number, day: number, hour: number, minute: number): number {
   const targetUtcApprox = Date.UTC(year, month - 1, day, hour, minute, 0, 0);
-  // Start with standard UTC+4 offset guess
   let guess = targetUtcApprox - 4 * 3_600_000;
   for (let i = 0; i < 2; i += 1) {
     const actual = getSamaraParts(guess);
@@ -78,9 +71,7 @@ export function buildSamaraMs(year: number, month: number, day: number, hour: nu
 export function parseTimeHHMM(raw: string | null | undefined, fallbackHour = 9, fallbackMinute = 0): { hour: number; minute: number } {
   if (typeof raw === "string") {
     const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(raw.trim());
-    if (match) {
-      return { hour: Number(match[1]), minute: Number(match[2]) };
-    }
+    if (match) return { hour: Number(match[1]), minute: Number(match[2]) };
   }
   return { hour: fallbackHour, minute: fallbackMinute };
 }
@@ -109,13 +100,12 @@ export function computeTomorrowMorningMs(nowMs: number, hour = 9, minute = 0): n
   return buildSamaraMs(next.getUTCFullYear(), next.getUTCMonth() + 1, next.getUTCDate(), hour, minute);
 }
 
-export function addUnitInterval(baseMs: number, interval: number, unit: ReminderIntervalUnit): number {
+export function addUnitInterval(baseMs: number, interval: number, unit: TaskIntervalUnit): number {
   const n = Math.max(1, Math.round(interval));
   if (unit === "minutes") return baseMs + n * 60_000;
   if (unit === "hours") return baseMs + n * 3_600_000;
   if (unit === "days") return baseMs + n * 86_400_000;
   if (unit === "weeks") return baseMs + n * 7 * 86_400_000;
-  // months in Europe/Samara wall clock
   const p = getSamaraParts(baseMs);
   const zeroBasedMonth = (p.month - 1) + n;
   const targetYear = p.year + Math.floor(zeroBasedMonth / 12);
@@ -124,13 +114,9 @@ export function addUnitInterval(baseMs: number, interval: number, unit: Reminder
   return buildSamaraMs(targetYear, targetMonth, targetDay, p.hour, p.minute);
 }
 
-/**
- * Computes the next occurrence timestamp strictly after `afterMs` for a recurring reminder.
- * Returns `null` if non-recurring or past `rule.endAt`.
- */
 export function computeNextRecurrenceAt(
-  rule: ReminderRecurrenceRule,
-  previousDueAtMs: number,
+  rule: TaskRecurrenceRule,
+  previousStartAtMs: number,
   afterMs: number,
 ): number | null {
   if (!rule || rule.kind === "none") return null;
@@ -139,8 +125,7 @@ export function computeNextRecurrenceAt(
   if (rule.kind === "after_completion") {
     nextMs = addUnitInterval(afterMs, rule.interval, rule.unit);
   } else if (rule.kind === "interval") {
-    nextMs = addUnitInterval(previousDueAtMs, rule.interval, rule.unit);
-    // Avoid spawning backlog of overdue occurrences if missed for days; jump forward cleanly past afterMs
+    nextMs = addUnitInterval(previousStartAtMs, rule.interval, rule.unit);
     if (nextMs <= afterMs) {
       if (rule.unit === "months") {
         let guard = 0;
@@ -157,12 +142,12 @@ export function computeNextRecurrenceAt(
               ? 86_400_000
               : 7 * 86_400_000;
         const stepMs = Math.max(1, Math.round(rule.interval)) * unitMs;
-        const jumps = Math.floor((afterMs - previousDueAtMs) / stepMs) + 1;
-        nextMs = previousDueAtMs + jumps * stepMs;
+        const jumps = Math.floor((afterMs - previousStartAtMs) / stepMs) + 1;
+        nextMs = previousStartAtMs + jumps * stepMs;
       }
     }
   } else if (rule.kind === "daily") {
-    const prevParts = getSamaraParts(previousDueAtMs);
+    const prevParts = getSamaraParts(previousStartAtMs);
     const { hour, minute } = parseTimeHHMM(rule.time, prevParts.hour, prevParts.minute);
     const stepDays = Math.max(1, Math.round(rule.interval));
     const afterParts = getSamaraParts(afterMs);
@@ -173,27 +158,22 @@ export function computeNextRecurrenceAt(
     }
     nextMs = candidate;
   } else if (rule.kind === "weekdays") {
-    const prevParts = getSamaraParts(previousDueAtMs);
+    const prevParts = getSamaraParts(previousStartAtMs);
     const { hour, minute } = parseTimeHHMM(rule.time, prevParts.hour, prevParts.minute);
     const afterParts = getSamaraParts(afterMs);
-    let offset = 0;
     let candidate = 0;
-    while (offset < 10) {
+    for (let offset = 0; offset < 10; offset += 1) {
       const d = new Date(Date.UTC(afterParts.year, afterParts.month - 1, afterParts.day + offset));
       const utcDay = d.getUTCDay();
       const iso = utcDay === 0 ? 7 : utcDay;
       if (iso >= 1 && iso <= 5) {
         const ms = buildSamaraMs(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate(), hour, minute);
-        if (ms > afterMs) {
-          candidate = ms;
-          break;
-        }
+        if (ms > afterMs) { candidate = ms; break; }
       }
-      offset += 1;
     }
     nextMs = candidate || (afterMs + 86_400_000);
   } else if (rule.kind === "weekly") {
-    const prevParts = getSamaraParts(previousDueAtMs);
+    const prevParts = getSamaraParts(previousStartAtMs);
     const { hour, minute } = parseTimeHHMM(rule.time, prevParts.hour, prevParts.minute);
     const allowedDays = Array.isArray(rule.weekdays) && rule.weekdays.length > 0
       ? new Set(rule.weekdays.filter((d) => Number.isInteger(d) && d >= 1 && d <= 7))
@@ -207,14 +187,11 @@ export function computeNextRecurrenceAt(
       const iso = utcDay === 0 ? 7 : utcDay;
       if (!allowedDays.has(iso)) continue;
       const ms = buildSamaraMs(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate(), hour, minute);
-      if (ms > afterMs) {
-        candidate = ms;
-        break;
-      }
+      if (ms > afterMs) { candidate = ms; break; }
     }
     nextMs = candidate || (afterMs + 7 * 86_400_000);
   } else if (rule.kind === "monthly") {
-    const prevParts = getSamaraParts(previousDueAtMs);
+    const prevParts = getSamaraParts(previousStartAtMs);
     const { hour, minute } = parseTimeHHMM(rule.time, prevParts.hour, prevParts.minute);
     const desiredDay = rule.monthDay && rule.monthDay >= 1 && rule.monthDay <= 31 ? rule.monthDay : prevParts.day;
     const stepMonths = Math.max(1, Math.round(rule.interval));
@@ -258,13 +235,13 @@ function pluralRu(n: number, one: string, few: string, many: string): string {
   return many;
 }
 
-export function formatIntervalRu(interval: number, unit: ReminderIntervalUnit): string {
+export function formatIntervalRu(interval: number, unit: TaskIntervalUnit): string {
   const n = Math.max(1, Math.round(interval));
-  if (unit === "minutes") return `${n} ${pluralRu(n, "мин", "мин", "мин")}`;
+  if (unit === "minutes") return `${n} мин`;
   if (unit === "hours") return `${n} ${pluralRu(n, "час", "часа", "часов")}`;
   if (unit === "days") return `${n} ${pluralRu(n, "день", "дня", "дней")}`;
-  if (unit === "weeks") return `${n} ${pluralRu(n, "нед.", "нед.", "нед.")}`;
-  return `${n} ${pluralRu(n, "мес.", "мес.", "мес.")}`;
+  if (unit === "weeks") return `${n} нед.`;
+  return `${n} мес.`;
 }
 
 export function formatNagIntervalRu(minutes: number): string {
@@ -273,12 +250,14 @@ export function formatNagIntervalRu(minutes: number): string {
   return formatIntervalRu(minutes, "minutes");
 }
 
-export function formatRecurrenceSummary(
-  rule: ReminderRecurrenceRule,
+export function formatReminderSummary(
+  enabled: boolean,
+  rule: TaskRecurrenceRule,
   nagIntervalMinutes: number | null,
   workHoursOnly: boolean,
   showOnLogin: boolean,
 ): string {
+  if (!enabled) return "";
   const parts: string[] = [];
   if (rule.kind === "daily") {
     const t = rule.time ? ` в ${rule.time}` : "";
