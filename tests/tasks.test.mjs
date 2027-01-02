@@ -296,6 +296,34 @@ test("HTTP /api/tasks/* enforces RBAC, snooze lock, required comment, and unifie
     });
     assert.equal(okDone.status, 200);
     assert.equal((await okDone.json()).item.myAssignee.status, "done");
+
+    // 1 shared task assigned to multiple employees must count as 1 in assignedOpenCount (not N assignees!)
+    const emp2Res = await fetch(`${base}/api/users`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie, Origin: base },
+      body: JSON.stringify({ fio: "Второй Сотрудник", password: "emp2-password-123", permissions: ["repairs"] }),
+    });
+    assert.equal(emp2Res.status, 201);
+    const emp3Res = await fetch(`${base}/api/users`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie, Origin: base },
+      body: JSON.stringify({ fio: "Третий Сотрудник", password: "emp3-password-123", permissions: ["repairs"] }),
+    });
+    assert.equal(emp3Res.status, 201);
+
+    const groupRes = await fetch(`${base}/api/tasks`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie, Origin: base },
+      body: JSON.stringify({
+        title: "Заказать запчасти на Hover",
+        targetMode: "all",
+        completionMode: "shared",
+      }),
+    });
+    assert.equal(groupRes.status, 201);
+    const groupBody = await groupRes.json();
+    assert.equal(groupBody.item.assigneeCount, 3);
+    assert.equal(groupBody.summary.assignedOpenCount, 1, "1 task assigned to 3 employees must count as 1, not 3");
   } finally {
     await new Promise((res) => server.close(res));
     if (prevDb === undefined) delete process.env.GARAGE_DB_PATH;

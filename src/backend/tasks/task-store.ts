@@ -1823,11 +1823,12 @@ export class TaskService {
     let assignedOverdueCount = 0;
     if (actor.isAdmin) {
       const assignedRows = this.database.prepare(`
-        SELECT ta.status, ta.next_remind_at, ta.snoozed_until, t.deadline_at, t.reminder_enabled, t.reminder_start_at, t.created_at
+        SELECT t.id AS task_id, ta.status, ta.next_remind_at, ta.snoozed_until, t.deadline_at, t.reminder_enabled, t.reminder_start_at, t.created_at
         FROM task_assignees ta
         INNER JOIN tasks t ON t.id = ta.task_id
         WHERE t.created_by_user_id = ? AND t.assigned_by_admin = 1 AND t.is_archived = 0
       `).all(actor.id) as {
+        task_id: string;
         status: string;
         next_remind_at: number | null;
         snoozed_until: number | null;
@@ -1836,15 +1837,33 @@ export class TaskService {
         reminder_start_at: number | null;
         created_at: number;
       }[];
+      const byTask = new Map<string, { hasOpen: boolean; hasNotDone: boolean; hasDone: boolean; hasOverdue: boolean }>();
       for (const r of assignedRows) {
-        if (r.status === "done") assignedDoneCount += 1;
-        else if (r.status === "not_done") assignedNotDoneCount += 1;
-        else {
-          assignedOpenCount += 1;
+        let agg = byTask.get(r.task_id);
+        if (!agg) {
+          agg = { hasOpen: false, hasNotDone: false, hasDone: false, hasOverdue: false };
+          byTask.set(r.task_id, agg);
+        }
+        if (r.status === "done") {
+          agg.hasDone = true;
+        } else if (r.status === "not_done") {
+          agg.hasNotDone = true;
+        } else {
+          agg.hasOpen = true;
           const snoozedActive = r.snoozed_until !== null && r.snoozed_until > now;
           const overdue = (r.deadline_at !== null && r.deadline_at <= now)
             || (r.reminder_enabled === 1 && !snoozedActive && r.next_remind_at !== null && r.next_remind_at <= now && (r.reminder_start_at ?? r.created_at) <= now);
-          if (overdue) assignedOverdueCount += 1;
+          if (overdue) agg.hasOverdue = true;
+        }
+      }
+      for (const agg of byTask.values()) {
+        if (agg.hasOpen) {
+          assignedOpenCount += 1;
+          if (agg.hasOverdue) assignedOverdueCount += 1;
+        } else if (agg.hasNotDone) {
+          assignedNotDoneCount += 1;
+        } else if (agg.hasDone) {
+          assignedDoneCount += 1;
         }
       }
     }
