@@ -41,7 +41,7 @@ import {
   mountDesktopSupplierOrderInto,
   restoreDesktopSupplierOrderTabs,
   unmountDesktopSupplierOrderSplit,
-} from "./supplier-orders-ui.js?v=partial-import-6";
+} from "./supplier-orders-ui.js?v=partial-import-8";
 import {
   activateDesktopPaymentDoc,
   closeDesktopPaymentDoc,

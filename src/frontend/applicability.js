@@ -7,7 +7,7 @@ import { setupTabCloseMenu } from "./tab-close-menu.js";
 import { setupSearchHistory } from "./search-history-ui.js";
 import { bootstrapRepairs } from "./repairs-ui.js?v=partial-import-17";
 import { bootstrapNomenclature } from "./nomenclature-ui.js?v=row-sel-2";
-import { bootstrapSupplierOrders } from "./supplier-orders-ui.js?v=partial-import-7";
+import { bootstrapSupplierOrders } from "./supplier-orders-ui.js?v=partial-import-8";
 import { bootstrapPersonnel } from "./personnel-ui.js?v=company-1";
 import { bootstrapEmployees } from "./employees-ui.js?v=company-6";
 import { bootstrapDailyReports, getDailyReportsAccess } from "./daily-reports-ui.js?v=daily-reports-8";

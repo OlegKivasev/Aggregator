@@ -29,9 +29,10 @@ import {
   positionFloatingDropdown,
   createPickerCreateProductAction,
   syncTableEmptyState,
+  getCachedAllowedEmployees,
   loadAllowedEmployees,
-} from "./onec-ui-kit.js?v=dg-kit-31";
-import { orderImportPayload, orderDeltaImportPayload } from "./order-copy.js?v=dg-so-2";
+} from "./onec-ui-kit.js?v=dg-kit-34";
+import { orderImportPayload, orderDeltaImportPayload } from "./order-copy.js?v=dg-so-3";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
 import { catalogueUrl, openProductCard } from "./product-card.js?v=pcard-redesign-3";
 import { openReplacementPickerDialog } from "./nomenclature-replacement-picker-dialog.js?v=repl-picker-2";
@@ -1930,13 +1931,14 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
       }
     };
 
+    const initialCachedPerformers = getCachedAllowedEmployees();
     const performerCombo = createSearchableCombobox({
       placeholder: "Введите ФИО или выберите механика…",
       ariaLabel: "Ответственный механик",
       emptyText: "Механик не найден",
       initialValue: ord.performerId || "",
       initialLabel: ord.performerName || "",
-      options: cachedImportPerformers || [],
+      options: initialCachedPerformers || [],
       loadOptions: () => loadImportPerformersOnce(),
       allowClear: true,
       showChevron: true,
@@ -1971,9 +1973,13 @@ export function openImportFromAggregatorDialog({ onImported, initialOrders = nul
       }
       syncPerformerField();
     };
-    applyLoadedPerformers(cachedImportPerformers || []);
+    applyLoadedPerformers(initialCachedPerformers || []);
     const ensurePerformersLoaded = () => {
-      if (cachedImportPerformers) return;
+      const cached = getCachedAllowedEmployees();
+      if (cached) {
+        applyLoadedPerformers(cached);
+        return;
+      }
       void loadImportPerformersOnce().then((items) => {
         if (performerCombo.el.isConnected) applyLoadedPerformers(items);
       });

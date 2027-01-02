@@ -6,8 +6,8 @@
 import { catalogueUrl, productCardButton } from "./product-card.js?v=pcard-redesign-3";
 import { openRelatedDocsForDocument, openNewReceiptFromDraft } from "./documents.js";
 import { allCompactArticleKeys, compactArticleKey } from "./article-variants.js?v=art-var-2";
-import { createSupplierOrderReconcileTab, openImportFromAggregatorDialog } from "./supplier-order-tools.js?v=import-choice-1";
-import { createSupplierOrderTab } from "./supplier-order-editor.js?v=dg-so-10";
+import { createSupplierOrderReconcileTab, openImportFromAggregatorDialog } from "./supplier-order-tools.js?v=import-repl-3";
+import { createSupplierOrderTab } from "./supplier-order-editor.js?v=dg-so-11";
 import {
   money,
   qtyFmt,

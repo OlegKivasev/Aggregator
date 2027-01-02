@@ -648,15 +648,7 @@ test("supplier orders ПКМ set state (success/cancelled) and UI Kit Aggregator
     await editorForm.locator(".dg-so-new-wo-note").waitFor({ state: "visible" });
     assert.match(await editorForm.locator(".dg-so-new-wo-note").textContent(), /Будет создан новый заказ-наряд/);
 
-    const editorPerfJob = await claimFor((j) => j.options?.orderEdit?.action === "listPerformers");
-    await replyDoc(editorPerfJob, {
-      view: "listPerformers",
-      items: [
-        { id: assignedMechId, name: "Сидоров С.С." },
-        { id: otherMechId, name: "Кузнецов К.К." },
-      ],
-    });
-
+    // Performers are already cached in shared UI Kit state (loadAllowedEmployees) from Step 2 -> 0 extra listPerformers 1C requests
     // Verify BOTH "Записать" and "Провести" are blocked when mechanic is not selected
     await editorForm.getByRole("button", { name: "Записать", exact: true }).click();
     await editorForm.locator(".dg-banner[data-tone='error']").waitFor({ state: "visible" });

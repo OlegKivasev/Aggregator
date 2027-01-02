@@ -54,7 +54,7 @@ import {
   attachPcTableEmptyContextMenu,
   showDocPostingOverlay,
   syncTableEmptyState,
-} from "./onec-ui-kit.js?v=dg-kit-31";
+} from "./onec-ui-kit.js?v=dg-kit-34";
 
 const ENDPOINT = "/api/purchasing/supplier-orders";
 
