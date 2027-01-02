@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { autopiterConfig, supplierMaxResponseBytes } from "../../config.ts";
 import type { SupplierSessionManager } from "../../session/session-manager.ts";
 import type { AnalogSearchQuery, AutopiterCredentials, BrandDiscoveryQuery, NormalizedSearchResult, SearchQuery, SupplierSearchContext } from "../../types.ts";
@@ -7,10 +9,10 @@ import { parseSupplierXml, type XmlElement } from "../soap-xml.ts";
 import type { SupplierAdapter } from "../supplier-adapter.ts";
 import { attachPurchaseReference, type PurchaseLine } from "../../purchasing/purchase-offer.ts";
 import { autopiterOrderFields, parseAutopiterOrderResult } from "./autopiter-order.ts";
-import { parseAutopiterInvoiceItems, parseAutopiterInvoices } from "./autopiter-history.ts";
+import { parseAutopiterInvoiceItems, parseAutopiterInvoices, type AutopiterInvoice } from "./autopiter-history.ts";
 import { autopiterOfferError, autopiterResponseReason, autopiterSearchError } from "./autopiter-search-error.ts";
 import { finishOrderHistory, historyDate } from "../../purchasing/order-history-values.ts";
-import type { OrderHistory, OrderHistoryOrder } from "../../purchasing/order-history-contract.ts";
+import { ambiguousOrderPosition, type OrderHistory, type OrderHistoryOrder } from "../../purchasing/order-history-contract.ts";
 
 type AutopiterMethod = "Authorization" | "IsAuthorization" | "FindCatalog" | "GetPriceId" | "MakeOrderByItems"
   | "GetInvoiceOrderByDateTime" | "GetFullInvoiceOrder";
@@ -20,6 +22,92 @@ export type AutopiterRequester = (method: AutopiterMethod, fields: SoapFields, s
 
 interface AutopiterSessionRecovery {
   authorization?: Promise<string>;
+  historyRefresh?: Promise<void>;
+}
+
+export interface AutopiterApiAdapterOptions {
+  historyRetryDelaysMs?: readonly number[];
+  historyThrottleDelayMs?: number;
+}
+
+interface AutopiterHistoryRetryInfo {
+  soapServerFault: boolean;
+}
+
+interface AutopiterCachedInvoice {
+  order: OrderHistoryOrder;
+  expiresAt: number;
+}
+
+const defaultAutopiterHistoryRetryDelaysMs: readonly number[] = [250, 500, 1_000, 1_500, 2_000];
+const defaultAutopiterHistoryThrottleDelayMs = 60;
+const autopiterSettledInvoiceCacheTtlMs = 15 * 60_000;
+const maxAutopiterSettledInvoiceCacheEntries = 500;
+const autopiterSettledCacheMinAgeMs = 30 * 86_400_000;
+const autopiterSettledFulfillments = new Set(["delivered", "cancelled", "returned", "partially_cancelled"]);
+const autopiterTransientNetworkErrorCodes = new Set(["ECONNRESET", "ETIMEDOUT", "EPIPE", "EAI_AGAIN", "ECONNREFUSED", "UND_ERR_SOCKET"]);
+const retryableHistoryErrors = new WeakMap<Error, AutopiterHistoryRetryInfo>();
+
+function markRetryableHistoryError<T extends Error>(error: T, soapServerFault: boolean): T {
+  retryableHistoryErrors.set(error, { soapServerFault });
+  return error;
+}
+
+function getAutopiterHistoryRetryInfo(error: unknown): AutopiterHistoryRetryInfo | null {
+  if (!(error instanceof Error)) return null;
+  const marked = retryableHistoryErrors.get(error);
+  if (marked) return marked;
+  if (error instanceof SupplierIntegrationError && error.message === "Supplier response was interrupted") {
+    return { soapServerFault: false };
+  }
+  if ("code" in error && typeof error.code === "string" && autopiterTransientNetworkErrorCodes.has(error.code)) {
+    return { soapServerFault: false };
+  }
+  return null;
+}
+
+function isRetryableHttpStatus(status: number): boolean {
+  return status === 429 || (status >= 500 && status <= 599);
+}
+
+function cloneOrderHistoryOrder(order: OrderHistoryOrder): OrderHistoryOrder {
+  return {
+    ...order,
+    ...(order.receipt ? { receipt: { ...order.receipt } } : {}),
+    items: order.items.map((item) => ({
+      ...item,
+      ...(item[ambiguousOrderPosition] ? { [ambiguousOrderPosition]: true } : {}),
+      ...(item.fulfillmentQuantities ? { fulfillmentQuantities: { ...item.fulfillmentQuantities } } : {}),
+      ...(item.receipt ? { receipt: { ...item.receipt } } : {}),
+    })),
+  };
+}
+
+function isAutopiterInvoiceCacheable(invoice: AutopiterInvoice, order: OrderHistoryOrder, settledCutoffMs: number): boolean {
+  if (!order.items.length) return false;
+  const invoiceDayMs = Date.parse(`${invoice.date.slice(0, 10)}T00:00:00Z`);
+  if (!Number.isFinite(invoiceDayMs) || invoiceDayMs >= settledCutoffMs) return false;
+  return order.items.every((item) => !item[ambiguousOrderPosition] && autopiterSettledFulfillments.has(item.fulfillment));
+}
+
+function setBoundedCacheEntry<T>(cache: Map<string, T>, key: string, value: T, maxEntries: number): void {
+  cache.delete(key);
+  cache.set(key, value);
+  while (cache.size > maxEntries) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
+}
+
+async function sleepWithSignal(waitMs: number, signal: AbortSignal): Promise<void> {
+  if (waitMs <= 0) return;
+  try {
+    await delay(waitMs, undefined, { signal });
+  } catch (error) {
+    if (signal.aborted) throw signal.reason;
+    throw error;
+  }
 }
 
 type PriceOutcome = { ok: true; offers: XmlElement[] } | { ok: false; error: unknown };
@@ -54,19 +142,32 @@ function methodResponse(response: SiteHttpResponse, method: AutopiterMethod): Xm
   if (response.status === 401 || response.status === 403) throw new SupplierAuthError("Autopiter authorization is required");
   const mediaType = response.contentType?.split(";", 1)[0]?.trim().toLowerCase();
   if (mediaType !== "text/xml" && mediaType !== "application/soap+xml" && mediaType !== "application/xml") {
-    throw soapResponseError(method, response.status, "Autopiter returned an unexpected content type", "получен ответ неподдерживаемого типа");
+    const error = soapResponseError(method, response.status, "Autopiter returned an unexpected content type", "получен ответ неподдерживаемого типа");
+    if (isRetryableHttpStatus(response.status)) markRetryableHistoryError(error, false);
+    throw error;
   }
   const root = parseSupplierXml(response.body);
   const body = children(root, "Body")[0];
   if (localName(root) !== "Envelope" || !body) throw new SupplierIntegrationError("Autopiter returned an invalid SOAP envelope");
   const fault = children(body, "Fault")[0];
   if (fault) {
-    if (/авторизац|authoriz|not authenticated/i.test(text(fault, "faultstring"))) throw new SupplierAuthError("Autopiter authorization is required");
+    const faultString = text(fault, "faultstring");
+    if (/авториз(?:ац|ован)|authoriz|not authenticated|сесси[яию].*(?:истек|не\s*найден|недейств|заверш)|session\s*(?:expired|invalid|not\s*found)/iu.test(faultString)) {
+      throw new SupplierAuthError("Autopiter authorization is required");
+    }
     const faultCode = text(fault, "faultcode").split(":").at(-1) ?? "";
     const knownCode = ["Client", "Server", "VersionMismatch", "MustUnderstand"].includes(faultCode);
-    throw soapResponseError(method, response.status, "Autopiter returned a SOAP fault", `Автопитер вернул SOAP Fault${knownCode ? ` ${faultCode}` : ""}`);
+    const error = soapResponseError(method, response.status, "Autopiter returned a SOAP fault", `Автопитер вернул SOAP Fault${knownCode ? ` ${faultCode}` : ""}`);
+    if (faultCode === "Server" || (!knownCode && response.status >= 500)) {
+      markRetryableHistoryError(error, true);
+    }
+    throw error;
   }
-  if (response.status !== 200) throw soapResponseError(method, response.status, "Autopiter request failed", "сервер поставщика отклонил запрос");
+  if (response.status !== 200) {
+    const error = soapResponseError(method, response.status, "Autopiter request failed", "сервер поставщика отклонил запрос");
+    if (isRetryableHttpStatus(response.status)) markRetryableHistoryError(error, false);
+    throw error;
+  }
   const wrapper = children(body, `${method}Response`)[0];
   if (!wrapper || body.children.length !== 1 || body.text.trim()) throw new SupplierIntegrationError("Autopiter did not return a method result");
   return wrapper;
@@ -264,8 +365,83 @@ export class AutopiterApiAdapter implements SupplierAdapter {
   readonly displayName = "Автопитер";
   readonly timeoutMs = autopiterConfig.searchTimeoutMs;
   private readonly request: AutopiterRequester;
+  private readonly historyRetryDelaysMs: readonly number[];
+  private readonly historyThrottleDelayMs: number;
+  private readonly settledInvoiceCache = new Map<string, AutopiterCachedInvoice>();
 
-  constructor(request: AutopiterRequester = autopiterSoapRequest) { this.request = request; }
+  constructor(request: AutopiterRequester = autopiterSoapRequest, options: AutopiterApiAdapterOptions = {}) {
+    this.request = request;
+    this.historyRetryDelaysMs = options.historyRetryDelaysMs ?? defaultAutopiterHistoryRetryDelaysMs;
+    this.historyThrottleDelayMs = options.historyThrottleDelayMs
+      ?? (options.historyRetryDelaysMs ? 0 : defaultAutopiterHistoryThrottleDelayMs);
+  }
+
+  private async tryRefreshSessionForHistory(
+    signal: AbortSignal,
+    manager: SupplierSessionManager,
+    recovery: AutopiterSessionRecovery,
+  ): Promise<void> {
+    if (recovery.historyRefresh) {
+      await recovery.historyRefresh;
+      signal.throwIfAborted();
+      return;
+    }
+    if (recovery.authorization) {
+      await recovery.authorization.catch(() => undefined);
+      signal.throwIfAborted();
+      return;
+    }
+    const credentials = manager.getAutopiterCredentials();
+    if (!credentials) return;
+    const previous = manager.getAutopiterCookie();
+    const refresh = verifyAutopiterCredentials(credentials, signal, this.request).then((verifiedCookie) => {
+      signal.throwIfAborted();
+      manager.updateAutopiterCookie(previous, verifiedCookie);
+      return verifiedCookie;
+    });
+    recovery.authorization = refresh;
+    recovery.historyRefresh = refresh.then(
+      () => undefined,
+      (refreshError: unknown) => {
+        if (recovery.authorization === refresh) recovery.authorization = undefined;
+        if (signal.aborted) throw signal.reason;
+        if (refreshError instanceof SupplierAuthError) throw refreshError;
+        // Ignore transient integration/network errors during opportunistic session refresh;
+        // the caller will continue bounded retries or report the original history fault.
+      },
+    );
+    await recovery.historyRefresh;
+    signal.throwIfAborted();
+  }
+
+  private async requestHistoryWithRetry<T>(
+    method: "GetInvoiceOrderByDateTime" | "GetFullInvoiceOrder",
+    fields: SoapFields,
+    context: SupplierSearchContext,
+    manager: SupplierSessionManager,
+    parse: (response: SiteHttpResponse) => T,
+    recovery: AutopiterSessionRecovery,
+    onTransientFault?: () => void,
+  ): Promise<T> {
+    const maxRetries = this.historyRetryDelaysMs.length;
+    for (let attempt = 0; ; attempt++) {
+      context.signal.throwIfAborted();
+      try {
+        return await this.requestWithSession(method, fields, context, manager, parse, recovery);
+      } catch (error) {
+        if (context.signal.aborted) throw context.signal.reason;
+        const retryInfo = getAutopiterHistoryRetryInfo(error);
+        if (!retryInfo || attempt >= maxRetries) throw error;
+        onTransientFault?.();
+        // If SOAP Fault Server persists after the first retry, refresh the ASP.NET session once
+        // across the whole history scan in case the server dropped session state without a 401.
+        if (retryInfo.soapServerFault && attempt === 1) {
+          await this.tryRefreshSessionForHistory(context.signal, manager, recovery);
+        }
+        await sleepWithSignal(this.historyRetryDelaysMs[attempt], context.signal);
+      }
+    }
+  }
 
   private async requestWithSession<T>(
     method: Exclude<AutopiterMethod, "Authorization">,
@@ -344,28 +520,68 @@ export class AutopiterApiAdapter implements SupplierAdapter {
     const recovery: AutopiterSessionRecovery = {};
     let stage: "invoices" | "details" = "invoices";
     try {
-      const invoices = await this.requestWithSession("GetInvoiceOrderByDateTime", {
+      const credentials = manager.getAutopiterCredentials();
+      const accountKey = credentials
+        ? createHash("sha256").update(credentials.login).update("\0").update(credentials.password).digest("hex")
+        : null;
+      const settledCutoffMs = Date.parse(`${to}T00:00:00Z`) - autopiterSettledCacheMinAgeMs;
+      let concurrency = 4;
+      let throttled = false;
+      const throttle = () => {
+        throttled = true;
+        concurrency = 1;
+      };
+      const invoices = await this.requestHistoryWithRetry("GetInvoiceOrderByDateTime", {
         DateStart: `${from}T00:00:00`, DateFinish: `${to}T23:59:59.9999999`,
-      }, context, manager, (response) => parseAutopiterInvoices(listResult(response, "GetInvoiceOrderByDateTime", "InvoiceModel")), recovery);
+      }, context, manager, (response) => parseAutopiterInvoices(listResult(response, "GetInvoiceOrderByDateTime", "InvoiceModel")), recovery, throttle);
       const orders: OrderHistoryOrder[] = [];
       let count = 0;
       let limited = invoices.length > 500;
       const selected = invoices.slice(0, 500);
       stage = "details";
-      for (let offset = 0; offset < selected.length; offset += 4) {
+      for (let offset = 0; offset < selected.length;) {
         context.signal.throwIfAborted();
+        const batch = selected.slice(offset, offset + concurrency);
+        offset += batch.length;
         // The API only accepts one invoice number. Bound independent reads and cancel the entire window on failure.
-        const pending = selected.slice(offset, offset + 4).map((invoice) => this.requestWithSession("GetFullInvoiceOrder", {
-          OrderNumber: invoice.number,
-        }, context, manager, (response) => parseAutopiterInvoiceItems(invoice, listResult(response, "GetFullInvoiceOrder", "OrderInformationItemModel")), recovery)
-          .catch((error: unknown) => { controller.abort(error); throw error; }));
+        const pending = batch.map(async (invoice) => {
+          const cacheKey = accountKey ? `${accountKey}\0${invoice.number}\0${invoice.date}\0${invoice.quantity}` : null;
+          if (cacheKey) {
+            const cached = this.settledInvoiceCache.get(cacheKey);
+            if (cached && cached.expiresAt > Date.now()) {
+              return cloneOrderHistoryOrder(cached.order);
+            }
+            if (cached) this.settledInvoiceCache.delete(cacheKey);
+          }
+          if (throttled && this.historyThrottleDelayMs > 0) {
+            await sleepWithSignal(this.historyThrottleDelayMs, context.signal);
+          }
+          const order = await this.requestHistoryWithRetry(
+            "GetFullInvoiceOrder",
+            { OrderNumber: invoice.number },
+            context,
+            manager,
+            (response) => parseAutopiterInvoiceItems(invoice, listResult(response, "GetFullInvoiceOrder", "OrderInformationItemModel")),
+            recovery,
+            throttle,
+          );
+          if (cacheKey && isAutopiterInvoiceCacheable(invoice, order, settledCutoffMs)) {
+            setBoundedCacheEntry(
+              this.settledInvoiceCache,
+              cacheKey,
+              { order: cloneOrderHistoryOrder(order), expiresAt: Date.now() + autopiterSettledInvoiceCacheTtlMs },
+              maxAutopiterSettledInvoiceCacheEntries,
+            );
+          }
+          return order;
+        }).map((promise) => promise.catch((error: unknown) => { controller.abort(error); throw error; }));
         const results = await Promise.allSettled(pending);
         const failure = results.find((result) => result.status === "rejected");
         if (failure?.status === "rejected") throw failure.reason;
         for (const result of results) if (result.status === "fulfilled" && result.value.items.length) {
           orders.push(result.value); count += result.value.items.length;
         }
-        if (count >= 500) { limited ||= offset + 4 < selected.length; break; }
+        if (count >= 500) { limited ||= offset < selected.length; break; }
       }
       context.signal.throwIfAborted();
       return finishOrderHistory(orders, limited);

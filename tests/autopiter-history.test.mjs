@@ -282,11 +282,17 @@ test("Autopiter history HTTP loads numbered invoices with nullable entries, miss
       return response(method, invalidInvoices ? '<InvoiceModel><OrderNumber/></InvoiceModel>'
         : unnumbered + '<InvoiceModel xsi:nil="true"/>' + numbered + numbered);
     }
+    if (method === "Authorization") {
+      return { ...response(method, "true"), setCookie: ["AuthCoocies=fixture; Path=/"] };
+    }
+    if (method === "IsAuthorization") {
+      return response(method, "true");
+    }
     assert.equal(method, "GetFullInvoiceOrder");
     if (detailsFailure) return detailsFailure;
     return response(method, '<OrderInformationItemModel xmlns:n="http://www.w3.org/2001/XMLSchema-instance" n:nil="1"/>'
       + itemXml() + itemXml() + missingArticle + emptyArticle);
-  });
+  }, { historyRetryDelaysMs: [0, 0] });
   const orders = new RealOrderApplicationService(sessions(), async () => assert.fail("History must not search for parts"), null, adapter);
   const server = createAggregatorServer({ publicDir: resolve("src/frontend"), application: {
     streamSearch: async () => {}, supplierOrderHistory: orders.supplierOrderHistory.bind(orders),
@@ -311,14 +317,14 @@ test("Autopiter history HTTP loads numbered invoices with nullable entries, miss
     assert.deepEqual(reports, []);
 
     const method = "GetFullInvoiceOrder";
-    for (const [failure, expected, code] of [
-      [response(method, itemXml({ Number: "<Unexpected/>" })), /поле Number содержит вложенные элементы/, "nested_field"],
-      [response(method, itemXml({ GetCount: "8" })), /GetCount.*превышает.*OrderCount/, "received_exceeds_ordered"],
-      [response(method, itemXml().replace("<Id>10</Id>", "<Id>10</Id><Id>10</Id>")), /поле Id передано несколько раз/, "duplicate_field"],
-      [response(method, '<OrderInformationItemModel xsi:nil="true"/>'), /в счёте указано количество товаров, но список позиций пуст/, "missing_items"],
-      [{ ...response(method), body: "<broken>" }, /повреждённый XML/, "xml"],
-      [{ ...response(method), status: 503, contentType: "text/html", body: "private-fixture" }, /ответ неподдерживаемого типа \(HTTP 503\)/, "content_type"],
-      [{ ...response(method), status: 500, body: '<s:Envelope><s:Body><s:Fault><faultcode>s:Server</faultcode><faultstring>private-fixture</faultstring></s:Fault></s:Body></s:Envelope>' }, /SOAP Fault Server \(HTTP 500\)/, "soap_fault"],
+    for (const [failure, expected, code, expectedCalls] of [
+      [response(method, itemXml({ Number: "<Unexpected/>" })), /поле Number содержит вложенные элементы/, "nested_field", 2],
+      [response(method, itemXml({ GetCount: "8" })), /GetCount.*превышает.*OrderCount/, "received_exceeds_ordered", 2],
+      [response(method, itemXml().replace("<Id>10</Id>", "<Id>10</Id><Id>10</Id>")), /поле Id передано несколько раз/, "duplicate_field", 2],
+      [response(method, '<OrderInformationItemModel xsi:nil="true"/>'), /в счёте указано количество товаров, но список позиций пуст/, "missing_items", 2],
+      [{ ...response(method), body: "<broken>" }, /повреждённый XML/, "xml", 2],
+      [{ ...response(method), status: 503, contentType: "text/html", body: "private-fixture" }, /ответ неподдерживаемого типа \(HTTP 503\)/, "content_type", 4],
+      [{ ...response(method), status: 500, body: '<s:Envelope><s:Body><s:Fault><faultcode>s:Server</faultcode><faultstring>private-fixture</faultstring></s:Fault></s:Body></s:Envelope>' }, /SOAP Fault Server \(HTTP 500\)/, "soap_fault", 6],
     ]) {
       detailsFailure = failure;
       const before = calls.length;
@@ -328,7 +334,7 @@ test("Autopiter history HTTP loads numbered invoices with nullable entries, miss
       assert.match(message, /GetFullInvoiceOrder/);
       assert.match(message, expected);
       assert.doesNotMatch(message, /private-fixture/);
-      assert.equal(calls.length - before, 2, "diagnostics do not issue extra reads");
+      assert.equal(calls.length - before, expectedCalls, `bounded call count for ${code}`);
       assert.deepEqual(reports.pop(), { operation: "autopiter-order-history", category: "integration", diagnosticCode: `autopiter_history_details_${code}` });
     }
     invalidInvoices = true;
@@ -383,4 +389,232 @@ test("Autopiter uses the shared background source and sends new orders, cancella
     try { afterRestart.observe("77:2000000001", [{ supplier: "autopiter", histories: [await source.load("autopiter", signal(), timestamp).then((value) => value[0])] }], timestamp); assert.equal(afterRestart.counts("77:2000000001").pending, 0); }
     finally { afterRestart.close(); }
   } finally { await service.close(); cancellations.close(); rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("Autopiter history retries transient SOAP Fault Server (HTTP 500) and HTTP 503 and throttles remaining invoices", async () => {
+  const manager = sessions();
+  const attempts = new Map();
+  let listAttempts = 0;
+  let authCalls = 0;
+  let activeLateBatch = 0;
+  let peakLateBatch = 0;
+  const soapServerFault = {
+    status: 500,
+    setCookie: [],
+    contentType: "text/xml",
+    body: '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><s:Fault><faultcode>s:Server</faultcode><faultstring>Server was unable to process request.</faultstring></s:Fault></s:Body></s:Envelope>',
+  };
+  const adapter = new AutopiterApiAdapter(async (method, fields) => {
+    if (method === "Authorization" || method === "IsAuthorization") {
+      authCalls++;
+      return response(method, "true");
+    }
+    if (method === "GetInvoiceOrderByDateTime") {
+      listAttempts++;
+      if (listAttempts === 1) return soapServerFault;
+      return response(method, Array.from({ length: 8 }, (_, index) => invoiceXml(String(index + 1))).join(""));
+    }
+    assert.equal(method, "GetFullInvoiceOrder");
+    const number = String(fields.OrderNumber);
+    const attempt = (attempts.get(number) ?? 0) + 1;
+    attempts.set(number, attempt);
+    if (number === "2" && attempt === 1) return soapServerFault;
+    if (number === "3" && attempt === 1) return { status: 503, setCookie: [], contentType: "text/html", body: "Service Unavailable" };
+    if (Number(number) > 4) {
+      activeLateBatch++;
+      peakLateBatch = Math.max(peakLateBatch, activeLateBatch);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        return response(method, itemXml());
+      } finally {
+        activeLateBatch--;
+      }
+    }
+    return response(method, itemXml());
+  }, { historyRetryDelaysMs: [0, 0, 0] });
+
+  const history = await adapter.orderHistory("2026-11-01", "2026-11-12", signal(), manager);
+  assert.equal(history.orders.length, 8);
+  assert.equal(listAttempts, 2, "transient 500 on GetInvoiceOrderByDateTime is retried once");
+  assert.equal(attempts.get("2"), 2, "transient SOAP Fault Server on invoice #2 recovers on retry 1");
+  assert.equal(attempts.get("3"), 2, "transient HTTP 503 on invoice #3 recovers on retry 1");
+  assert.equal(authCalls, 0, "first-retry recovery does not issue unnecessary Authorization calls");
+  assert.equal(peakLateBatch, 1, "remaining batches throttle down to sequential after a transient server fault");
+});
+
+test("Autopiter history recovers ASP.NET session on persistent SOAP Fault Server and Russian auth faults, without retrying Client faults", async () => {
+  const soapFault = (code, faultstring) => ({
+    status: 500,
+    setCookie: [],
+    contentType: "text/xml",
+    body: `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><s:Fault><faultcode>s:${code}</faultcode><faultstring>${faultstring}</faultstring></s:Fault></s:Body></s:Envelope>`,
+  });
+
+  // 1. Russian "Вы не авторизованы" faultstring triggers immediate single session recovery.
+  {
+    const manager = sessions();
+    let authorizations = 0;
+    const adapter = new AutopiterApiAdapter(async (method, _fields, _signal, cookie) => {
+      if (method === "Authorization") { authorizations++; return { ...response(method, "true"), setCookie: ["AuthCoocies=renewed; Path=/"] }; }
+      if (method === "IsAuthorization") return response(method, "true");
+      if (method === "GetInvoiceOrderByDateTime") return response(method, invoiceXml("10001"));
+      if (cookie !== "AuthCoocies=renewed") return soapFault("Server", "Пользователь не авторизован");
+      return response(method, itemXml());
+    }, { historyRetryDelaysMs: [0, 0, 0] });
+    const history = await adapter.orderHistory("2026-11-01", "2026-11-12", signal(), manager);
+    assert.equal(history.orders.length, 1);
+    assert.equal(authorizations, 1);
+  }
+
+  // 2. Generic SOAP Fault Server caused by stale session recovers via ONE shared Authorization after the first retry.
+  {
+    const manager = sessions();
+    let authorizations = 0;
+    let isAuthCalls = 0;
+    const adapter = new AutopiterApiAdapter(async (method, _fields, _signal, cookie) => {
+      if (method === "Authorization") { authorizations++; return { ...response(method, "true"), setCookie: ["AuthCoocies=fresh-2; Path=/"] }; }
+      if (method === "IsAuthorization") { isAuthCalls++; return response(method, "true"); }
+      if (method === "GetInvoiceOrderByDateTime") return response(method, [1, 2, 3, 4].map((n) => invoiceXml(String(n))).join(""));
+      if (cookie !== "AuthCoocies=fresh-2") return soapFault("Server", "Object reference not set to an instance of an object.");
+      return response(method, itemXml());
+    }, { historyRetryDelaysMs: [0, 0, 0] });
+    const history = await adapter.orderHistory("2026-11-01", "2026-11-12", signal(), manager);
+    assert.equal(history.orders.length, 4);
+    assert.equal(authorizations, 1, "concurrent failing invoices share one session refresh");
+    assert.equal(isAuthCalls, 1);
+    assert.equal(manager.getAutopiterCookie(), "AuthCoocies=fresh-2");
+  }
+
+  // 3. SOAP Fault Client is a non-retryable request error and must fail on the first attempt.
+  {
+    let detailCalls = 0;
+    const adapter = new AutopiterApiAdapter(async (method) => {
+      if (method === "GetInvoiceOrderByDateTime") return response(method, invoiceXml("10001"));
+      detailCalls++;
+      return soapFault("Client", "Invalid OrderNumber");
+    }, { historyRetryDelaysMs: [0, 0, 0] });
+    await assert.rejects(
+      adapter.orderHistory("2026-11-01", "2026-11-12", signal(), sessions()),
+      (error) => error instanceof SupplierIntegrationError && /SOAP Fault Client \(HTTP 500\)/.test(error.publicMessage ?? ""),
+    );
+    assert.equal(detailCalls, 1);
+  }
+});
+
+test("Autopiter history aborts immediately during retry backoff without extra attempts", async () => {
+  let detailCalls = 0;
+  const controller = new AbortController();
+  const abortReason = new Error("client disconnected during Autopiter backoff");
+  const adapter = new AutopiterApiAdapter(async (method) => {
+    if (method === "GetInvoiceOrderByDateTime") return response(method, invoiceXml("10001"));
+    detailCalls++;
+    setTimeout(() => controller.abort(abortReason), 10);
+    return {
+      status: 500,
+      setCookie: [],
+      contentType: "text/xml",
+      body: '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><s:Fault><faultcode>s:Server</faultcode><faultstring>temporary</faultstring></s:Fault></s:Body></s:Envelope>',
+    };
+  }, { historyRetryDelaysMs: [5_000] });
+
+  await assert.rejects(
+    adapter.orderHistory("2026-11-01", "2026-11-12", controller.signal, sessions()),
+    (error) => error === abortReason,
+  );
+  assert.equal(detailCalls, 1);
+});
+
+test("Autopiter history caches >30-day settled invoices while always re-fetching recent or active invoices", async () => {
+  const manager = sessions();
+  const detailCalls = [];
+  let oldQuantity = "5";
+  const oldSettled = () => `<InvoiceModel><OrderNumber>20001</OrderNumber><DateInvoice>2026-09-01T10:00:00+04:00</DateInvoice><Quantity>${oldQuantity}</Quantity></InvoiceModel>`;
+  const oldActive = () => `<InvoiceModel><OrderNumber>20002</OrderNumber><DateInvoice>2026-09-05T10:00:00+04:00</DateInvoice><Quantity>5</Quantity></InvoiceModel>`;
+  const recentSettled = () => `<InvoiceModel><OrderNumber>20003</OrderNumber><DateInvoice>2026-11-01T10:00:00+04:00</DateInvoice><Quantity>5</Quantity></InvoiceModel>`;
+
+  const adapter = new AutopiterApiAdapter(async (method, fields) => {
+    if (method === "GetInvoiceOrderByDateTime") return response(method, oldSettled() + oldActive() + recentSettled());
+    const number = String(fields.OrderNumber);
+    detailCalls.push(number);
+    if (number === "20002") return response(method, itemXml({ status: "677", GetCount: "0" }));
+    return response(method, itemXml({ status: "11", statusName: "Выдано", GetCount: "5" }));
+  }, { historyRetryDelaysMs: [0] });
+
+  const first = await adapter.orderHistory("2026-08-12", "2026-11-12", signal(), manager);
+  assert.equal(first.orders.length, 3);
+  assert.deepEqual(detailCalls, ["20003", "20002", "20001"]);
+
+  detailCalls.length = 0;
+  const second = await adapter.orderHistory("2026-08-12", "2026-11-12", signal(), manager);
+  assert.equal(second.orders.length, 3);
+  assert.deepEqual(detailCalls, ["20003", "20002"], "old settled invoice 20001 is reused from cache; recent and active invoices are fetched fresh");
+
+  // Mutating returned order does not corrupt cached entry.
+  second.orders.find((order) => order.number === "20001").items[0].article = "MUTATED";
+  detailCalls.length = 0;
+  const third = await adapter.orderHistory("2026-08-12", "2026-11-12", signal(), manager);
+  assert.equal(third.orders.find((order) => order.number === "20001").items[0].article, "A1");
+  assert.deepEqual(detailCalls, ["20003", "20002"]);
+
+  // Changing invoice quantity invalidates the cache key immediately.
+  oldQuantity = "6";
+  detailCalls.length = 0;
+  await adapter.orderHistory("2026-08-12", "2026-11-12", signal(), manager);
+  assert.deepEqual(detailCalls, ["20003", "20002", "20001"]);
+});
+
+test("RealOrderApplicationService deduplicates identical Autopiter history requests, serializes periods and preserves ambiguous markers", async () => {
+  const manager = sessions();
+  let listCalls = 0;
+  let activeRuns = 0;
+  let maxConcurrentRuns = 0;
+  let releaseFirst;
+  let markFirstStarted;
+  const firstStarted = new Promise((resolve) => { markFirstStarted = resolve; });
+
+  const adapter = new AutopiterApiAdapter(async (method, fields, requestSignal) => {
+    requestSignal.throwIfAborted();
+    if (method === "GetInvoiceOrderByDateTime") {
+      listCalls++;
+      activeRuns++;
+      maxConcurrentRuns = Math.max(maxConcurrentRuns, activeRuns);
+      try {
+        if (listCalls === 1) {
+          markFirstStarted();
+          await new Promise((resolve) => { releaseFirst = resolve; });
+        } else {
+          await new Promise((resolve) => setTimeout(resolve, 15));
+        }
+        requestSignal.throwIfAborted();
+        const orderNumber = String(fields.DateStart).startsWith("2026-11-01") ? "30001" : "30002";
+        return response(method, invoiceXml(orderNumber));
+      } finally {
+        activeRuns--;
+      }
+    }
+    assert.equal(method, "GetFullInvoiceOrder");
+    return response(method, itemXml({ Id: "20", Number: "AMB-1" }) + itemXml({ Id: "20", Number: "AMB-2" }));
+  }, { historyRetryDelaysMs: [0] });
+
+  const service = new RealOrderApplicationService(manager, async () => assert.fail("Search must not run"), null, adapter);
+  const abortedCaller = new AbortController();
+  const same1 = service.supplierOrderHistory({ supplier: "autopiter", from: "2026-11-01", to: "2026-11-12" }, abortedCaller.signal);
+  const same2 = service.supplierOrderHistory({ supplier: "autopiter", from: "2026-11-01", to: "2026-11-12" }, signal());
+  const same3 = service.supplierOrderHistory({ supplier: "autopiter", from: "2026-11-01", to: "2026-11-12" }, signal());
+  const other = service.supplierOrderHistory({ supplier: "autopiter", from: "2026-10-15", to: "2026-11-12" }, signal());
+
+  await firstStarted;
+  abortedCaller.abort(new Error("caller 1 cancelled"));
+  await assert.rejects(same1, /caller 1 cancelled/);
+  releaseFirst();
+
+  const [res2, res3, resOther] = await Promise.all([same2, same3, other]);
+  assert.equal(listCalls, 2, "identical in-flight period runs once and different period runs once after it");
+  assert.equal(maxConcurrentRuns, 1, "different Autopiter periods for the same account must not overlap upstream");
+  assert.equal(res2.orders[0].number, "30001");
+  assert.equal(res3.orders[0].number, "30001");
+  assert.notEqual(res2, res3);
+  assert.equal(res2.orders[0].items[0][ambiguousOrderPosition], true, "cloned history preserves ambiguousOrderPosition symbol");
+  assert.equal(res3.orders[0].items[0][ambiguousOrderPosition], true);
+  assert.equal(resOther.orders[0].number, "30002");
 });

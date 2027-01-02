@@ -9,12 +9,13 @@ import { resolveArmtekConfig } from "../suppliers/armtek/armtek-api-adapter.ts";
 import { listForumAutoOrderHistory, placeForumAutoOrder, verifyForumAutoCredentials } from "../suppliers/forum-auto/forum-auto-api-adapter.ts";
 import { getPartKomOrderChoices, listPartKomOrderHistory, placePartKomOrder } from "../suppliers/part-kom/part-kom-order.ts";
 import { getRosskoOrderChoices, listRosskoOrderHistory, placeRosskoOrder } from "../suppliers/rossko/rossko-api-adapter.ts";
-import type { OrderHistory, SupplierOrderHistoryQuery } from "../purchasing/order-history-contract.ts";
+import { ambiguousOrderPosition, type OrderHistory, type OrderHistoryOrder, type SupplierOrderHistoryQuery } from "../purchasing/order-history-contract.ts";
+import { historyDate } from "../purchasing/order-history-values.ts";
 import { createBoundedAbortSignal } from "../abort.ts";
 import type { SupplierCredentialRepository, StoredSupplierCredentials } from "../session/encrypted-credential-store.ts";
 import { decodeRosskoApiCredentials } from "./supplier-session-service.ts";
 import { parseRosskoOrderSettings, RosskoOrderSettingsValidationError, type RosskoOrderSettings, type RosskoOrderSettingsState } from "../purchasing/rossko-order-settings.ts";
-import type { ArmtekCredentials, RosskoApiCredentials } from "../types.ts";
+import type { ArmtekCredentials, AutopiterCredentials, RosskoApiCredentials } from "../types.ts";
 import { AutopiterApiAdapter } from "../suppliers/autopiter/autopiter-api-adapter.ts";
 
 const validPhone = (value: unknown): value is string => typeof value === "string" && /^[+\d()\s-]{6,40}$/.test(value);
@@ -115,10 +116,30 @@ function selectedRosskoOrderDetails(options: RosskoOrderChoices, settings: Rossk
     companyId: settings.companyId, name: settings.contactName, phone: settings.contactPhone, deliveryParts: false };
 }
 
-interface ArmtekInFlightHistory {
+interface InFlightOrderHistory {
   waiters: number;
   controller: AbortController;
   promise: Promise<OrderHistory>;
+}
+
+function cloneOrderHistoryOrder(order: OrderHistoryOrder): OrderHistoryOrder {
+  return {
+    ...order,
+    ...(order.receipt ? { receipt: { ...order.receipt } } : {}),
+    items: order.items.map((item) => ({
+      ...item,
+      ...(item[ambiguousOrderPosition] ? { [ambiguousOrderPosition]: true } : {}),
+      ...(item.fulfillmentQuantities ? { fulfillmentQuantities: { ...item.fulfillmentQuantities } } : {}),
+      ...(item.receipt ? { receipt: { ...item.receipt } } : {}),
+    })),
+  };
+}
+
+function cloneOrderHistory(history: OrderHistory): OrderHistory {
+  return {
+    limited: history.limited,
+    orders: history.orders.map(cloneOrderHistoryOrder),
+  };
 }
 
 export class RealOrderApplicationService implements RealOrderGateway {
@@ -126,8 +147,8 @@ export class RealOrderApplicationService implements RealOrderGateway {
   private readonly search: (query: SupplierSearchQuery, emit: (event: SearchStreamEvent) => void, signal: AbortSignal) => Promise<void>;
   private readonly credentialRepository: SupplierCredentialRepository | null;
   private readonly autopiter: AutopiterApiAdapter;
-  private readonly armtekHistoryInFlight = new Map<string, ArmtekInFlightHistory>();
-  private readonly armtekHistoryTail = new Map<string, Promise<void>>();
+  private readonly historyInFlight = new Map<string, InFlightOrderHistory>();
+  private readonly historyTail = new Map<string, Promise<void>>();
 
   constructor(sessions: SupplierSessionManager,
     search: (query: SupplierSearchQuery, emit: (event: SearchStreamEvent) => void, signal: AbortSignal) => Promise<void>,
@@ -189,18 +210,17 @@ export class RealOrderApplicationService implements RealOrderGateway {
     return listPartKomOrderHistory(credentials, archive, signal);
   }
 
-  private runArmtekHistorySerialized(
+  private runHistorySerialized(
     accountKey: string,
-    credentials: ArmtekCredentials,
-    from: string,
-    to: string,
+    timeoutMs: number,
+    loader: (signal: AbortSignal) => Promise<OrderHistory>,
     signal: AbortSignal,
   ): Promise<OrderHistory> {
-    const previous = this.armtekHistoryTail.get(accountKey) ?? Promise.resolve();
+    const previous = this.historyTail.get(accountKey) ?? Promise.resolve();
     let releaseTurn!: () => void;
     const turn = new Promise<void>((resolve) => { releaseTurn = resolve; });
     const nextTail = previous.then(() => turn);
-    this.armtekHistoryTail.set(accountKey, nextTail);
+    this.historyTail.set(accountKey, nextTail);
 
     const waitForTurn = () => {
       if (signal.aborted) return Promise.reject(signal.reason);
@@ -218,9 +238,9 @@ export class RealOrderApplicationService implements RealOrderGateway {
       try {
         await waitForTurn();
         signal.throwIfAborted();
-        const bounded = createBoundedAbortSignal(signal, 45_000, "Supplier order history timed out");
+        const bounded = createBoundedAbortSignal(signal, timeoutMs, "Supplier order history timed out");
         try {
-          return await listArmtekOrderHistory(credentials, from, to, bounded.signal);
+          return await loader(bounded.signal);
         } catch (error) {
           if (bounded.signal.aborted) throw bounded.signal.reason;
           throw error;
@@ -229,14 +249,14 @@ export class RealOrderApplicationService implements RealOrderGateway {
         }
       } finally {
         releaseTurn();
-        if (this.armtekHistoryTail.get(accountKey) === nextTail) {
-          this.armtekHistoryTail.delete(accountKey);
+        if (this.historyTail.get(accountKey) === nextTail) {
+          this.historyTail.delete(accountKey);
         }
       }
     })();
   }
 
-  private awaitArmtekHistory(entry: ArmtekInFlightHistory, signal: AbortSignal): Promise<OrderHistory> {
+  private awaitInFlightHistory(entry: InFlightOrderHistory, signal: AbortSignal): Promise<OrderHistory> {
     if (signal.aborted) return Promise.reject(signal.reason);
     entry.waiters++;
     let released = false;
@@ -258,7 +278,7 @@ export class RealOrderApplicationService implements RealOrderGateway {
         (history) => {
           signal.removeEventListener("abort", onAbort);
           release();
-          resolve(structuredClone(history));
+          resolve(cloneOrderHistory(history));
         },
         (error) => {
           signal.removeEventListener("abort", onAbort);
@@ -269,23 +289,51 @@ export class RealOrderApplicationService implements RealOrderGateway {
     });
   }
 
-  private loadArmtekOrderHistory(credentials: ArmtekCredentials, from: string, to: string, signal: AbortSignal): Promise<OrderHistory> {
-    const accountKey = JSON.stringify([credentials.login, credentials.password]);
-    const key = JSON.stringify([credentials.login, credentials.password, from, to]);
-    let entry = this.armtekHistoryInFlight.get(key);
+  private loadSerializedOrderHistory(
+    accountKey: string,
+    requestKey: string,
+    timeoutMs: number,
+    loader: (signal: AbortSignal) => Promise<OrderHistory>,
+    signal: AbortSignal,
+  ): Promise<OrderHistory> {
+    let entry = this.historyInFlight.get(requestKey);
     if (!entry) {
       const controller = new AbortController();
-      const promise = this.runArmtekHistorySerialized(accountKey, credentials, from, to, controller.signal)
+      const promise = this.runHistorySerialized(accountKey, timeoutMs, loader, controller.signal)
         .finally(() => {
-          if (this.armtekHistoryInFlight.get(key) === entry) {
-            this.armtekHistoryInFlight.delete(key);
+          if (this.historyInFlight.get(requestKey) === entry) {
+            this.historyInFlight.delete(requestKey);
           }
         });
       promise.catch(() => {});
       entry = { waiters: 0, controller, promise };
-      this.armtekHistoryInFlight.set(key, entry);
+      this.historyInFlight.set(requestKey, entry);
     }
-    return this.awaitArmtekHistory(entry, signal);
+    return this.awaitInFlightHistory(entry, signal);
+  }
+
+  private loadArmtekOrderHistory(credentials: ArmtekCredentials, from: string, to: string, signal: AbortSignal): Promise<OrderHistory> {
+    const accountKey = JSON.stringify(["armtek", credentials.login, credentials.password]);
+    const requestKey = JSON.stringify(["armtek", credentials.login, credentials.password, from, to]);
+    return this.loadSerializedOrderHistory(
+      accountKey,
+      requestKey,
+      45_000,
+      (boundedSignal) => listArmtekOrderHistory(credentials, from, to, boundedSignal),
+      signal,
+    );
+  }
+
+  private loadAutopiterOrderHistory(credentials: AutopiterCredentials, from: string, to: string, signal: AbortSignal): Promise<OrderHistory> {
+    const accountKey = JSON.stringify(["autopiter", credentials.login, credentials.password]);
+    const requestKey = JSON.stringify(["autopiter", credentials.login, credentials.password, from, to]);
+    return this.loadSerializedOrderHistory(
+      accountKey,
+      requestKey,
+      60_000,
+      (boundedSignal) => this.autopiter.orderHistory(from, to, boundedSignal, this.sessions),
+      signal,
+    );
   }
 
   async supplierOrderHistory(query: SupplierOrderHistoryQuery, signal: AbortSignal): Promise<OrderHistory> {
@@ -293,12 +341,21 @@ export class RealOrderApplicationService implements RealOrderGateway {
     if (query.supplier === "armtek") {
       const credentials = this.sessions.getArmtekCredentials();
       if (!credentials) throw new SupplierAuthError("Armtek API credentials are missing");
-      // The 45s timeout starts inside runArmtekHistorySerialized after the FIFO queue turn begins.
+      // The 45s timeout starts inside runHistorySerialized after the FIFO queue turn begins.
       return await this.loadArmtekOrderHistory(credentials, query.from, query.to, signal);
+    }
+    if (query.supplier === "autopiter") {
+      if (historyDate(query.from) !== query.from || historyDate(query.to) !== query.to || query.from > query.to || Date.parse(query.to) - Date.parse(query.from) > 92 * 86_400_000) {
+        throw new SupplierIntegrationError("Autopiter history period is invalid");
+      }
+      const credentials = this.sessions.getAutopiterCredentials();
+      if (!credentials) throw new SupplierAuthError("Autopiter credentials are not configured");
+      // Deduplicate identical requests and serialize different periods per Autopiter account
+      // so background monitoring and UI history never collide on the same session.
+      return await this.loadAutopiterOrderHistory(credentials, query.from, query.to, signal);
     }
     const bounded = createBoundedAbortSignal(signal, 35_000, "Supplier order history timed out");
     try {
-      if (query.supplier === "autopiter") return await this.autopiter.orderHistory(query.from, query.to, bounded.signal, this.sessions);
       if (query.supplier === "forum-auto") {
         const credentials = this.sessions.getForumAutoCredentials();
         if (!credentials) throw new SupplierAuthError("Forum-Auto API credentials are missing");
