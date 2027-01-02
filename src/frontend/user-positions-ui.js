@@ -136,6 +136,7 @@ export function setupUserPositions(messageFor, { onPositionsChanged } = {}) {
   const allowedStatusAll = form.querySelector("#user-position-allowed-statuses-all");
   const allowedStatusNone = form.querySelector("#user-position-allowed-statuses-none");
 
+  const orderRestrictionsCard = form.querySelector("#user-position-order-restrictions-card");
   const orderCanEditOrders = form.elements.namedItem("orderCanEditOrders");
   const orderCanCreatePayments = form.elements.namedItem("orderCanCreatePayments");
   const orderCanEditHeader = form.elements.namedItem("orderCanEditHeader");
@@ -242,6 +243,7 @@ export function setupUserPositions(messageFor, { onPositionsChanged } = {}) {
 
   function syncDraftFieldControls() {
     const enabled = Boolean(canAddOrderDrafts?.checked);
+    if (draftFieldsBox) draftFieldsBox.hidden = !enabled;
     draftFieldsBox?.classList.toggle("is-disabled", !enabled);
     for (const input of [draftFieldPrice, draftFieldQuantity, draftFieldTotal, draftFieldNoWriteOff, draftFieldNoAccounting, draftFieldPerformer]) {
       if (input) input.disabled = !enabled || saving;
@@ -518,6 +520,9 @@ export function setupUserPositions(messageFor, { onPositionsChanged } = {}) {
 
   function getRepairsPresetId() {
     const r = readOrderRestrictionsForm();
+    if (!r.canEditOrders && !canAddOrderDrafts?.checked) {
+      return "mechanic_view";
+    }
     if (!r.canEditOrders && canAddOrderDrafts?.checked) {
       return "mechanic_drafts";
     }
@@ -550,6 +555,7 @@ export function setupUserPositions(messageFor, { onPositionsChanged } = {}) {
 
   function syncOrderRestrictionsControls() {
     const directOrders = Boolean(orderCanEditOrders?.checked);
+    if (orderRestrictionsCard) orderRestrictionsCard.hidden = !directOrders;
     orderOpsBox?.classList.toggle("is-disabled", !directOrders);
     orderPricesBox?.classList.toggle("is-disabled", !directOrders);
     for (const input of [
@@ -593,7 +599,7 @@ export function setupUserPositions(messageFor, { onPositionsChanged } = {}) {
       btn.setAttribute("aria-pressed", String(btn.dataset.repairsPreset === presetId));
     }
     if (repairsCustomBadge) {
-      repairsCustomBadge.hidden = presetId !== "custom" || (!directOrders && !canAddOrderDrafts?.checked);
+      repairsCustomBadge.hidden = presetId !== "custom";
     }
   }
 
@@ -662,12 +668,13 @@ export function setupUserPositions(messageFor, { onPositionsChanged } = {}) {
       hiddenGoodsCols,
       selectedStatuses.size > 0,
     ].filter(Boolean).length;
-    repairsBadge.textContent = count > 0 ? `${count} настр.` : "Базовые";
+    repairsBadge.textContent = count > 0 ? `${count} настр.` : "Просмотр";
     repairsBadge.dataset.tone = count > 0 ? "neutral" : "muted";
   }
 
   function syncAllowedStatusControls() {
     const enabled = canChangeRepairStatus.checked;
+    if (allowedStatusBox) allowedStatusBox.hidden = !enabled;
     allowedStatusBox?.classList.toggle("is-disabled", !enabled);
     if (allowedStatusAll) allowedStatusAll.disabled = !enabled || saving;
     if (allowedStatusNone) allowedStatusNone.disabled = !enabled || saving;
@@ -1144,7 +1151,18 @@ export function setupUserPositions(messageFor, { onPositionsChanged } = {}) {
     button.addEventListener("click", () => {
       if (saving) return;
       const preset = button.dataset.repairsPreset;
-      if (preset === "mechanic_drafts") {
+      if (preset === "mechanic_view") {
+        showAllOpenRepairs.checked = false;
+        if (canViewArchive) canViewArchive.checked = false;
+        if (canViewCustomerHistory) canViewCustomerHistory.checked = false;
+        canChangeRepairStatus.checked = false;
+        canAddOrderDrafts.checked = false;
+        showStatus.checked = false;
+        showAssignee.checked = false;
+        syncAllowedStatusControls();
+        syncDraftFieldControls();
+        applyOrderRestrictionsForm({ ...defaultOrderRestrictions, canEditOrders: false });
+      } else if (preset === "mechanic_drafts") {
         canAddOrderDrafts.checked = true;
         syncDraftFieldControls();
         applyOrderRestrictionsForm({ ...defaultOrderRestrictions, canEditOrders: false });

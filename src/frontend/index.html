@@ -14,7 +14,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/styles.css?v=auth-device-gate-4" />
+    <link rel="stylesheet" href="/styles.css?v=auth-device-gate-5" />
     <link rel="stylesheet" href="/product-card.css?v=pcard-redesign-4" />
     <link rel="stylesheet" href="/order-notifications.css?v=positions-sections-1" />
     <link rel="stylesheet" href="/documents.css?v=dg-93" />
@@ -3406,7 +3406,11 @@
                 <span class="pos-custom-badge" id="user-position-repairs-custom" hidden>Индивидуально</span>
               </div>
 
-              <div class="pos-presets" role="group" aria-label="Быстрый режим заказ-нарядов">
+              <div class="pos-presets pos-presets--four" role="group" aria-label="Быстрый режим заказ-нарядов">
+                <button type="button" class="pos-preset" data-repairs-preset="mechanic_view" aria-pressed="false">
+                  <span class="pos-preset__title">Автомеханик (просмотр)</span>
+                  <span class="pos-preset__desc">Только просмотр своих заказ-нарядов без редактирования и черновиков</span>
+                </button>
                 <button type="button" class="pos-preset" data-repairs-preset="mechanic_drafts" aria-pressed="false">
                   <span class="pos-preset__title">Механик (черновики)</span>
                   <span class="pos-preset__desc">Только черновики товаров и работ без прямой записи в 1С</span>
@@ -4007,7 +4011,7 @@ OEM-артикул: 09117557 | Chevrolet</pre></div>
       </div>
     </aside>
 
-    <script type="module" src="/auth-ui.js?v=tasks-5"></script>
+    <script type="module" src="/auth-ui.js?v=tasks-6"></script>
     <dialog class="personnel-dialog salary-receipt-dialog employee-worksheet-dialog" id="employee-worksheet-dialog" aria-labelledby="employee-worksheet-title">
       <header class="personnel-dialog__header">
         <div class="personnel-dialog__heading">

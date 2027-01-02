@@ -110,6 +110,10 @@ test("user settings edit accounts, preserve passwords, and hide navigation for a
     await positions.getByRole("textbox", { name: "Название" }).fill("Механик");
     await positions.locator('#user-position-permissions input[value="repairs"]').check();
     await positions.getByRole("tab", { name: /Заказ-наряды/ }).click();
+    assert.equal(await positions.locator('[data-repairs-preset="mechanic_view"]').getAttribute("aria-pressed"), "true", "Default repairs preset is mechanic_view");
+    assert.equal(await positions.locator("#user-position-order-restrictions-card").isVisible(), false, "Manager 1C order restrictions must be hidden in mechanic_view");
+    assert.equal(await positions.locator("#user-position-allowed-statuses-box").isVisible(), false, "Allowed statuses box hidden when status change disabled");
+    assert.equal(await positions.locator("#user-position-draft-fields-box").isVisible(), false, "Draft fields box hidden when drafts disabled");
     assert.equal(await positions.locator('input[name="canViewCustomerHistory"]').isChecked(), false, "Customer history must be unchecked by default");
     await positions.getByRole("checkbox", { name: "Скрывать артикул" }).check();
     await positions.getByRole("checkbox", { name: "Скрывать бренд" }).check();
@@ -136,9 +140,11 @@ test("user settings edit accounts, preserve passwords, and hide navigation for a
     assert.equal(await showAssignee.isChecked(), true);
     assert.equal(await draftStatus.isChecked(), true);
     if (process.env.USER_SETTINGS_SCREENSHOT_DIR) {
+      await positions.locator(".user-positions-panels").evaluate((el) => { el.scrollTop = 0; });
       await page.setViewportSize({ width: 1440, height: 1000 });
       await page.screenshot({ path: join(process.env.USER_SETTINGS_SCREENSHOT_DIR, "positions-editor-desktop.png"), fullPage: true });
       await page.setViewportSize({ width: 390, height: 844 });
+      await positions.locator(".user-positions-panels").evaluate((el) => { el.scrollTop = 0; });
       await page.screenshot({ path: join(process.env.USER_SETTINGS_SCREENSHOT_DIR, "positions-editor-mobile.png"), fullPage: true });
     }
     await positions.getByRole("button", { name: "Закрыть должности" }).click();

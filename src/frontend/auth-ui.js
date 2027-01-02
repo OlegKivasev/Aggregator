@@ -1,5 +1,5 @@
 import { setupUserListOrder } from "./user-list-order.js";
-import { setupUserPositions } from "./user-positions-ui.js?v=positions-sections-13";
+import { setupUserPositions } from "./user-positions-ui.js?v=positions-sections-14";
 import { reportClientDeviceHintOnce, setupDeviceAccessUi } from "./device-access-ui.js?v=device-gate-2";
 import { getPricingAccess } from "./pricing-access.js";
 

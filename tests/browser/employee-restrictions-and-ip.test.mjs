@@ -340,6 +340,10 @@ test("store employee order restrictions, locked statuses, and workplace vs home 
     const posForm = posDialog.locator("#user-positions-form");
     await posForm.waitFor({ state: "visible" });
     await posForm.locator('input[name="name"]').fill("Сотрудник магазина");
+    await posForm.locator('#user-position-permissions input[value="markup"]').check();
+    await posForm.locator('#user-position-permissions input[value="repairs"]').check();
+    await posForm.locator('#user-position-permissions input[value="nomenclature"]').check();
+    await posForm.locator('[data-position-section="pricing"]').click();
     await posForm.locator('[data-pricing-preset="full_with_order"]').click();
     await posForm.locator('[data-position-section="repairs"]').click();
 

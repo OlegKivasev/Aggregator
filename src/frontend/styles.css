@@ -9939,6 +9939,10 @@ body.pricing-no-garage #garage-sidebar {
   gap: 8px;
 }
 
+.pos-presets--four {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
 .pos-preset {
   display: flex;
   flex-direction: column;
@@ -10311,7 +10315,8 @@ body.pricing-no-garage #garage-sidebar {
     padding: 14px 16px 18px;
   }
 
-  .pos-presets {
+  .pos-presets,
+  .pos-presets--four {
     grid-template-columns: minmax(0, 1fr);
   }
 
