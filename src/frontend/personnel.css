@@ -1676,7 +1676,32 @@
 
 .emp-toolbar {
   padding: 8px 12px;
+  background: var(--dg-canvas, #ffffff);
   border-bottom: 1px solid var(--dg-border, #d8dfe6);
+}
+
+.emp-toolbar .dg-toolbar__left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.emp-receipt-btn svg {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
+}
+
+.emp-manual-receipt-dialog {
+  max-width: 480px;
+  width: min(480px, calc(100vw - 24px));
+}
+
+.emp-manual-receipt-amount-input {
+  font-size: 16px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
 .emp-feedback {
@@ -2771,12 +2796,23 @@
   color: #475569;
 }
 
-@media (max-width: 760px) {
+@media (max-width: 880px) {
   .company-mobile-header {
     padding: 12px 12px 10px;
   }
   .emp-toolbar {
     padding: 8px 10px;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .emp-toolbar .dg-toolbar__left,
+  .emp-toolbar .dg-toolbar__right {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+  .emp-toolbar .emp-receipt-btn,
+  .emp-toolbar .salary-worksheet-btn {
+    min-height: 40px;
   }
   .emp-scroll {
     overflow-x: auto;
@@ -2784,5 +2820,27 @@
   }
   .emp-table {
     min-width: 560px;
+  }
+  .emp-table.emp-table--restricted {
+    min-width: 0 !important;
+    width: 100% !important;
+    table-layout: fixed;
+  }
+  .emp-table.emp-table--restricted col:first-child {
+    width: 58% !important;
+  }
+  .emp-table.emp-table--restricted col:last-child {
+    width: 42% !important;
+  }
+  .emp-table.emp-table--restricted .emp-cell-position {
+    white-space: normal;
+    word-break: break-word;
+  }
+  .emp-manual-receipt-dialog .dg-input {
+    font-size: 16px;
+    min-height: 40px;
+  }
+  .emp-manual-receipt-dialog .salary-payout-footer .dg-btn {
+    min-height: 40px;
   }
 }

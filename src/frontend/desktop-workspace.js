@@ -308,9 +308,14 @@ const FUNCTION_META = {
     key: "employees",
     title: "Сотрудники",
     tabButtonId: "employees-function-tab",
-    permissionTabButtonId: "personnel-function-tab",
     sectionId: "employees-function",
     icon: "customers",
+    bypassTabVisibility: true,
+    isAllowed: () => {
+      const user = window.aggregatorAuthState?.user;
+      if (!user) return false;
+      return Boolean(user.isAdmin || user.permissions?.includes("personnel") || user.employeesSettings?.canView === true);
+    },
   },
   "daily-reports": {
     key: "daily-reports",

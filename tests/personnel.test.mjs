@@ -16,6 +16,7 @@ import {
 } from "../src/backend/personnel/personnel-contract.ts";
 import {
   amountToWordsRu,
+  buildManualPayoutReceipt,
   buildSalaryReceiptHtml,
   formatMonthLabelRu,
 } from "../src/frontend/salary-receipt-print.js";
@@ -1363,6 +1364,249 @@ test("personnel HTTP API enforces auth, v26 worker gating, deduplication and Ser
     const payoutRes = await payoutPending;
     assert.equal(payoutRes.status, 201);
     assert.deepEqual(await payoutRes.json(), payoutResult);
+  } finally {
+    await new Promise((done) => server.close(done));
+    if (prevDb === undefined) delete process.env.GARAGE_DB_PATH;
+    else process.env.GARAGE_DB_PATH = prevDb;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("manual payout receipt omits accrued/balance/RKO fields and escapes HTML cleanly", () => {
+  const receipt = buildManualPayoutReceipt({
+    employeeName: "Иванов <script>alert(1)</script>",
+    employeePosition: "Автомеханик",
+    organizationName: "ООО Автосервис",
+    amount: 12500,
+    periodMonth: "2026-12",
+    comment: "Аванс <b>наличными</b>",
+    issuerName: "Петрова Мария",
+    documentDate: "2026-12-28T14:30:00",
+  });
+  assert.equal(receipt.manualReceipt, true);
+  assert.equal(receipt.amount, 12500);
+  assert.equal(receipt.salaryAmount, 0);
+  assert.equal(receipt.availableAfter, 0);
+  assert.equal(receipt.overpaymentAfter, 0);
+  assert.equal(receipt.periodMonth, "2026-12-01");
+
+  const htmlSingle = buildSalaryReceiptHtml(receipt, { includeEmployeeCopy: false });
+  assert.match(htmlSingle, /Квитанция \(расписка\) о выдаче денежных средств/);
+  assert.match(htmlSingle, /Расписка о выдаче/);
+  assert.match(htmlSingle, /ВЫДАНО НА РУКИ/);
+  assert.match(htmlSingle, /12\s?500,00\s?₽/);
+  assert.match(htmlSingle, /Двенадцать тысяч пятьсот рублей 00 копеек/);
+  assert.match(htmlSingle, /Петрова Мария/);
+  assert.match(htmlSingle, /ООО Автосервис/);
+  assert.match(htmlSingle, /Декабрь 2026/);
+  assert.doesNotMatch(htmlSingle, /<script>/);
+  assert.doesNotMatch(htmlSingle, /<b>наличными<\/b>/);
+  assert.doesNotMatch(htmlSingle, /Начислено за период/);
+  assert.doesNotMatch(htmlSingle, /Остаток к выдаче/);
+  assert.doesNotMatch(htmlSingle, /Переплата/);
+  assert.doesNotMatch(htmlSingle, /Расход из кассы/);
+  assert.doesNotMatch(htmlSingle, /Касса:/);
+  assert.doesNotMatch(htmlSingle, /Экземпляр сотрудника/);
+
+  const htmlBoth = buildSalaryReceiptHtml(receipt, { includeEmployeeCopy: true });
+  assert.match(htmlBoth, /Экземпляр сотрудника/);
+  assert.match(htmlBoth, /Квитанция о выдаче/);
+  assert.doesNotMatch(htmlBoth, /Расчётный листок/);
+  assert.doesNotMatch(htmlBoth, /РКО/);
+});
+
+test("employeesSettings grants sanitized /api/personnel/employees without salary, dates, or /salary access", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "aggregator-employees-access-"));
+  const prevDb = process.env.GARAGE_DB_PATH;
+  process.env.GARAGE_DB_PATH = join(dir, "garage.sqlite");
+  const auth = new UserAuthService(process.env.GARAGE_DB_PATH, "Администратор", password);
+  const server = createAggregatorServer({
+    publicDir: resolve("src/frontend"),
+    auth,
+    application: { streamSearch: async () => {}, listSupplierSessions: () => [] },
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const { port } = server.address();
+  const url = (path) => `http://127.0.0.1:${port}${path}`;
+  const req = (path, init = {}) => fetch(url(path), init);
+
+  const login = async (fio, pass = password) => {
+    const res = await req("/api/auth/login", { method: "POST", ...json({ fio, password: pass }) });
+    assert.equal(res.status, 200);
+    return res.headers.get("set-cookie").split(";")[0];
+  };
+
+  try {
+    const adminCookie = await login("Администратор");
+    const token = (await (await req("/api/nomenclature/connection", {
+      method: "POST",
+      ...json({}, { Cookie: adminCookie }),
+    })).json()).token;
+    const workerHeaders = { Authorization: `Bearer ${token}` };
+
+    const claim = async (workerVersion = 57, waitSeconds = 0) => {
+      const res = await req(`${integration}/requests?stock=${workerVersion}&waitSeconds=${waitSeconds}`, { headers: workerHeaders });
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      return body.request ?? null;
+    };
+
+    const reply = (job, result) => req(`${integration}/stock-results`, {
+      method: "POST",
+      ...json({
+        requestId: job.id,
+        leaseId: job.leaseId,
+        status: "completed",
+        products: [],
+        hasMore: false,
+        lastSortValue: null,
+        personnel: result,
+      }, workerHeaders),
+    });
+
+    // Register worker version 57
+    assert.equal(await claim(57, 0), null);
+
+    // 1. Create position with ONLY employeesSettings (no "personnel" permission)
+    const posRes = await req("/api/users/positions", {
+      method: "POST",
+      ...json({
+        name: "Продавец (квитанции)",
+        permissions: ["sales"],
+        hideArticle: false,
+        hideBrand: false,
+        employeesSettings: {
+          canView: true,
+          canIssuePayoutReceipt: true,
+          canPrintWorkSheet: true,
+        },
+      }, { Cookie: adminCookie }),
+    });
+    assert.equal(posRes.status, 201);
+    const { position: sellerPos } = await posRes.json();
+    assert.deepEqual(sellerPos.employeesSettings, {
+      canView: true,
+      canIssuePayoutReceipt: true,
+      canPrintWorkSheet: true,
+    });
+
+    // 2. Create position WITHOUT employeesSettings (and without personnel)
+    const noAccessPosRes = await req("/api/users/positions", {
+      method: "POST",
+      ...json({
+        name: "Механик без сотрудников",
+        permissions: ["repairs"],
+        hideArticle: false,
+        hideBrand: false,
+        employeesSettings: {
+          canView: false,
+          canIssuePayoutReceipt: true, // normalized to false because canView is false
+          canPrintWorkSheet: true,
+        },
+      }, { Cookie: adminCookie }),
+    });
+    assert.equal(noAccessPosRes.status, 201);
+    const { position: noAccessPos } = await noAccessPosRes.json();
+    assert.deepEqual(noAccessPos.employeesSettings, {
+      canView: false,
+      canIssuePayoutReceipt: false,
+      canPrintWorkSheet: false,
+    });
+
+    // Create two users
+    assert.equal((await req("/api/users", {
+      method: "POST",
+      ...json({ fio: "Продавец Иван", password, permissions: [], positionId: sellerPos.id }, { Cookie: adminCookie }),
+    })).status, 201);
+    assert.equal((await req("/api/users", {
+      method: "POST",
+      ...json({ fio: "Механик Петр", password, permissions: [], positionId: noAccessPos.id }, { Cookie: adminCookie }),
+    })).status, 201);
+
+    const sellerCookie = await login("Продавец Иван");
+    const mechCookie = await login("Механик Петр");
+
+    // Verify /api/auth/session exposes employeesSettings on seller
+    const meRes = await req("/api/auth/session", { headers: { Cookie: sellerCookie } });
+    assert.equal(meRes.status, 200);
+    const meData = await meRes.json();
+    assert.deepEqual(meData.user.employeesSettings, {
+      canView: true,
+      canIssuePayoutReceipt: true,
+      canPrintWorkSheet: true,
+    });
+
+    // Seller CANNOT access salary, gross-profit, or payout endpoints (403 before 1C queue)
+    assert.equal((await req("/api/personnel/salary?from=2026-12-01&to=2026-12-31", { headers: { Cookie: sellerCookie } })).status, 403);
+    assert.equal((await req("/api/personnel/gross-profit?from=2026-12-01&to=2026-12-31", { headers: { Cookie: sellerCookie } })).status, 403);
+    assert.equal((await req(`/api/personnel/salary/employees/${randomUUID()}/payout`, {
+      method: "POST",
+      ...json({ cashDeskId: randomUUID(), amount: 5000, periodMonth: "2026-12-01", from: "2026-12-01", to: "2026-12-31" }, { Cookie: sellerCookie }),
+    })).status, 403);
+
+    // Mechanic without employeesSettings CANNOT access /api/personnel/employees (403 before 1C queue)
+    assert.equal((await req("/api/personnel/employees", { headers: { Cookie: mechCookie } })).status, 403);
+    assert.equal(await claim(57), null, "Denied requests must never enqueue 1C jobs");
+
+    // Seller CAN access /api/personnel/employees, and server MUST strip salary, salaryCurrency, hireDate, dismissDate, isMainResponsible
+    const grpId = randomUUID();
+    const emp1 = randomUUID();
+    const emp2 = randomUUID();
+    const rawEmployees = {
+      view: "employees",
+      items: [
+        {
+          id: grpId, parentId: "", isGroup: true, code: "001", name: "Автомеханики",
+          deletionMark: false, invalid: false, inArchive: false, isMainResponsible: false,
+          salary: null, salaryCurrency: "", position: "", hireDate: "", dismissDate: "", department: "", organization: "",
+        },
+        {
+          id: emp1, parentId: grpId, isGroup: false, code: "002", name: "Иванов Алексей",
+          deletionMark: false, invalid: false, inArchive: false, isMainResponsible: true,
+          salary: 55000, salaryCurrency: "руб.", position: "Автомеханик", hireDate: "2024-03-15", dismissDate: "",
+          department: "Сервис", organization: "ООО Автосервис",
+        },
+        {
+          id: emp2, parentId: "", isGroup: false, code: "003", name: "Стажёр Тест",
+          deletionMark: false, invalid: false, inArchive: false, isMainResponsible: false,
+          salary: 15000, salaryCurrency: "руб.", position: "", hireDate: "", dismissDate: "",
+          department: "", organization: "",
+        },
+      ],
+    };
+
+    const sellerEmpPending = req("/api/personnel/employees", { headers: { Cookie: sellerCookie } });
+    const job1 = await claim(57, 2);
+    assert.ok(job1);
+    assert.equal((await reply(job1, rawEmployees)).status, 200);
+    const sellerEmpRes = await sellerEmpPending;
+    assert.equal(sellerEmpRes.status, 200);
+    const sellerEmpBody = await sellerEmpRes.json();
+    assert.equal(sellerEmpBody.view, "employees");
+    const rec1 = sellerEmpBody.items.find((i) => i.id === emp1);
+    const rec2 = sellerEmpBody.items.find((i) => i.id === emp2);
+    assert.equal(rec1.salary, null);
+    assert.equal(rec1.salaryCurrency, "");
+    assert.equal(rec1.hireDate, "");
+    assert.equal(rec1.dismissDate, "");
+    assert.equal(rec1.isMainResponsible, false);
+    assert.equal(rec1.position, "Автомеханик");
+    assert.equal(rec1.organization, "ООО Автосервис");
+    assert.equal(rec2.salary, null);
+    assert.equal(rec2.position, "Не трудоустроен");
+
+    // Admin still gets full unsanitized data including salary & hireDate
+    const adminEmpPending = req("/api/personnel/employees", { headers: { Cookie: adminCookie } });
+    const job2 = await claim(57, 2);
+    assert.ok(job2);
+    assert.equal((await reply(job2, rawEmployees)).status, 200);
+    const adminEmpRes = await adminEmpPending;
+    assert.equal(adminEmpRes.status, 200);
+    const adminEmpBody = await adminEmpRes.json();
+    const adminRec1 = adminEmpBody.items.find((i) => i.id === emp1);
+    assert.equal(adminRec1.salary, 55000);
+    assert.equal(adminRec1.hireDate, "2024-03-15");
+    assert.equal(adminRec1.isMainResponsible, true);
   } finally {
     await new Promise((done) => server.close(done));
     if (prevDb === undefined) delete process.env.GARAGE_DB_PATH;

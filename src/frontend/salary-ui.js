@@ -8,7 +8,7 @@ import {
   buildReceiptFromPayout,
   formatMonthLabelRu,
   openSalaryReceiptPreview,
-} from "./salary-receipt-print.js?v=company-payout-7";
+} from "./salary-receipt-print.js?v=company-payout-8";
 import { openEmployeeWorkSheetPreview } from "./salary-work-sheet-print.js?v=worksheet-3";
 
 const MONTH_NAMES_FULL_RU = [

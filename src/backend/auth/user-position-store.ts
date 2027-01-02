@@ -232,6 +232,24 @@ export const DEFAULT_EMPLOYEE_DAILY_REPORTS_SETTINGS: DailyReportsPositionSettin
   canDeletionMark: false,
 };
 
+export interface EmployeesPositionSettings {
+  canView: boolean;
+  canIssuePayoutReceipt: boolean;
+  canPrintWorkSheet: boolean;
+}
+
+export const FULL_EMPLOYEES_SETTINGS: EmployeesPositionSettings = {
+  canView: true,
+  canIssuePayoutReceipt: true,
+  canPrintWorkSheet: true,
+};
+
+export const DEFAULT_EMPLOYEE_EMPLOYEES_SETTINGS: EmployeesPositionSettings = {
+  canView: false,
+  canIssuePayoutReceipt: false,
+  canPrintWorkSheet: false,
+};
+
 interface UserPosition extends RepairVisibility {
   id: string;
   name: string;
@@ -243,6 +261,7 @@ interface UserPosition extends RepairVisibility {
   pricingSettings?: PricingPositionSettings;
   moneySettings?: MoneyPositionSettings;
   dailyReportsSettings?: DailyReportsPositionSettings;
+  employeesSettings?: EmployeesPositionSettings;
 }
 
 export function parsePositionId(value: unknown): string {
@@ -480,6 +499,26 @@ export function storedDailyReportsSettings(value: unknown) {
   return typeof value === "string" ? { dailyReportsSettings: parseDailyReportsSettings(JSON.parse(value)) } : {};
 }
 
+function parseEmployeesSettings(value: unknown): EmployeesPositionSettings {
+  const { canView, canIssuePayoutReceipt, canPrintWorkSheet } = positionPayload(value);
+  if (
+    typeof canView !== "boolean"
+    || typeof canIssuePayoutReceipt !== "boolean"
+    || typeof canPrintWorkSheet !== "boolean"
+  ) {
+    throw new RequestBodyError(400, "Укажите корректные права для раздела «Сотрудники».");
+  }
+  return {
+    canView,
+    canIssuePayoutReceipt: canView && canIssuePayoutReceipt,
+    canPrintWorkSheet: canView && canPrintWorkSheet,
+  };
+}
+
+export function storedEmployeesSettings(value: unknown) {
+  return typeof value === "string" ? { employeesSettings: parseEmployeesSettings(JSON.parse(value)) } : {};
+}
+
 export class UserPositionStore {
   private readonly database: DatabaseSync;
 
@@ -514,6 +553,9 @@ export class UserPositionStore {
       }
       if (!columns.some((column) => column.name === "daily_reports_settings")) {
         database.exec("ALTER TABLE aggregator_user_positions ADD COLUMN daily_reports_settings TEXT");
+      }
+      if (!columns.some((column) => column.name === "employees_settings")) {
+        database.exec("ALTER TABLE aggregator_user_positions ADD COLUMN employees_settings TEXT");
       }
       const needsPermissionsMigration = !columns.some((column) => column.name === "permissions");
       if (needsPermissionsMigration) {
@@ -552,7 +594,7 @@ export class UserPositionStore {
   }
 
   list(): UserPosition[] {
-    return this.database.prepare("SELECT id, name, permissions, hide_article, hide_brand, all_open_repairs, can_change_repair_status, can_add_order_drafts, repair_settings, pricing_settings, money_settings, daily_reports_settings FROM aggregator_user_positions ORDER BY name_key").all()
+    return this.database.prepare("SELECT id, name, permissions, hide_article, hide_brand, all_open_repairs, can_change_repair_status, can_add_order_drafts, repair_settings, pricing_settings, money_settings, daily_reports_settings, employees_settings FROM aggregator_user_positions ORDER BY name_key").all()
       .map((row) => ({ id: row.id as string, name: row.name as string, hideArticle: row.hide_article === 1, hideBrand: row.hide_brand === 1,
         ...storedPositionPermissions(row.permissions),
         ...(row.all_open_repairs === 1 ? { showAllOpenRepairs: true } : {}),
@@ -561,7 +603,8 @@ export class UserPositionStore {
         ...storedRepairSettings(row.repair_settings),
         ...storedPricingSettings(row.pricing_settings),
         ...storedMoneySettings(row.money_settings),
-        ...storedDailyReportsSettings(row.daily_reports_settings) }));
+        ...storedDailyReportsSettings(row.daily_reports_settings),
+        ...storedEmployeesSettings(row.employees_settings) }));
   }
 
   requireExisting(id: string): void {
@@ -571,7 +614,7 @@ export class UserPositionStore {
   }
 
   save(value: unknown, create: boolean): UserPosition {
-    const { name: rawName, permissions: rawPermissions, hideArticle, hideBrand, showAllOpenRepairs, canChangeRepairStatus, canAddOrderDrafts, repairSettings, pricingSettings, moneySettings, dailyReportsSettings, id: rawId } = positionPayload(value);
+    const { name: rawName, permissions: rawPermissions, hideArticle, hideBrand, showAllOpenRepairs, canChangeRepairStatus, canAddOrderDrafts, repairSettings, pricingSettings, moneySettings, dailyReportsSettings, employeesSettings, id: rawId } = positionPayload(value);
     const name = typeof rawName === "string" && !/[\u0000-\u001f\u007f-\u009f]/.test(rawName)
       ? rawName.trim().replace(/\s+/g, " ") : "";
     if (!name || name.length > 100) throw new RequestBodyError(400, "Укажите название должности длиной до 100 символов.");
@@ -595,22 +638,24 @@ export class UserPositionStore {
     const pricing = pricingSettings === undefined ? null : JSON.stringify(parsePricingSettings(pricingSettings));
     const money = moneySettings === undefined ? null : JSON.stringify(parseMoneySettings(moneySettings));
     const dailyReports = dailyReportsSettings === undefined ? null : JSON.stringify(parseDailyReportsSettings(dailyReportsSettings));
+    const employees = employeesSettings === undefined ? null : JSON.stringify(parseEmployeesSettings(employeesSettings));
     const result = create
-      ? this.database.prepare(`INSERT INTO aggregator_user_positions (id, name, name_key, permissions, hide_article, hide_brand, all_open_repairs, can_change_repair_status, can_add_order_drafts, repair_settings, pricing_settings, money_settings, daily_reports_settings)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(name_key) DO NOTHING RETURNING permissions, all_open_repairs, can_change_repair_status, can_add_order_drafts, repair_settings, pricing_settings, money_settings, daily_reports_settings`)
-        .get(id, name, key, permissions, ...flags, Number(showAllOpenRepairs === true), Number(canChangeRepairStatus === true), Number(canAddOrderDrafts === true), settings, pricing, money, dailyReports)
+      ? this.database.prepare(`INSERT INTO aggregator_user_positions (id, name, name_key, permissions, hide_article, hide_brand, all_open_repairs, can_change_repair_status, can_add_order_drafts, repair_settings, pricing_settings, money_settings, daily_reports_settings, employees_settings)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(name_key) DO NOTHING RETURNING permissions, all_open_repairs, can_change_repair_status, can_add_order_drafts, repair_settings, pricing_settings, money_settings, daily_reports_settings, employees_settings`)
+        .get(id, name, key, permissions, ...flags, Number(showAllOpenRepairs === true), Number(canChangeRepairStatus === true), Number(canAddOrderDrafts === true), settings, pricing, money, dailyReports, employees)
       : this.database.prepare(`UPDATE aggregator_user_positions SET name=?, name_key=?, permissions=COALESCE(?, permissions), hide_article=?, hide_brand=?,
           all_open_repairs=COALESCE(?, all_open_repairs), can_change_repair_status=COALESCE(?, can_change_repair_status),
           can_add_order_drafts=COALESCE(?, can_add_order_drafts),
           repair_settings=COALESCE(?, repair_settings),
           pricing_settings=COALESCE(?, pricing_settings),
           money_settings=COALESCE(?, money_settings),
-          daily_reports_settings=COALESCE(?, daily_reports_settings)
+          daily_reports_settings=COALESCE(?, daily_reports_settings),
+          employees_settings=COALESCE(?, employees_settings)
           WHERE id=? AND NOT EXISTS (SELECT 1 FROM aggregator_user_positions WHERE name_key=? AND id<>?)
-          RETURNING permissions, all_open_repairs, can_change_repair_status, can_add_order_drafts, repair_settings, pricing_settings, money_settings, daily_reports_settings`)
+          RETURNING permissions, all_open_repairs, can_change_repair_status, can_add_order_drafts, repair_settings, pricing_settings, money_settings, daily_reports_settings, employees_settings`)
         .get(name, key, permissions, ...flags, showAllOpenRepairs === undefined ? null : Number(showAllOpenRepairs),
           canChangeRepairStatus === undefined ? null : Number(canChangeRepairStatus),
-          canAddOrderDrafts === undefined ? null : Number(canAddOrderDrafts), settings, pricing, money, dailyReports, id, key, id);
+          canAddOrderDrafts === undefined ? null : Number(canAddOrderDrafts), settings, pricing, money, dailyReports, employees, id, key, id);
     if (!result) {
       if (!create) this.requireExisting(id);
       throw new RequestBodyError(409, "Должность с таким названием уже есть.");
@@ -623,7 +668,8 @@ export class UserPositionStore {
       ...storedRepairSettings(result.repair_settings),
       ...storedPricingSettings(result.pricing_settings),
       ...storedMoneySettings(result.money_settings),
-      ...storedDailyReportsSettings(result.daily_reports_settings) };
+      ...storedDailyReportsSettings(result.daily_reports_settings),
+      ...storedEmployeesSettings(result.employees_settings) };
   }
 
   delete(value: unknown): void {

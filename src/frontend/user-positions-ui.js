@@ -67,6 +67,7 @@ export function setupUserPositions(messageFor, { onPositionsChanged } = {}) {
   const repairsBadge = form.querySelector("#user-position-badge-repairs");
   const moneyBadge = form.querySelector("#user-position-badge-money");
   const dailyReportsBadge = form.querySelector("#user-position-badge-daily-reports");
+  const employeesBadge = form.querySelector("#user-position-badge-employees");
   const repairsCustomBadge = form.querySelector("#user-position-repairs-custom");
   const repairsPresetButtons = [...form.querySelectorAll("[data-repairs-preset]")];
   const pricingCustomBadge = form.querySelector("#user-position-pricing-custom");
@@ -77,6 +78,7 @@ export function setupUserPositions(messageFor, { onPositionsChanged } = {}) {
   const name = form.elements.namedItem("name");
   const positionPermInputs = [...form.querySelectorAll('#user-position-permissions input[name="positionPerm"]')];
   const positionDailyReportsInput = form.querySelector('#user-position-permissions input[name="positionDailyReports"]');
+  const positionEmployeesInput = form.querySelector('#user-position-permissions input[name="positionEmployees"]');
   const pricingCanUseCart = form.elements.namedItem("pricingCanUseCart");
   const pricingCanOrder = form.elements.namedItem("pricingCanOrder");
   const pricingCanViewOrderHistory = form.elements.namedItem("pricingCanViewOrderHistory");
@@ -90,6 +92,10 @@ export function setupUserPositions(messageFor, { onPositionsChanged } = {}) {
   const dailyReportsCanUnpost = form.elements.namedItem("dailyReportsCanUnpost");
   const dailyReportsCanDeletionMark = form.elements.namedItem("dailyReportsCanDeletionMark");
   const dailyReportsSubToggles = [...form.querySelectorAll("[data-dr-sub-toggle]")];
+  const employeesCanView = form.elements.namedItem("employeesCanView");
+  const employeesCanIssuePayoutReceipt = form.elements.namedItem("employeesCanIssuePayoutReceipt");
+  const employeesCanPrintWorkSheet = form.elements.namedItem("employeesCanPrintWorkSheet");
+  const employeesSubToggles = [...form.querySelectorAll("[data-emp-sub-toggle]")];
 
   const hideArticle = form.elements.namedItem("hideArticle");
   const hideBrand = form.elements.namedItem("hideBrand");
@@ -391,6 +397,68 @@ export function setupUserPositions(messageFor, { onPositionsChanged } = {}) {
             ? "Запись"
             : (d.canUnpost || d.canDeletionMark)
               ? "Действия"
+              : "Просмотр";
+    }
+  }
+
+  function normalizeEmployeesSettings(raw) {
+    const canView = raw?.canView === true;
+    return {
+      canView,
+      canIssuePayoutReceipt: canView && raw?.canIssuePayoutReceipt === true,
+      canPrintWorkSheet: canView && raw?.canPrintWorkSheet === true,
+    };
+  }
+
+  function applyEmployeesForm(raw) {
+    const e = normalizeEmployeesSettings(raw);
+    if (employeesCanView) employeesCanView.checked = e.canView;
+    if (employeesCanIssuePayoutReceipt) employeesCanIssuePayoutReceipt.checked = e.canIssuePayoutReceipt;
+    if (employeesCanPrintWorkSheet) employeesCanPrintWorkSheet.checked = e.canPrintWorkSheet;
+    syncEmployeesControls();
+  }
+
+  function readEmployeesForm() {
+    const canView = Boolean(employeesCanView?.checked);
+    return {
+      canView,
+      canIssuePayoutReceipt: canView && Boolean(employeesCanIssuePayoutReceipt?.checked),
+      canPrintWorkSheet: canView && Boolean(employeesCanPrintWorkSheet?.checked),
+    };
+  }
+
+  function formatEmployeesSummary(raw) {
+    const e = normalizeEmployeesSettings(raw);
+    if (!e.canView) return "Скрыто";
+    const parts = [];
+    if (e.canIssuePayoutReceipt) parts.push("квитанция");
+    if (e.canPrintWorkSheet) parts.push("листок работ");
+    return parts.length ? `без окладов (${parts.join(", ")})` : "Только просмотр (без окладов)";
+  }
+
+  function syncEmployeesControls() {
+    const canView = Boolean(employeesCanView?.checked);
+    if (positionEmployeesInput && positionEmployeesInput.checked !== canView) {
+      positionEmployeesInput.checked = canView;
+    }
+    for (const input of [employeesCanIssuePayoutReceipt, employeesCanPrintWorkSheet]) {
+      if (!input) continue;
+      if (!canView) input.checked = false;
+      input.disabled = !canView || saving;
+    }
+    for (const row of employeesSubToggles) {
+      row.classList.toggle("is-disabled", !canView);
+    }
+    if (employeesBadge) {
+      const e = readEmployeesForm();
+      employeesBadge.textContent = !e.canView
+        ? "Скрыто"
+        : e.canIssuePayoutReceipt && e.canPrintWorkSheet
+          ? "Полный"
+          : e.canIssuePayoutReceipt
+            ? "Квитанция"
+            : e.canPrintWorkSheet
+              ? "Лист работ"
               : "Просмотр";
     }
   }
@@ -830,6 +898,9 @@ export function setupUserPositions(messageFor, { onPositionsChanged } = {}) {
     if (pos.dailyReportsSettings?.canView && !labels.includes("Ежедневные отчёты")) {
       labels.push("Ежедневные отчёты");
     }
+    if (pos.employeesSettings?.canView && !labels.includes("Сотрудники") && !perms.includes("personnel")) {
+      labels.push("Сотрудники");
+    }
     return labels.join(", ");
   }
 
@@ -841,6 +912,7 @@ export function setupUserPositions(messageFor, { onPositionsChanged } = {}) {
     if (selectedPerms.has("repairs")) visibleSections.add("repairs");
     if (selectedPerms.has("money")) visibleSections.add("money");
     if (dailyReportsCanView?.checked) visibleSections.add("dailyReports");
+    if (employeesCanView?.checked) visibleSections.add("employees");
     return visibleSections;
   }
 
@@ -910,6 +982,7 @@ export function setupUserPositions(messageFor, { onPositionsChanged } = {}) {
     applyPricingForm(item?.pricingSettings ?? DEFAULT_PRICING_SETTINGS);
     applyMoneyForm(item?.moneySettings);
     applyDailyReportsForm(item?.dailyReportsSettings);
+    applyEmployeesForm(item?.employeesSettings);
     hideArticle.checked = item?.hideArticle ?? false;
     hideBrand.checked = item?.hideBrand ?? false;
     showAllOpenRepairs.checked = item?.showAllOpenRepairs ?? false;
@@ -1003,6 +1076,7 @@ export function setupUserPositions(messageFor, { onPositionsChanged } = {}) {
       const showRepairsChip = permSet.has("repairs");
       const showMoneyChip = permSet.has("money");
       const showDailyReportsChip = Boolean(item.dailyReportsSettings?.canView);
+      const showEmployeesChip = Boolean(item.employeesSettings?.canView);
 
       const permsLine = document.createElement("span");
       permsLine.className = `user-positions-chip user-positions-chip--sections${posPerms.length ? "" : " is-empty"}`;
@@ -1061,7 +1135,14 @@ export function setupUserPositions(messageFor, { onPositionsChanged } = {}) {
         sections.append(drLine);
       }
 
-      if (!showPricingChip && !showRepairsChip && !showMoneyChip && !showDailyReportsChip && posPerms.length === 0) {
+      if (showEmployeesChip) {
+        const empLine = document.createElement("span");
+        empLine.className = "user-positions-chip user-positions-chip--repairs panel__meta";
+        empLine.textContent = `Сотрудники: ${formatEmployeesSummary(item.employeesSettings)}`;
+        sections.append(empLine);
+      }
+
+      if (!showPricingChip && !showRepairsChip && !showMoneyChip && !showDailyReportsChip && !showEmployeesChip && posPerms.length === 0) {
         permsLine.textContent = "Разделы не выбраны (нет доступа)";
       }
 
@@ -1133,6 +1214,7 @@ export function setupUserPositions(messageFor, { onPositionsChanged } = {}) {
         syncHeaderFieldsControls();
         syncOrderRestrictionsControls();
         syncDailyReportsControls();
+        syncEmployeesControls();
       }
     }
   }
@@ -1155,6 +1237,27 @@ export function setupUserPositions(messageFor, { onPositionsChanged } = {}) {
     syncDailyReportsControls();
     if (positionDailyReportsInput.checked) {
       activeSection = "dailyReports";
+    }
+    syncVisibleSections();
+  });
+
+  positionEmployeesInput?.addEventListener("change", () => {
+    if (employeesCanView) {
+      employeesCanView.checked = positionEmployeesInput.checked;
+    }
+    if (
+      positionEmployeesInput.checked
+      && employeesCanIssuePayoutReceipt
+      && employeesCanPrintWorkSheet
+      && !employeesCanIssuePayoutReceipt.checked
+      && !employeesCanPrintWorkSheet.checked
+    ) {
+      employeesCanIssuePayoutReceipt.checked = true;
+      employeesCanPrintWorkSheet.checked = true;
+    }
+    syncEmployeesControls();
+    if (positionEmployeesInput.checked) {
+      activeSection = "employees";
     }
     syncVisibleSections();
   });
@@ -1350,6 +1453,13 @@ export function setupUserPositions(messageFor, { onPositionsChanged } = {}) {
     });
   }
 
+  for (const input of [employeesCanView, employeesCanIssuePayoutReceipt, employeesCanPrintWorkSheet]) {
+    input?.addEventListener("change", () => {
+      syncEmployeesControls();
+      if (input === employeesCanView) syncVisibleSections();
+    });
+  }
+
   for (const { input } of goodsColumnInputs) {
     input?.addEventListener("change", () => {
       syncGoodsColumnsControls();
@@ -1445,6 +1555,7 @@ export function setupUserPositions(messageFor, { onPositionsChanged } = {}) {
       pricingSettings: readPricingForm(),
       moneySettings: readMoneyForm(),
       dailyReportsSettings: readDailyReportsForm(),
+      employeesSettings: readEmployeesForm(),
     });
   });
 

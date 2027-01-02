@@ -123,6 +123,60 @@ export function amountToWordsRu(amount) {
   return `${capitalized} ${rubWord} ${kopStr} ${kopWord}`;
 }
 
+export function buildManualPayoutReceipt({
+  employeeName = "",
+  employeePosition = "",
+  organizationName = "",
+  amount = 0,
+  periodMonth = "",
+  comment = "",
+  issuerName = "",
+  documentDate = "",
+} = {}) {
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  const defaultDate = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}:00`;
+  const normalizedMonth = /^\d{4}-\d{2}$/.test(periodMonth)
+    ? `${periodMonth}-01`
+    : (/^\d{4}-\d{2}-\d{2}$/.test(periodMonth) ? periodMonth : `${now.getFullYear()}-${pad(now.getMonth() + 1)}-01`);
+  const safeAmount = Number.isFinite(Number(amount)) && Number(amount) > 0
+    ? Math.round(Number(amount) * 100) / 100
+    : 0;
+  const cleanComment = String(comment ?? "").trim();
+
+  return {
+    manualReceipt: true,
+    documentNumber: "",
+    documentDate: documentDate || defaultDate,
+    organizationName: String(organizationName ?? "").trim(),
+    organizationInn: "",
+    cashDeskName: "",
+    employeeName: String(employeeName ?? "").trim(),
+    employeePosition: String(employeePosition ?? "").trim() || "Сотрудник",
+    payModel: "",
+    hourlyRate: 0,
+    monthlySalary: 0,
+    officialAmount: 0,
+    cashAccruedAmount: 0,
+    workedHours: 0,
+    workedDaysCount: 0,
+    periodFrom: "",
+    periodTo: "",
+    periodMonth: normalizedMonth,
+    worksTotal: 0,
+    salaryAmount: 0,
+    companyAmount: 0,
+    previousOverpayment: 0,
+    paidBefore: 0,
+    amount: safeAmount,
+    availableAfter: 0,
+    overpaymentAfter: 0,
+    issuerName: String(issuerName ?? "").trim(),
+    reason: "Выплата денежных средств",
+    comment: cleanComment || "Выплата заработной платы",
+  };
+}
+
 export function buildReceiptFromHistoryItem(item) {
   return {
     documentNumber: item?.documentNumber || "",
@@ -302,8 +356,9 @@ function renderReceiptRowsHtml(r) {
 
 export function buildSalaryReceiptHtml(receipt, { includeEmployeeCopy = false } = {}) {
   const r = receipt || {};
+  const isManual = Boolean(r.manualReceipt);
   const docNum = r.documentNumber ? `№ ${r.documentNumber}` : "б/н";
-  const orgTitle = r.organizationName || "Организация";
+  const orgTitle = r.organizationName || (isManual ? "" : "Организация");
   const innLine = r.organizationInn ? `ИНН ${r.organizationInn}` : "";
   const dateDisplay = formatDateTimeRu(r.documentDate);
   const periodDisplay = r.periodFrom && r.periodTo
@@ -318,15 +373,29 @@ export function buildSalaryReceiptHtml(receipt, { includeEmployeeCopy = false } 
   const commentStartsWithReason = Boolean(
     reasonClean && commentClean && commentClean.toLocaleLowerCase("ru-RU").startsWith(reasonClean.toLocaleLowerCase("ru-RU")),
   );
-  const basisText = commentClean && reasonClean && commentClean !== reasonClean && !commentStartsWithReason
-    ? `${reasonClean} · ${commentClean}`
-    : (commentClean || reasonClean || "Выплата заработной платы");
+  const basisText = isManual
+    ? (commentClean || "Выплата заработной платы")
+    : (commentClean && reasonClean && commentClean !== reasonClean && !commentStartsWithReason
+        ? `${reasonClean} · ${commentClean}`
+        : (commentClean || reasonClean || "Выплата заработной платы"));
+  const docTitleText = isManual
+    ? "Квитанция (расписка) о выдаче денежных средств"
+    : "Квитанция (расписка) о выдаче заработной платы";
+  const docTitleSub = isManual
+    ? (r.periodMonth ? `Месяц начисления: ${monthDisplay}` : "")
+    : `Расчётный период: ${periodDisplay} · Месяц начисления: ${monthDisplay}`;
+  const pageTitle = isManual
+    ? `Квитанция о выдаче денежных средств — ${r.employeeName || "Сотрудник"}`
+    : `Квитанция о выдаче заработной платы ${docNum}`;
+  const ackText = isManual
+    ? "Указанную денежную сумму получил(а) наличными полностью. Претензий по сумме выплаты не имею."
+    : `Указанную денежную сумму получил(а) наличными полностью. С расчётом ознакомлен(а), претензий по сумме выплаты за указанный период не имею${r.overpaymentAfter > 0 ? "; с зачётом суммы переплаты (аванса) в счёт следующего начисления согласен(на)" : ""}.`;
 
   return `<!DOCTYPE html>
 <html lang="ru">
 <head>
   <meta charset="UTF-8" />
-  <title>Квитанция о выдаче заработной платы ${escapeHtml(docNum)}</title>
+  <title>${escapeHtml(pageTitle)}</title>
   <style>
     @page {
       size: A4 portrait;
@@ -574,20 +643,20 @@ export function buildSalaryReceiptHtml(receipt, { includeEmployeeCopy = false } 
     <section class="copy copy--company">
       <div class="copy__top">
         <div>
-          <div class="org-name">${escapeHtml(orgTitle)}</div>
+          ${orgTitle ? `<div class="org-name">${escapeHtml(orgTitle)}</div>` : ""}
           ${innLine ? `<div class="org-meta">${escapeHtml(innLine)}</div>` : ""}
-          <div class="org-meta">Касса: ${escapeHtml(r.cashDeskName || "—")}</div>
+          ${(!isManual || r.cashDeskName) ? `<div class="org-meta">Касса: ${escapeHtml(r.cashDeskName || "—")}</div>` : ""}
         </div>
         <div class="doc-stamp">
           <div class="doc-stamp__badge">Экземпляр организации</div>
-          <div>Расход из кассы <strong>${escapeHtml(docNum)}</strong></div>
+          ${isManual ? `<div>Расписка о выдаче</div>` : `<div>Расход из кассы <strong>${escapeHtml(docNum)}</strong></div>`}
           <div>Дата выдачи: <strong>${escapeHtml(dateDisplay)}</strong></div>
         </div>
       </div>
 
       <div class="doc-title">
-        <h1>Квитанция (расписка) о выдаче заработной платы</h1>
-        <p class="doc-title__sub">Расчётный период: ${escapeHtml(periodDisplay)} · Месяц начисления: ${escapeHtml(monthDisplay)}</p>
+        <h1>${escapeHtml(docTitleText)}</h1>
+        ${docTitleSub ? `<p class="doc-title__sub">${escapeHtml(docTitleSub)}</p>` : ""}
       </div>
 
       <table class="meta-grid">
@@ -608,7 +677,7 @@ export function buildSalaryReceiptHtml(receipt, { includeEmployeeCopy = false } 
       <table class="calc-table">
         <thead>
           <tr>
-            <th>Показатель расчёта</th>
+            <th>${isManual ? "Выплата" : "Показатель расчёта"}</th>
             <th class="num">Сумма</th>
           </tr>
         </thead>
@@ -622,7 +691,7 @@ export function buildSalaryReceiptHtml(receipt, { includeEmployeeCopy = false } 
       </div>
 
       <p class="ack-text">
-        Указанную денежную сумму получил(а) наличными полностью. С расчётом ознакомлен(а), претензий по сумме выплаты за указанный период не имею${r.overpaymentAfter > 0 ? "; с зачётом суммы переплаты (аванса) в счёт следующего начисления согласен(на)" : ""}.
+        ${escapeHtml(ackText)}
       </p>
 
       <table class="sig-grid">
@@ -659,17 +728,21 @@ ${includeEmployeeCopy ? `
     <section class="copy copy--stub">
       <div class="copy__top">
         <div>
-          <div class="org-name">${escapeHtml(orgTitle)}</div>
-          <div class="org-meta">Касса: ${escapeHtml(r.cashDeskName || "—")} · ${escapeHtml(periodDisplay)}</div>
+          ${orgTitle ? `<div class="org-name">${escapeHtml(orgTitle)}</div>` : ""}
+          ${isManual
+            ? (r.periodMonth ? `<div class="org-meta">Месяц начисления: ${escapeHtml(monthDisplay)}</div>` : "")
+            : `<div class="org-meta">Касса: ${escapeHtml(r.cashDeskName || "—")} · ${escapeHtml(periodDisplay)}</div>`}
         </div>
         <div class="doc-stamp">
           <div class="doc-stamp__badge">Экземпляр сотрудника</div>
-          <div>РКО <strong>${escapeHtml(docNum)}</strong> от <strong>${escapeHtml(dateDisplay)}</strong></div>
+          ${isManual
+            ? `<div>Квитанция от <strong>${escapeHtml(dateDisplay)}</strong></div>`
+            : `<div>РКО <strong>${escapeHtml(docNum)}</strong> от <strong>${escapeHtml(dateDisplay)}</strong></div>`}
         </div>
       </div>
 
       <div class="doc-title">
-        <h1>Расчётный листок</h1>
+        <h1>${isManual ? "Квитанция о выдаче" : "Расчётный листок"}</h1>
       </div>
 
       <table class="meta-grid">
@@ -682,7 +755,7 @@ ${includeEmployeeCopy ? `
       <table class="calc-table">
         <thead>
           <tr>
-            <th>Показатель расчёта</th>
+            <th>${isManual ? "Выплата" : "Показатель расчёта"}</th>
             <th class="num">Сумма</th>
           </tr>
         </thead>
@@ -751,6 +824,7 @@ export function printSalaryReceiptIframe(receipt, options = {}) {
 
 export function openSalaryReceiptPreview(receipt) {
   const dialog = document.getElementById("salary-receipt-dialog");
+  const titleEl = document.getElementById("salary-receipt-title");
   const frame = document.getElementById("salary-receipt-preview-frame");
   const printBtn = document.getElementById("salary-receipt-print-btn");
   const closeBtn = document.getElementById("salary-receipt-close-btn");
@@ -761,9 +835,15 @@ export function openSalaryReceiptPreview(receipt) {
     return;
   }
 
+  const isManual = Boolean(receipt?.manualReceipt);
   const docNum = receipt?.documentNumber ? `№ ${receipt.documentNumber}` : "б/н";
+  if (titleEl) {
+    titleEl.textContent = isManual ? "Квитанция о выдаче денег" : "Квитанция о выдаче заработной платы";
+  }
   if (subtitle) {
-    subtitle.textContent = `Расход из кассы ${docNum} · ${receipt?.employeeName || ""} · ${formatRub(receipt?.amount || 0)}`;
+    subtitle.textContent = isManual
+      ? `${receipt?.employeeName || ""} · ${formatRub(receipt?.amount || 0)}`
+      : `Расход из кассы ${docNum} · ${receipt?.employeeName || ""} · ${formatRub(receipt?.amount || 0)}`;
   }
 
   const renderPreview = () => {

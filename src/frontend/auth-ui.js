@@ -1,5 +1,5 @@
 import { setupUserListOrder } from "./user-list-order.js";
-import { setupUserPositions } from "./user-positions-ui.js?v=positions-sections-16";
+import { setupUserPositions } from "./user-positions-ui.js?v=positions-sections-17";
 import { reportClientDeviceHintOnce, setupDeviceAccessUi } from "./device-access-ui.js?v=device-gate-2";
 import { getPricingAccess } from "./pricing-access.js";
 
@@ -353,7 +353,8 @@ const applyAccess = (user, options = {}) => {
   const canPersonnel = user?.isAdmin || user?.permissions?.includes("personnel");
   const canTasks = Boolean(user?.isAdmin || user?.permissions?.includes("tasks"));
   const canDailyReports = Boolean(user?.isAdmin || user?.dailyReportsSettings?.canView === true);
-  const singleForm = !user?.isAdmin && (user?.permissions?.length ?? 0) + (canDailyReports && !canPersonnel ? 1 : 0) === 1;
+  const canEmployees = Boolean(canPersonnel || user?.employeesSettings?.canView === true);
+  const singleForm = !user?.isAdmin && (user?.permissions?.length ?? 0) + (canDailyReports && !canPersonnel ? 1 : 0) + (canEmployees && !canPersonnel ? 1 : 0) === 1;
   const functionTabs = document.querySelector(".function-tabs");
   if (functionTabs) functionTabs.hidden = singleForm;
   document.querySelector(".function-layout")?.classList.toggle("function-layout--single", singleForm);
@@ -414,14 +415,20 @@ const applyAccess = (user, options = {}) => {
   if (vehiclePartsTab) vehiclePartsTab.hidden = !canVehicleParts;
   if (moneyTab) moneyTab.hidden = !canMoney;
   if (personnelTab) personnelTab.hidden = !canPersonnel;
-  if (employeesTab) employeesTab.hidden = true;
+  if (employeesTab) employeesTab.hidden = !(canEmployees && !canPersonnel);
   if (dailyReportsTab) dailyReportsTab.hidden = !(canDailyReports && !canPersonnel);
   if (salaryTab) salaryTab.hidden = true;
   if (tasksTab) tasksTab.hidden = !canTasks;
   const tasksTopbar = document.querySelector("#tasks-topbar-trigger");
   if (tasksTopbar && !canTasks) tasksTopbar.hidden = true;
+  document.querySelectorAll('[data-company-tab="employees"]').forEach((btn) => {
+    btn.hidden = !canEmployees;
+  });
   document.querySelectorAll('[data-company-tab="daily-reports"]').forEach((btn) => {
     btn.hidden = !canDailyReports;
+  });
+  document.querySelectorAll('[data-company-tab="salary"], [data-company-tab="personnel"]').forEach((btn) => {
+    btn.hidden = !canPersonnel;
   });
   if (markupSection) markupSection.hidden = !canMarkup;
   if (applicabilitySection) applicabilitySection.hidden = !canApplicability;
@@ -440,7 +447,7 @@ const applyAccess = (user, options = {}) => {
   if (vehiclePartsSection && !canVehicleParts) vehiclePartsSection.hidden = true;
   if (moneySection) moneySection.hidden = !canMoney;
   if (personnelSection) personnelSection.hidden = !canPersonnel;
-  if (employeesSection && !canPersonnel) employeesSection.hidden = true;
+  if (employeesSection && !canEmployees) employeesSection.hidden = true;
   if (dailyReportsSection && !canDailyReports) dailyReportsSection.hidden = true;
   if (salarySection && !canPersonnel) salarySection.hidden = true;
   if (tasksSection && !canTasks) tasksSection.hidden = true;

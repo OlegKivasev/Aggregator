@@ -1,19 +1,42 @@
 import {
   ICONS,
   attachPcListKeyboardNav,
+  createContextMenu,
   createDataGridTable,
   createListNavCluster,
   createMoreMenuButton,
   createToolbarSearch,
   formatShortDate,
   openColumnOrderDialog,
-  svgIcon,
   syncTableEmptyState,
-} from "./onec-ui-kit.js?v=dg-kit-29";
+} from "./onec-ui-kit.js?v=dg-kit-34";
+import {
+  buildManualPayoutReceipt,
+  openSalaryReceiptPreview,
+} from "./salary-receipt-print.js?v=company-payout-8";
 import { openEmployeeWorkSheetPreview } from "./salary-work-sheet-print.js?v=worksheet-3";
 
 const EMPLOYEES_ENDPOINT = "/api/personnel/employees";
 const EMPLOYEES_COLS_STORAGE_KEY = "autoservice.companyEmployees.columns.v1";
+
+export function getEmployeesAccess(user = window.aggregatorAuthState?.user) {
+  if (!user) {
+    return { canView: false, fullAccess: false, canIssuePayoutReceipt: false, canPrintWorkSheet: false };
+  }
+  if (user.isAdmin || user.permissions?.includes("personnel")) {
+    return { canView: true, fullAccess: true, canIssuePayoutReceipt: true, canPrintWorkSheet: true };
+  }
+  const s = user.employeesSettings;
+  if (s?.canView !== true) {
+    return { canView: false, fullAccess: false, canIssuePayoutReceipt: false, canPrintWorkSheet: false };
+  }
+  return {
+    canView: true,
+    fullAccess: false,
+    canIssuePayoutReceipt: s?.canIssuePayoutReceipt === true,
+    canPrintWorkSheet: s?.canPrintWorkSheet === true,
+  };
+}
 
 const DEFAULT_COLUMNS = [
   { key: "main", label: "Основной", width: 34, minWidth: 32, className: "emp-col-main-th" },
@@ -22,6 +45,11 @@ const DEFAULT_COLUMNS = [
   { key: "position", label: "Должность", width: 220, minWidth: 120, sortKey: "position" },
   { key: "hireDate", label: "Дата приема", width: 135, minWidth: 100, sortKey: "hireDate" },
   { key: "dismissDate", label: "Дата увольнения", width: 145, minWidth: 105, sortKey: "dismissDate" },
+];
+
+const RESTRICTED_COLUMNS = [
+  { key: "name", label: "Наименование", width: 340, minWidth: 160, sortKey: "name" },
+  { key: "position", label: "Должность", width: 240, minWidth: 130, sortKey: "position" },
 ];
 
 const moneyFormatter = new Intl.NumberFormat("ru-RU", {
@@ -156,6 +184,105 @@ export function bootstrapEmployees(section, { onSwitchCompanySection } = {}) {
   let loadController = null;
   let lastLoadAt = 0;
   let colPrefs = loadColumnPreferences();
+  let lastFullAccess = null;
+  let manualReceiptEmployee = null;
+
+  const ctxMenu = createContextMenu();
+  document.body.append(ctxMenu.el);
+
+  const manualReceiptDialog = document.getElementById("employee-manual-receipt-dialog");
+  const manualReceiptMeta = document.getElementById("employee-manual-receipt-meta");
+  const manualReceiptClose = document.getElementById("employee-manual-receipt-close");
+  const manualReceiptCancel = document.getElementById("employee-manual-receipt-cancel");
+  const manualReceiptForm = document.getElementById("employee-manual-receipt-form");
+  const manualReceiptFeedback = document.getElementById("employee-manual-receipt-feedback");
+  const manualReceiptAmountInput = document.getElementById("employee-manual-receipt-amount");
+  const manualReceiptMonthInput = document.getElementById("employee-manual-receipt-month");
+  const manualReceiptCommentInput = document.getElementById("employee-manual-receipt-comment");
+
+  function setManualReceiptFeedback(message = "") {
+    if (!manualReceiptFeedback) return;
+    manualReceiptFeedback.replaceChildren();
+    if (!message) {
+      manualReceiptFeedback.hidden = true;
+      delete manualReceiptFeedback.dataset.tone;
+      return;
+    }
+    manualReceiptFeedback.hidden = false;
+    manualReceiptFeedback.dataset.tone = "error";
+    manualReceiptFeedback.append(el("span", "", message));
+  }
+
+  function currentYearMonthValue() {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  }
+
+  function openManualReceiptDialog(emp) {
+    if (!emp || emp.isGroup || !manualReceiptDialog) return;
+    if (!getEmployeesAccess().canIssuePayoutReceipt) return;
+    manualReceiptEmployee = emp;
+    setManualReceiptFeedback("");
+    if (manualReceiptMeta) {
+      const pos = emp.position && emp.position !== "Не трудоустроен" ? ` · ${emp.position}` : "";
+      manualReceiptMeta.textContent = `${emp.name || "Сотрудник"}${pos}`;
+    }
+    if (manualReceiptAmountInput) manualReceiptAmountInput.value = "";
+    if (manualReceiptMonthInput) manualReceiptMonthInput.value = currentYearMonthValue();
+    if (manualReceiptCommentInput) manualReceiptCommentInput.value = "Выплата заработной платы";
+    if (!manualReceiptDialog.open) manualReceiptDialog.showModal();
+    manualReceiptAmountInput?.focus();
+  }
+
+  if (manualReceiptClose) {
+    manualReceiptClose.addEventListener("click", () => manualReceiptDialog?.close());
+  }
+  if (manualReceiptCancel) {
+    manualReceiptCancel.addEventListener("click", () => manualReceiptDialog?.close());
+  }
+  if (manualReceiptDialog) {
+    manualReceiptDialog.addEventListener("click", (event) => {
+      if (event.target === manualReceiptDialog) manualReceiptDialog.close();
+    });
+    manualReceiptDialog.addEventListener("close", () => {
+      manualReceiptEmployee = null;
+      setManualReceiptFeedback("");
+    });
+  }
+  if (manualReceiptForm) {
+    manualReceiptForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (!manualReceiptEmployee) return;
+      const rawAmount = Number(String(manualReceiptAmountInput?.value ?? "").replace(",", ".").trim());
+      if (!Number.isFinite(rawAmount) || rawAmount <= 0 || rawAmount > 10_000_000) {
+        setManualReceiptFeedback("Укажите сумму выдачи от 0,01 до 10 000 000 ₽.");
+        manualReceiptAmountInput?.focus();
+        return;
+      }
+      const monthVal = (manualReceiptMonthInput?.value || "").trim();
+      if (!/^\d{4}-\d{2}$/.test(monthVal)) {
+        setManualReceiptFeedback("Укажите месяц начисления.");
+        manualReceiptMonthInput?.focus();
+        return;
+      }
+      const comment = (manualReceiptCommentInput?.value || "").trim() || "Выплата заработной платы";
+      const authUser = window.aggregatorAuthState?.user;
+      const issuerName = authUser?.oneCUser?.name || authUser?.fio || "";
+      const emp = manualReceiptEmployee;
+      const positionText = emp.position && emp.position !== "Не трудоустроен" ? emp.position : "Сотрудник";
+      const receipt = buildManualPayoutReceipt({
+        employeeName: emp.name || "",
+        employeePosition: positionText,
+        organizationName: emp.organization || "",
+        amount: rawAmount,
+        periodMonth: monthVal,
+        comment,
+        issuerName,
+      });
+      manualReceiptDialog?.close();
+      openSalaryReceiptPreview(receipt);
+    });
+  }
 
   section.replaceChildren();
 
@@ -184,9 +311,29 @@ export function bootstrapEmployees(section, { onSwitchCompanySection } = {}) {
   mobileBrand.append(titleEl, mobileNav);
   mobileHeader.append(mobileBrand);
 
+  function syncCompanyMobileTabs() {
+    const user = window.aggregatorAuthState?.user;
+    const canPersonnel = Boolean(user?.isAdmin || user?.permissions?.includes("personnel"));
+    const canDaily = Boolean(user?.isAdmin || user?.dailyReportsSettings?.canView === true);
+    const canEmployees = getEmployeesAccess(user).canView;
+    let visibleCount = 0;
+    for (const btn of mobileNav.querySelectorAll("[data-company-tab]")) {
+      const target = btn.dataset.companyTab;
+      const allowed = target === "employees"
+        ? canEmployees
+        : target === "daily-reports"
+          ? canDaily
+          : canPersonnel;
+      btn.hidden = !allowed;
+      btn.setAttribute("aria-selected", String(target === "employees"));
+      if (allowed) visibleCount += 1;
+    }
+    mobileNav.hidden = visibleCount <= 1;
+  }
+
   const shell = el("div", "dg-shell emp-shell");
 
-  // Top 1C toolbar: optional selected-employee print button on the left, search + "Ещё ▾" on the right
+  // Top 1C toolbar: optional selected-employee action buttons on the left, search + "Ещё ▾" on the right
   const toolbar = el("div", "dg-toolbar emp-toolbar");
   const toolbarLeft = el("div", "dg-toolbar__left");
   const toolbarRight = el("div", "dg-toolbar__right");
@@ -197,6 +344,35 @@ export function bootstrapEmployees(section, { onSwitchCompanySection } = {}) {
     const item = hit?.item || allItems.find((i) => i.id === selectedId) || null;
     return item && !item.isGroup ? item : null;
   }
+
+  const receiptBtn = el("button", "dg-btn dg-btn--primary emp-receipt-btn");
+  receiptBtn.id = "employees-receipt-btn";
+  receiptBtn.type = "button";
+  receiptBtn.hidden = true;
+  receiptBtn.title = "Выписать квитанцию о выдаче денег выбранному сотруднику";
+  const receiptSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  receiptSvg.setAttribute("viewBox", "0 0 20 20");
+  receiptSvg.setAttribute("fill", "none");
+  receiptSvg.setAttribute("stroke", "currentColor");
+  receiptSvg.setAttribute("stroke-width", "1.7");
+  receiptSvg.setAttribute("aria-hidden", "true");
+  const rRect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+  rRect.setAttribute("x", "3");
+  rRect.setAttribute("y", "4.5");
+  rRect.setAttribute("width", "14");
+  rRect.setAttribute("height", "11");
+  rRect.setAttribute("rx", "1.8");
+  const rCircle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+  rCircle.setAttribute("cx", "10");
+  rCircle.setAttribute("cy", "10");
+  rCircle.setAttribute("r", "2.4");
+  receiptSvg.append(rRect, rCircle);
+  receiptBtn.append(receiptSvg, el("span", "", "Выписать квитанцию"));
+  receiptBtn.addEventListener("click", () => {
+    const emp = selectedEmployeeItem();
+    if (!emp) return;
+    openManualReceiptDialog(emp);
+  });
 
   const worksheetBtn = el("button", "dg-btn dg-btn--outline salary-worksheet-btn");
   worksheetBtn.id = "employees-worksheet-btn";
@@ -228,10 +404,13 @@ export function bootstrapEmployees(section, { onSwitchCompanySection } = {}) {
     if (!emp) return;
     openEmployeeWorkSheetPreview({ name: emp.name || "", position: emp.position || "" });
   });
-  toolbarLeft.append(worksheetBtn);
+  toolbarLeft.append(receiptBtn, worksheetBtn);
 
-  function syncWorksheetToolbarBtn() {
-    worksheetBtn.hidden = !selectedEmployeeItem();
+  function syncToolbarActionBtns() {
+    const emp = selectedEmployeeItem();
+    const access = getEmployeesAccess();
+    receiptBtn.hidden = !(emp && access.canIssuePayoutReceipt);
+    worksheetBtn.hidden = !(emp && access.canPrintWorkSheet);
   }
 
   const searchCtrl = createToolbarSearch({
@@ -253,25 +432,36 @@ export function bootstrapEmployees(section, { onSwitchCompanySection } = {}) {
     onRefresh: () => loadEmployees(),
     items: () => {
       const selEmp = selectedEmployeeItem();
+      const access = getEmployeesAccess();
       const out = [];
       if (selEmp) {
-        out.push(
-          {
+        if (access.canIssuePayoutReceipt) {
+          out.push({
+            label: `Выписать квитанцию (${selEmp.name})`,
+            onClick: () => openManualReceiptDialog(selEmp),
+          });
+        }
+        if (access.canPrintWorkSheet) {
+          out.push({
             label: `Листок работ (${selEmp.name})`,
             onClick: () => openEmployeeWorkSheetPreview({ name: selEmp.name || "", position: selEmp.position || "" }),
+          });
+        }
+        if (out.length) out.push({ divider: true });
+      }
+      if (access.fullAccess) {
+        out.push(
+          {
+            label: showInvalid ? "✓ Показывать недействительных" : "Показывать недействительных",
+            onClick: () => {
+              showInvalid = !showInvalid;
+              renderRows();
+            },
           },
           { divider: true },
         );
       }
       out.push(
-        {
-          label: showInvalid ? "✓ Показывать недействительных" : "Показывать недействительных",
-          onClick: () => {
-            showInvalid = !showInvalid;
-            renderRows();
-          },
-        },
-        { divider: true },
         {
           label: "Развернуть все группы",
           onClick: () => {
@@ -288,13 +478,17 @@ export function bootstrapEmployees(section, { onSwitchCompanySection } = {}) {
             renderRows();
           },
         },
-        { divider: true },
-        {
-          label: "Изменить форму",
-          icon: ICONS.columns,
-          onClick: () => openFormColumnsDialog(),
-        },
       );
+      if (access.fullAccess) {
+        out.push(
+          { divider: true },
+          {
+            label: "Изменить форму",
+            icon: ICONS.columns,
+            onClick: () => openFormColumnsDialog(),
+          },
+        );
+      }
       return out;
     },
   });
@@ -312,6 +506,10 @@ export function bootstrapEmployees(section, { onSwitchCompanySection } = {}) {
   let grid = null;
 
   function activeColumns() {
+    const access = getEmployeesAccess();
+    if (!access.fullAccess) {
+      return RESTRICTED_COLUMNS;
+    }
     const byKey = new Map(DEFAULT_COLUMNS.map((c) => [c.key, c]));
     return colPrefs.order
       .filter((key) => !colPrefs.hidden.has(key) && byKey.has(key))
@@ -325,8 +523,19 @@ export function bootstrapEmployees(section, { onSwitchCompanySection } = {}) {
   }
 
   function rebuildGrid() {
+    const access = getEmployeesAccess();
+    lastFullAccess = access.fullAccess;
+    if (!access.fullAccess) {
+      showInvalid = false;
+      if (sortField !== "name" && sortField !== "position") {
+        sortField = "name";
+        sortDirection = "asc";
+      }
+    }
     const cols = activeColumns();
-    grid = createDataGridTable("company-employees", cols, "emp-table", {
+    const tableClass = access.fullAccess ? "emp-table" : "emp-table emp-table--restricted";
+    const gridId = access.fullAccess ? "company-employees" : "company-employees-restricted";
+    grid = createDataGridTable(gridId, cols, tableClass, {
       sortKey: sortField,
       sortDirection,
       onSort: (field) => {
@@ -430,8 +639,9 @@ export function bootstrapEmployees(section, { onSwitchCompanySection } = {}) {
       const vb = b.salary ?? -1;
       if (va !== vb) return (va - vb) * dir;
     } else if (sortField === "position") {
-      const pa = a.isGroup ? "" : (a.hireDate ? a.position : "Не трудоустроен");
-      const pb = b.isGroup ? "" : (b.hireDate ? b.position : "Не трудоустроен");
+      const fullAccess = getEmployeesAccess().fullAccess;
+      const pa = a.isGroup ? "" : (fullAccess ? (a.hireDate ? a.position : "Не трудоустроен") : (a.position || ""));
+      const pb = b.isGroup ? "" : (fullAccess ? (b.hireDate ? b.position : "Не трудоустроен") : (b.position || ""));
       const cmp = pa.localeCompare(pb, "ru-RU");
       if (cmp !== 0) return cmp * dir;
     } else if (sortField === "hireDate") {
@@ -540,10 +750,12 @@ export function bootstrapEmployees(section, { onSwitchCompanySection } = {}) {
       selectedId = visibleRows[0].item.id;
     }
 
+    const fullAccess = getEmployeesAccess().fullAccess;
     const frag = document.createDocumentFragment();
     for (const row of visibleRows) {
       const { item, depth, hasChildren, isExpanded } = row;
       const tr = document.createElement("tr");
+      tr.classList.add("dg-row");
       tr.dataset.rowId = item.id;
       tr.dataset.isGroup = item.isGroup ? "1" : "0";
       if (item.isGroup) tr.classList.add("emp-row--group");
@@ -591,11 +803,19 @@ export function bootstrapEmployees(section, { onSwitchCompanySection } = {}) {
         } else if (col.key === "position") {
           td.className = "emp-cell-position";
           if (!item.isGroup) {
-            if (!item.hireDate) {
-              td.classList.add("emp-cell-unemployed");
-              td.textContent = "Не трудоустроен";
+            if (fullAccess) {
+              if (!item.hireDate) {
+                td.classList.add("emp-cell-unemployed");
+                td.textContent = "Не трудоустроен";
+              } else {
+                td.textContent = item.position || "";
+              }
             } else {
-              td.textContent = item.position || "";
+              const posText = item.position || "";
+              if (posText === "Не трудоустроен") {
+                td.classList.add("emp-cell-unemployed");
+              }
+              td.textContent = posText;
             }
           }
         } else if (col.key === "hireDate") {
@@ -628,12 +848,12 @@ export function bootstrapEmployees(section, { onSwitchCompanySection } = {}) {
     totalCountEl.textContent = searchQuery
       ? `Найдено: ${shownEmployees} из ${filteredCount}`
       : `Всего сотрудников: ${filteredCount}`;
-    syncWorksheetToolbarBtn();
+    syncToolbarActionBtns();
   }
 
   function selectRowById(id, { scroll = true } = {}) {
     selectedId = id;
-    syncWorksheetToolbarBtn();
+    syncToolbarActionBtns();
     if (!grid) return;
     for (const tr of grid.tbody.querySelectorAll("tr.is-selected")) {
       tr.classList.remove("is-selected");
@@ -686,15 +906,70 @@ export function bootstrapEmployees(section, { onSwitchCompanySection } = {}) {
     grid.tbody.addEventListener("dblclick", (event) => {
       const tr = event.target.closest("tr[data-row-id]");
       if (!tr) return;
+      const rowId = tr.dataset.rowId;
       if (tr.dataset.isGroup === "1") {
-        toggleGroup(tr.dataset.rowId);
+        toggleGroup(rowId);
+        return;
+      }
+      selectRowById(rowId, { scroll: false });
+      const emp = selectedEmployeeItem();
+      if (!emp) return;
+      const access = getEmployeesAccess();
+      if (access.canIssuePayoutReceipt) {
+        openManualReceiptDialog(emp);
+      } else if (access.canPrintWorkSheet) {
+        openEmployeeWorkSheetPreview({ name: emp.name || "", position: emp.position || "" });
+      }
+    });
+
+    grid.tbody.addEventListener("contextmenu", (event) => {
+      const tr = event.target.closest("tr[data-row-id]");
+      if (!tr) return;
+      event.preventDefault();
+      const rowId = tr.dataset.rowId;
+      selectRowById(rowId, { scroll: false });
+      const row = visibleRows.find((r) => r.item.id === rowId);
+      if (!row) return;
+      if (row.item.isGroup) {
+        ctxMenu.open(event, [
+          {
+            label: row.isExpanded ? "Свернуть группу" : "Развернуть группу",
+            onClick: () => toggleGroup(row.item.id),
+          },
+        ]);
+        return;
+      }
+      const access = getEmployeesAccess();
+      const items = [];
+      if (access.canIssuePayoutReceipt) {
+        items.push({
+          label: "Выписать квитанцию о выдаче",
+          onClick: () => openManualReceiptDialog(row.item),
+        });
+      }
+      if (access.canPrintWorkSheet) {
+        items.push({
+          label: "Листок работ",
+          onClick: () => openEmployeeWorkSheetPreview({ name: row.item.name || "", position: row.item.position || "" }),
+        });
+      }
+      if (items.length) {
+        ctxMenu.open(event, items);
       }
     });
   }
 
+  function isListKeyboardActive() {
+    if (!active || section.hidden) return false;
+    if (manualReceiptDialog?.open) return false;
+    if (document.getElementById("salary-receipt-dialog")?.open) return false;
+    if (document.getElementById("employee-worksheet-dialog")?.open) return false;
+    return true;
+  }
+
   // Keyboard navigation: arrows, Home/End, Enter/Right/Left on folders, Ctrl+F to focus search
   attachPcListKeyboardNav({
-    isActive: () => active && !section.hidden,
+    isActive: isListKeyboardActive,
     moveSelection: (dir) => {
       if (dir === "top") selectRowByIndex(0);
       else if (dir === "end") selectRowByIndex(visibleRows.length - 1);
@@ -703,8 +978,18 @@ export function bootstrapEmployees(section, { onSwitchCompanySection } = {}) {
     },
     openSelected: () => {
       const cur = visibleRows.find((r) => r.item.id === selectedId);
-      if (cur?.item.isGroup) {
+      if (!cur) return false;
+      if (cur.item.isGroup) {
         toggleGroup(cur.item.id);
+        return true;
+      }
+      const access = getEmployeesAccess();
+      if (access.canIssuePayoutReceipt) {
+        openManualReceiptDialog(cur.item);
+        return true;
+      }
+      if (access.canPrintWorkSheet) {
+        openEmployeeWorkSheetPreview({ name: cur.item.name || "", position: cur.item.position || "" });
         return true;
       }
       return false;
@@ -712,7 +997,7 @@ export function bootstrapEmployees(section, { onSwitchCompanySection } = {}) {
   });
 
   document.addEventListener("keydown", (event) => {
-    if (!active || section.hidden) return;
+    if (!isListKeyboardActive()) return;
     if ((event.ctrlKey || event.metaKey) && (event.key.toLowerCase() === "f" || event.code === "KeyF")) {
       event.preventDefault();
       searchCtrl.input.focus();
@@ -772,13 +1057,37 @@ export function bootstrapEmployees(section, { onSwitchCompanySection } = {}) {
     }
   }
 
+  function syncAccessUi() {
+    syncCompanyMobileTabs();
+    const fullAccess = getEmployeesAccess().fullAccess;
+    if (lastFullAccess !== fullAccess) {
+      rebuildGrid();
+      renderRows();
+    } else {
+      syncToolbarActionBtns();
+    }
+  }
+
   rebuildGrid();
+  document.addEventListener("aggregator-auth-ready", () => {
+    syncAccessUi();
+  });
+  document.addEventListener("aggregator-clear-user-session-cache", () => {
+    allItems = [];
+    visibleRows = [];
+    selectedId = null;
+    lastLoadAt = 0;
+    lastFullAccess = null;
+    if (grid) grid.tbody.replaceChildren();
+    syncToolbarActionBtns();
+  });
 
   return {
     setActive(name, options = {}) {
       const next = name === "employees";
       active = next;
       if (!active) return;
+      syncAccessUi();
       if (!options?.skipSectionRefresh && !loading && (allItems.length === 0 || Date.now() - lastLoadAt >= 250)) {
         loadEmployees();
       }

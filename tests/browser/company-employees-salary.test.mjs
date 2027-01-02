@@ -948,6 +948,7 @@ test("Company tab: Employees 1C tree & Mechanic Salary (60%/40%) with hover brea
       await page.screenshot({ path: join(process.env.COMPANY_SCREENSHOT_DIR, "employee-worksheet-preview.png") });
     }
     await page.locator("#employee-worksheet-double-sided").check();
+    await wsFrame.locator(".sheet-page").nth(1).waitFor({ state: "visible" });
     assert.equal(await wsFrame.locator(".sheet-page").count(), 2);
     await page.locator("#employee-worksheet-close-btn").click();
     await wsDialog.waitFor({ state: "hidden" });

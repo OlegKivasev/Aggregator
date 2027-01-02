@@ -20,20 +20,24 @@ import {
 } from "./totp.ts";
 import {
   DEFAULT_EMPLOYEE_DAILY_REPORTS_SETTINGS,
+  DEFAULT_EMPLOYEE_EMPLOYEES_SETTINGS,
   DEFAULT_EMPLOYEE_MONEY_SETTINGS,
   DEFAULT_EMPLOYEE_PRICING_SETTINGS,
   FULL_DAILY_REPORTS_SETTINGS,
+  FULL_EMPLOYEES_SETTINGS,
   FULL_MONEY_SETTINGS,
   FULL_PRICING_SETTINGS,
   parsePositionId,
   parsePositionPermissions,
   storedDailyReportsSettings,
+  storedEmployeesSettings,
   storedMoneySettings,
   storedPricingSettings,
   storedRepairSettings,
   userPermissions,
   UserPositionStore,
   type DailyReportsPositionSettings,
+  type EmployeesPositionSettings,
   type MoneyPositionSettings,
   type PricingPositionSettings,
   type RepairPositionSettings,
@@ -139,6 +143,7 @@ export interface AuthenticatedUser {
   pricingSettings?: PricingPositionSettings;
   moneySettings?: MoneyPositionSettings;
   dailyReportsSettings?: DailyReportsPositionSettings;
+  employeesSettings?: EmployeesPositionSettings;
   oneCUser?: { id: string; name: string };
   totpEnabled?: boolean;
   autoLogoutTime?: string | null;
@@ -180,6 +185,27 @@ export function resolveDailyReportsAccess(user: AuthenticatedUser | null | undef
     canCreateEdit: settings.canCreateEdit === true,
     canUnpost: settings.canUnpost === true,
     canDeletionMark: settings.canDeletionMark === true,
+  };
+}
+
+export interface ResolvedEmployeesAccess extends EmployeesPositionSettings {
+  fullAccess: boolean;
+}
+
+export function resolveEmployeesAccess(user: AuthenticatedUser | null | undefined): ResolvedEmployeesAccess {
+  if (!user) return { ...DEFAULT_EMPLOYEE_EMPLOYEES_SETTINGS, fullAccess: false };
+  if (user.isAdmin || user.permissions.includes("personnel")) {
+    return { ...FULL_EMPLOYEES_SETTINGS, fullAccess: true };
+  }
+  const settings = user.employeesSettings ?? DEFAULT_EMPLOYEE_EMPLOYEES_SETTINGS;
+  if (settings.canView !== true) {
+    return { ...DEFAULT_EMPLOYEE_EMPLOYEES_SETTINGS, fullAccess: false };
+  }
+  return {
+    canView: true,
+    fullAccess: false,
+    canIssuePayoutReceipt: settings.canIssuePayoutReceipt === true,
+    canPrintWorkSheet: settings.canPrintWorkSheet === true,
   };
 }
 
@@ -395,6 +421,7 @@ function userAccessFingerprint(user: AuthenticatedUser): string {
       user.pricingSettings ?? null,
       user.moneySettings ?? null,
       user.dailyReportsSettings ?? null,
+      user.employeesSettings ?? null,
       user.readOnly ?? false,
     ]))
     .digest("hex")
@@ -558,6 +585,7 @@ function storedUser(row: Record<string, unknown>): StoredUser {
       ...storedPricingSettings(row.pricing_settings),
       ...storedMoneySettings(row.money_settings),
       ...storedDailyReportsSettings(row.daily_reports_settings),
+      ...storedEmployeesSettings(row.employees_settings),
     } : {}),
     ...(oneCUser ? { oneCUser } : {}),
     totpEnabled,
@@ -809,7 +837,7 @@ export class UserAuthService {
       u.totp_secret, u.totp_secret_hash, u.totp_enabled, u.totp_pending_secret, u.totp_pending_expires_at, u.totp_pending_attempts,
       u.totp_last_step, u.totp_failed_attempts, u.totp_locked_until, u.totp_last_failed_at,
       u.auto_logout_time, u.last_auto_logout_at, u.auto_rmk_shift, u.ip_restrictions,
-      p.permissions AS position_permissions, p.hide_article, p.hide_brand, p.all_open_repairs, p.can_change_repair_status, p.can_add_order_drafts, p.repair_settings, p.pricing_settings, p.money_settings, p.daily_reports_settings
+      p.permissions AS position_permissions, p.hide_article, p.hide_brand, p.all_open_repairs, p.can_change_repair_status, p.can_add_order_drafts, p.repair_settings, p.pricing_settings, p.money_settings, p.daily_reports_settings, p.employees_settings
       FROM aggregator_users u LEFT JOIN aggregator_user_positions p ON p.id = u.position_id`;
     this.findByIdStatement = this.database.prepare(`${selectUser} WHERE u.id = ?`);
     this.findByFioStatement = this.database.prepare(`${selectUser} WHERE u.fio_key = ?`);

@@ -9,16 +9,16 @@ import { bootstrapRepairs } from "./repairs-ui.js?v=partial-import-20";
 import { bootstrapNomenclature } from "./nomenclature-ui.js?v=row-sel-2";
 import { bootstrapSupplierOrders } from "./supplier-orders-ui.js?v=partial-import-8";
 import { bootstrapPersonnel } from "./personnel-ui.js?v=company-1";
-import { bootstrapEmployees } from "./employees-ui.js?v=company-6";
-import { bootstrapDailyReports, getDailyReportsAccess } from "./daily-reports-ui.js?v=daily-reports-8";
+import { bootstrapEmployees, getEmployeesAccess } from "./employees-ui.js?v=company-7";
+import { bootstrapDailyReports, getDailyReportsAccess } from "./daily-reports-ui.js?v=daily-reports-9";
 import { bootstrapTasks } from "./tasks-ui.js?v=tasks-3";
-import { bootstrapSalary } from "./salary-ui.js?v=company-payout-12";
+import { bootstrapSalary } from "./salary-ui.js?v=company-payout-13";
 import { bootstrapMoney } from "./money-ui.js?v=money-4";
 import { bootstrapSales } from "./sales-certificates-ui.js?v=certs-2";
 import { bootstrapCustomers } from "./customers-ui.js?v=customers-12";
 import { bootstrapVehicleParts } from "./vehicle-parts-ui.js";
 import { bootstrapLabelPrinting } from "./label-printing-ui.js?v=label-print-12";
-import { bootstrapDesktopWorkspace } from "./desktop-workspace.js?v=dw-tasks-5";
+import { bootstrapDesktopWorkspace } from "./desktop-workspace.js?v=dw-employees-1";
 import { moveApplicabilityGroupRelative, moveApplicabilityTabIntoGroup, moveApplicabilityTabOutOfGroup, moveApplicabilityTabRelative, nextApplicabilityGroupNumber, normalizeApplicabilityGroupName, restoreApplicabilityGroups } from "./applicability-tab-groups.js";
 
 const markupFunction = document.querySelector("#markup-function");
@@ -334,9 +334,10 @@ let desktopWorkspace = null;
 
 const setActiveFunction = (name, options = {}) => {
   const user = window.aggregatorAuthState?.user;
-  const permissionFor = { markup: "markup", applicability: "applicability", repairs: "repairs", nomenclature: "nomenclature", purchasing: "purchasing", receipts: "purchasing", inventory: "admin", "label-printing": ["nomenclature", "purchasing"], brands: "admin", sales: "sales", rmk: "sales", batteries: "nomenclature", cart: "markup", history: "markup", customers: "customers", "vehicle-parts": ["customers", "repairs", "nomenclature"], money: "money", employees: "personnel", "daily-reports": "daily-reports", tasks: "tasks", salary: "personnel", personnel: "personnel" };
+  const permissionFor = { markup: "markup", applicability: "applicability", repairs: "repairs", nomenclature: "nomenclature", purchasing: "purchasing", receipts: "purchasing", inventory: "admin", "label-printing": ["nomenclature", "purchasing"], brands: "admin", sales: "sales", rmk: "sales", batteries: "nomenclature", cart: "markup", history: "markup", customers: "customers", "vehicle-parts": ["customers", "repairs", "nomenclature"], money: "money", employees: "employees", "daily-reports": "daily-reports", tasks: "tasks", salary: "personnel", personnel: "personnel" };
   const hasFnPerm = (key) => {
     if (key === "daily-reports") return getDailyReportsAccess(user).canView;
+    if (key === "employees") return getEmployeesAccess(user).canView;
     const req = permissionFor[key];
     if (!req) return false;
     return Array.isArray(req) ? req.some((p) => user.permissions.includes(p)) : user.permissions.includes(req);
@@ -365,7 +366,7 @@ const setActiveFunction = (name, options = {}) => {
     ["personnel", personnelFunction, personnelTab],
   ]) {
     section.hidden = name !== key;
-    const isActiveTab = name === key || (key === "personnel" && (name === "employees" || name === "salary" || (name === "daily-reports" && !personnelTab.hidden)));
+    const isActiveTab = name === key || (key === "personnel" && ((name === "employees" && !personnelTab.hidden) || name === "salary" || (name === "daily-reports" && !personnelTab.hidden)));
     button.classList.toggle("active", isActiveTab);
     button.setAttribute("aria-selected", String(isActiveTab));
   }

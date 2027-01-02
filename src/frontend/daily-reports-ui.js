@@ -372,10 +372,13 @@ export function bootstrapDailyReports(section, { onSwitchCompanySection } = {}) 
     const user = window.aggregatorAuthState?.user;
     const canPersonnel = Boolean(user?.isAdmin || user?.permissions?.includes("personnel"));
     const canDaily = getDailyReportsAccess(user).canView;
+    const canEmployees = Boolean(canPersonnel || user?.employeesSettings?.canView === true);
     for (const btn of mobileTabsNav.querySelectorAll("[data-company-tab]")) {
       const target = btn.dataset.companyTab;
       if (target === "daily-reports") {
         btn.hidden = !canDaily;
+      } else if (target === "employees") {
+        btn.hidden = !canEmployees;
       } else {
         btn.hidden = !canPersonnel;
       }

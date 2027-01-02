@@ -53,7 +53,7 @@ import type { OrderNotificationService } from "../notifications/order-notificati
 import { serveVkNotifications } from "./vk-notifications.ts";
 import { serveOrderNotifications } from "./order-notifications.ts";
 import { serveRosskoOrderSettings, type RosskoOrderSettingsApplication } from "./rossko-order-settings.ts";
-import { resolvePricingAccess, type AuthenticatedUser, type UserAuthService, type UserPermission } from "../auth/user-auth-service.ts";
+import { resolveEmployeesAccess, resolvePricingAccess, type AuthenticatedUser, type UserAuthService, type UserPermission } from "../auth/user-auth-service.ts";
 import { NomenclatureService } from "../nomenclature/nomenclature-service.ts";
 import { serveNomenclature } from "./nomenclature.ts";
 import { serveSupplierOrders } from "./supplier-orders.ts";
@@ -200,6 +200,7 @@ function requiredPermission(url: URL, method = "GET"): UserPermission | "admin" 
   if (pathname === "/api/nomenclature/label-templates" || pathname === "/api/nomenclature/label-print-goods" || pathname === "/api/nomenclature/label-barcodes") return null;
   if (pathname.startsWith("/api/nomenclature/")) return "nomenclature";
   if (pathname.startsWith("/api/purchasing/")) return "purchasing";
+  if (pathname === "/api/personnel/employees") return null;
   if (pathname.startsWith("/api/personnel/")) return "personnel";
   if (pathname.startsWith("/api/daily-reports/")) return null;
   if (pathname.startsWith("/api/money/")) return "money";
@@ -560,11 +561,16 @@ export function createAggregatorServer({
       return;
     }
     if (url.pathname.startsWith("/api/personnel/")) {
+      const isEmployeesEndpoint = url.pathname === "/api/personnel/employees";
       await servePersonnel(request, response, url, nomenclature,
         () => {
           if (!auth?.enabled) return true;
           const current = readCurrentUser?.();
-          return Boolean(current && (current.isAdmin || current.permissions.includes("personnel")));
+          if (!current) return false;
+          if (isEmployeesEndpoint) {
+            return resolveEmployeesAccess(current).canView;
+          }
+          return Boolean(current.isAdmin || current.permissions.includes("personnel"));
         },
         () => reportError({ operation: "personnel", category: "internal" }),
         auth?.enabled ? () => readCurrentUser?.() ?? authenticatedUser ?? null : undefined,

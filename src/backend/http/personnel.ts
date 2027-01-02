@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { AuthenticatedUser } from "../auth/user-auth-service.ts";
+import { resolveEmployeesAccess, type AuthenticatedUser } from "../auth/user-auth-service.ts";
 import { NomenclatureError } from "../nomenclature/contract.ts";
 import type { NomenclatureService } from "../nomenclature/nomenclature-service.ts";
 import {
@@ -82,6 +82,10 @@ export async function servePersonnel(
       read = parsePersonnelRequest(url.pathname, url.searchParams);
     }
 
+    if (!recheckAccess()) {
+      throw new NomenclatureError(403, "forbidden", "Нет доступа к разделу «Компания».");
+    }
+
     const officialMap = officialStore ? officialStore.getAll() : {};
     const officialEntries = Object.entries(officialMap)
       .sort(([a], [b]) => a.localeCompare(b))
@@ -103,7 +107,24 @@ export async function servePersonnel(
     if (!recheckAccess()) {
       throw new NomenclatureError(403, "forbidden", "Нет доступа к разделу «Компания».");
     }
-    const result = hasOfficial ? applyOfficialSalaryOverlay(rawResult, officialMap) : rawResult;
+    let result = hasOfficial ? applyOfficialSalaryOverlay(rawResult, officialMap) : rawResult;
+    if (result.view === "employees") {
+      const current = readCurrentUser?.() ?? null;
+      if (current && !resolveEmployeesAccess(current).fullAccess) {
+        result = {
+          view: "employees",
+          items: result.items.map((item) => ({
+            ...item,
+            isMainResponsible: false,
+            salary: null,
+            salaryCurrency: "",
+            position: item.isGroup ? "" : (item.hireDate ? item.position : "Не трудоустроен"),
+            hireDate: "",
+            dismissDate: "",
+          })),
+        };
+      }
+    }
     response.setHeader(
       "Server-Timing",
       `personnel;dur=${(performance.now() - started).toFixed(1)};desc="${read.view}"`,
