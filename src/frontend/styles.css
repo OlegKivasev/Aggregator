@@ -9761,6 +9761,10 @@ body.pricing-no-garage #garage-sidebar {
   flex: 1 1 auto;
 }
 
+.user-positions-workspace.is-no-tabs {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .user-positions-nav {
   display: flex;
   flex-direction: column;

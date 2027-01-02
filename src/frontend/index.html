@@ -14,7 +14,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/styles.css?v=auth-device-gate-3" />
+    <link rel="stylesheet" href="/styles.css?v=auth-device-gate-4" />
     <link rel="stylesheet" href="/product-card.css?v=pcard-redesign-4" />
     <link rel="stylesheet" href="/order-notifications.css?v=positions-sections-1" />
     <link rel="stylesheet" href="/documents.css?v=dg-93" />
@@ -3303,10 +3303,11 @@
               <label><input type="checkbox" name="positionPerm" value="money"><span>Деньги</span></label>
               <label><input type="checkbox" name="positionPerm" value="personnel"><span>Компания</span></label>
               <label><input type="checkbox" name="positionPerm" value="repairs"><span>Заказ-наряды</span></label>
+              <label><input type="checkbox" name="positionDailyReports" value="dailyReports"><span>Ежедневные отчёты</span></label>
             </div>
           </fieldset>
         </div>
-        <div class="user-positions-workspace">
+        <div class="user-positions-workspace" id="user-positions-workspace">
           <nav class="user-positions-nav" id="user-positions-nav" role="tablist" aria-label="Разделы должности">
             <button type="button" class="user-positions-nav__item" role="tab" id="user-position-tab-pricing" data-position-section="pricing" aria-controls="user-position-panel-pricing" aria-selected="true">
               <svg class="user-positions-nav__icon" aria-hidden="true" viewBox="0 0 20 20"><circle cx="9" cy="9" r="5.5" /><path d="m13.5 13.5 3.25 3.25M7 9h4M9 7v4" /></svg>
@@ -3328,14 +3329,12 @@
               <span class="user-positions-nav__label">Ежедневные отчёты</span>
               <span class="user-positions-nav__badge" id="user-position-badge-daily-reports">Скрыто</span>
             </button>
-            <p class="user-positions-nav__note" id="user-position-sections-note">Отметьте нужные разделы выше — все сотрудники с этой должностью автоматически получат к ним доступ.</p>
-            <button type="button" class="pos-link-btn user-positions-nav__toggle-all" id="user-position-show-all-sections" hidden>Показать все настройки</button>
+            <p class="user-positions-nav__note" id="user-position-sections-note">Показаны настройки только для отмеченных выше разделов.</p>
           </nav>
 
           <div class="user-positions-panels">
             <div class="user-positions-no-sections" id="user-position-no-sections" hidden>
-              <p>Для выбранных разделов дополнительные настройки не требуются.</p>
-              <button type="button" class="btn btn-light" id="user-position-no-sections-show-all">Показать все настройки</button>
+              <p id="user-position-no-sections-text">Отметьте нужные разделы выше, чтобы открыть доступ и настроить права должности.</p>
             </div>
             <section class="user-positions-panel" id="user-position-panel-pricing" role="tabpanel" aria-labelledby="user-position-tab-pricing" data-position-panel="pricing">
               <div class="pos-section-head">
@@ -4008,7 +4007,7 @@ OEM-артикул: 09117557 | Chevrolet</pre></div>
       </div>
     </aside>
 
-    <script type="module" src="/auth-ui.js?v=tasks-4"></script>
+    <script type="module" src="/auth-ui.js?v=tasks-5"></script>
     <dialog class="personnel-dialog salary-receipt-dialog employee-worksheet-dialog" id="employee-worksheet-dialog" aria-labelledby="employee-worksheet-title">
       <header class="personnel-dialog__header">
         <div class="personnel-dialog__heading">

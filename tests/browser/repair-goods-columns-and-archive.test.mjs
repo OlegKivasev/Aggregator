@@ -724,19 +724,20 @@ test("own-goods mechanic banner + overall total, read-only skips lock warning, a
 
     await posRow.getByRole("button", { name: "Изменить" }).click();
     assert.equal(await posDialog.locator("#user-position-tab-pricing").isVisible(), false, "Проценка tab must be hidden");
+    assert.equal(await posDialog.locator("#user-position-tab-money").isVisible(), false, "Деньги tab must be hidden");
+    assert.equal(await posDialog.locator("#user-position-tab-daily-reports").isVisible(), false, "Ежедневные отчёты tab must be hidden");
+    assert.equal(await posDialog.locator("#user-position-show-all-sections").count(), 0, "Show-all toggle must not exist");
     assert.equal(await posDialog.locator("#user-position-tab-repairs").isVisible(), true, "Заказ-наряды tab must be visible");
     assert.equal(await posDialog.locator("#user-position-tab-repairs").getAttribute("aria-selected"), "true");
     assert.equal(await posDialog.locator("#user-position-panel-repairs").isVisible(), true);
 
-    const toggleAllBtn = posDialog.locator("#user-position-show-all-sections");
-    assert.equal(await toggleAllBtn.isVisible(), true);
     if (process.env.SCREENSHOT_DIR) {
       await page.screenshot({ path: join(process.env.SCREENSHOT_DIR, "07-positions-filtered-tabs.png") });
     }
-    await toggleAllBtn.click();
-    assert.equal(await posDialog.locator("#user-position-tab-pricing").isVisible(), true, "show all sections reveals hidden tabs");
-    await toggleAllBtn.click();
-    assert.equal(await posDialog.locator("#user-position-tab-pricing").isVisible(), false);
+    await posDialog.locator('#user-position-permissions input[value="markup"]').check();
+    assert.equal(await posDialog.locator("#user-position-tab-pricing").isVisible(), true, "checking Проценка reveals its settings tab");
+    await posDialog.locator('#user-position-permissions input[value="markup"]').uncheck();
+    assert.equal(await posDialog.locator("#user-position-tab-pricing").isVisible(), false, "unchecking Проценка immediately hides its settings tab");
 
     assert.deepEqual(pageErrors, [], "no uncaught JS errors");
     await context.close();

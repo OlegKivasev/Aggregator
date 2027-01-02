@@ -55,12 +55,13 @@ export function setupUserPositions(messageFor, { onPositionsChanged } = {}) {
   const remove = form.querySelector("#user-positions-delete");
   const feedback = dialog.querySelector("#user-positions-feedback");
 
+  const workspace = form.querySelector("#user-positions-workspace");
+  const nav = form.querySelector("#user-positions-nav");
   const sectionTabs = [...form.querySelectorAll("[data-position-section]")];
   const sectionPanels = [...form.querySelectorAll("[data-position-panel]")];
   const sectionsNote = form.querySelector("#user-position-sections-note");
-  const showAllSectionsBtn = form.querySelector("#user-position-show-all-sections");
   const noSectionsBox = form.querySelector("#user-position-no-sections");
-  const noSectionsShowAllBtn = form.querySelector("#user-position-no-sections-show-all");
+  const noSectionsText = form.querySelector("#user-position-no-sections-text");
   const pricingBadge = form.querySelector("#user-position-badge-pricing");
   const repairsBadge = form.querySelector("#user-position-badge-repairs");
   const moneyBadge = form.querySelector("#user-position-badge-money");
@@ -73,7 +74,8 @@ export function setupUserPositions(messageFor, { onPositionsChanged } = {}) {
   const orderHint = form.querySelector("#user-position-order-hint");
 
   const name = form.elements.namedItem("name");
-  const positionPermInputs = [...form.querySelectorAll('#user-position-permissions input[type="checkbox"]')];
+  const positionPermInputs = [...form.querySelectorAll('#user-position-permissions input[name="positionPerm"]')];
+  const positionDailyReportsInput = form.querySelector('#user-position-permissions input[name="positionDailyReports"]');
   const pricingCanUseCart = form.elements.namedItem("pricingCanUseCart");
   const pricingCanOrder = form.elements.namedItem("pricingCanOrder");
   const pricingCanViewOrderHistory = form.elements.namedItem("pricingCanViewOrderHistory");
@@ -160,7 +162,6 @@ export function setupUserPositions(messageFor, { onPositionsChanged } = {}) {
   let editing;
   let saving = false;
   let activeSection = "pricing";
-  let showAllSections = false;
   let statuses = [];
   let selectedStatuses = new Set();
   let selectedAllowedStatusTargets = new Set();
@@ -345,6 +346,9 @@ export function setupUserPositions(messageFor, { onPositionsChanged } = {}) {
 
   function syncDailyReportsControls() {
     const canView = Boolean(dailyReportsCanView?.checked);
+    if (positionDailyReportsInput && positionDailyReportsInput.checked !== canView) {
+      positionDailyReportsInput.checked = canView;
+    }
     for (const input of [dailyReportsCanCreateEdit, dailyReportsCanUnpost, dailyReportsCanDeletionMark]) {
       if (!input) continue;
       if (!canView) input.checked = false;
@@ -746,13 +750,14 @@ export function setupUserPositions(messageFor, { onPositionsChanged } = {}) {
     return labels.join(", ");
   }
 
-  const defaultSectionsNote = "Отметьте нужные разделы выше — все сотрудники с этой должностью автоматически получат к ним доступ.";
+  const defaultSectionsNote = "Показаны настройки только для отмеченных выше разделов.";
 
   function getEnabledSettingsTabs(selectedPerms) {
-    const visibleSections = new Set(["dailyReports"]);
+    const visibleSections = new Set();
     if (selectedPerms.has("markup")) visibleSections.add("pricing");
     if (selectedPerms.has("repairs")) visibleSections.add("repairs");
     if (selectedPerms.has("money")) visibleSections.add("money");
+    if (dailyReportsCanView?.checked) visibleSections.add("dailyReports");
     return visibleSections;
   }
 
@@ -771,31 +776,22 @@ export function setupUserPositions(messageFor, { onPositionsChanged } = {}) {
 
   function syncVisibleSections() {
     const selectedPerms = new Set(readPositionPermissions());
-    const enabledTabs = getEnabledSettingsTabs(selectedPerms);
-    const hasHiddenSections = enabledTabs.size < sectionTabs.length;
-    const shown = showAllSections
-      ? new Set(sectionTabs.map((t) => t.dataset.positionSection))
-      : enabledTabs;
+    const shown = getEnabledSettingsTabs(selectedPerms);
 
     for (const tab of sectionTabs) {
       tab.hidden = !shown.has(tab.dataset.positionSection);
     }
 
-    if (showAllSectionsBtn) {
-      showAllSectionsBtn.hidden = !hasHiddenSections;
-      showAllSectionsBtn.textContent = showAllSections ? "Только выбранные разделы" : "Показать все настройки";
-    }
-    if (sectionsNote) {
-      if (!hasHiddenSections) {
-        sectionsNote.textContent = defaultSectionsNote;
-      } else if (!showAllSections) {
-        sectionsNote.textContent = "Показаны настройки для выбранных выше разделов. Отметьте раздел выше, чтобы открыть его для должности.";
-      } else {
-        sectionsNote.textContent = "Показаны все настройки. Сотрудникам откроются только разделы, отмеченные выше.";
-      }
-    }
+    if (nav) nav.hidden = shown.size === 0;
+    workspace?.classList.toggle("is-no-tabs", shown.size === 0);
+    if (sectionsNote) sectionsNote.textContent = defaultSectionsNote;
 
     if (shown.size === 0) {
+      if (noSectionsText) {
+        noSectionsText.textContent = selectedPerms.size === 0
+          ? "Отметьте нужные разделы выше, чтобы открыть доступ и настроить права должности."
+          : "Для выбранных разделов дополнительные настройки не требуются — доступ определяется отметками выше.";
+      }
       if (noSectionsBox) noSectionsBox.hidden = false;
       selectSection("");
     } else {
@@ -856,7 +852,6 @@ export function setupUserPositions(messageFor, { onPositionsChanged } = {}) {
     renderStatuses();
     renderAllowedStatusTargets();
     syncRepairsBadge();
-    showAllSections = false;
     activeSection = "pricing";
     syncVisibleSections();
     remove.hidden = !item;
@@ -1066,6 +1061,17 @@ export function setupUserPositions(messageFor, { onPositionsChanged } = {}) {
     });
   }
 
+  positionDailyReportsInput?.addEventListener("change", () => {
+    if (dailyReportsCanView) {
+      dailyReportsCanView.checked = positionDailyReportsInput.checked;
+    }
+    syncDailyReportsControls();
+    if (positionDailyReportsInput.checked) {
+      activeSection = "dailyReports";
+    }
+    syncVisibleSections();
+  });
+
   for (const tab of sectionTabs) {
     tab.addEventListener("click", () => selectSection(tab.dataset.positionSection));
     tab.addEventListener("keydown", (event) => {
@@ -1082,16 +1088,6 @@ export function setupUserPositions(messageFor, { onPositionsChanged } = {}) {
       selectSection(visibleTabs[next].dataset.positionSection, true);
     });
   }
-
-  showAllSectionsBtn?.addEventListener("click", () => {
-    showAllSections = !showAllSections;
-    syncVisibleSections();
-  });
-
-  noSectionsShowAllBtn?.addEventListener("click", () => {
-    showAllSections = true;
-    syncVisibleSections();
-  });
 
   for (const button of pricingPresetButtons) {
     button.addEventListener("click", () => {
@@ -1250,7 +1246,10 @@ export function setupUserPositions(messageFor, { onPositionsChanged } = {}) {
   }
 
   for (const input of [dailyReportsCanView, dailyReportsCanCreateEdit, dailyReportsCanUnpost, dailyReportsCanDeletionMark]) {
-    input?.addEventListener("change", syncDailyReportsControls);
+    input?.addEventListener("change", () => {
+      syncDailyReportsControls();
+      if (input === dailyReportsCanView) syncVisibleSections();
+    });
   }
 
   for (const { input } of goodsColumnInputs) {
