@@ -1,5 +1,5 @@
 import { setupUserListOrder } from "./user-list-order.js";
-import { setupUserPositions } from "./user-positions-ui.js?v=positions-sections-14";
+import { setupUserPositions } from "./user-positions-ui.js?v=positions-sections-15";
 import { reportClientDeviceHintOnce, setupDeviceAccessUi } from "./device-access-ui.js?v=device-gate-2";
 import { getPricingAccess } from "./pricing-access.js";
 
@@ -46,6 +46,7 @@ const SECTION_PERMISSIONS = [
   { value: "money", label: "Деньги" },
   { value: "personnel", label: "Компания" },
   { value: "repairs", label: "Заказ-наряды" },
+  { value: "tasks", label: "Задачи" },
 ];
 const userTotpDialog = document.querySelector("#user-totp-dialog");
 const userTotpSubtitle = document.querySelector("#user-totp-subtitle");
@@ -123,7 +124,7 @@ const deviceAccessUi = setupDeviceAccessUi(messageFor);
 void reportClientDeviceHintOnce();
 
 const accessLabel = (user) => user.isAdmin ? "Администратор" : user.permissions.map((permission) => ({
-  markup: "Проценка", applicability: "Применимость", repairs: "Заказ-наряды", nomenclature: "Номенклатура", purchasing: "Закупки", sales: "Продажи / РМК (Касса)", customers: "Покупатели", money: "Деньги", personnel: "Компания",
+  markup: "Проценка", applicability: "Применимость", repairs: "Заказ-наряды", nomenclature: "Номенклатура", purchasing: "Закупки", sales: "Продажи / РМК (Касса)", customers: "Покупатели", money: "Деньги", personnel: "Компания", tasks: "Задачи",
 }[permission] ?? permission)).join(", ") || "Нет доступа";
 
 const SHORT_MONTHS_RU = ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
@@ -193,6 +194,7 @@ const PERMISSION_LABELS = {
   customers: "Покупатели",
   money: "Деньги",
   personnel: "Компания",
+  tasks: "Задачи",
 };
 const DEFAULT_REMOTE_IP_PERMISSIONS = ["markup", "nomenclature"];
 let currentAdminRequestIp = "";
@@ -349,6 +351,7 @@ const applyAccess = (user, options = {}) => {
   const canCustomers = user?.isAdmin || user?.permissions?.includes("customers");
   const canMoney = user?.isAdmin || user?.permissions?.includes("money");
   const canPersonnel = user?.isAdmin || user?.permissions?.includes("personnel");
+  const canTasks = Boolean(user?.isAdmin || user?.permissions?.includes("tasks"));
   const canDailyReports = Boolean(user?.isAdmin || user?.dailyReportsSettings?.canView === true);
   const singleForm = !user?.isAdmin && (user?.permissions?.length ?? 0) + (canDailyReports && !canPersonnel ? 1 : 0) === 1;
   const functionTabs = document.querySelector(".function-tabs");
@@ -414,7 +417,9 @@ const applyAccess = (user, options = {}) => {
   if (employeesTab) employeesTab.hidden = true;
   if (dailyReportsTab) dailyReportsTab.hidden = !(canDailyReports && !canPersonnel);
   if (salaryTab) salaryTab.hidden = true;
-  if (tasksTab) tasksTab.hidden = !isAuthenticated;
+  if (tasksTab) tasksTab.hidden = !canTasks;
+  const tasksTopbar = document.querySelector("#tasks-topbar-trigger");
+  if (tasksTopbar && !canTasks) tasksTopbar.hidden = true;
   document.querySelectorAll('[data-company-tab="daily-reports"]').forEach((btn) => {
     btn.hidden = !canDailyReports;
   });
@@ -438,7 +443,7 @@ const applyAccess = (user, options = {}) => {
   if (employeesSection && !canPersonnel) employeesSection.hidden = true;
   if (dailyReportsSection && !canDailyReports) dailyReportsSection.hidden = true;
   if (salarySection && !canPersonnel) salarySection.hidden = true;
-  if (tasksSection && !isAuthenticated) tasksSection.hidden = true;
+  if (tasksSection && !canTasks) tasksSection.hidden = true;
   document.querySelectorAll("[data-admin-only]").forEach((element) => { element.hidden = !user?.isAdmin; });
   const pricingAccess = getPricingAccess(user);
   if (cartSection && !pricingAccess.canUseCart) cartSection.hidden = true;

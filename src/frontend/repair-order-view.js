@@ -4417,6 +4417,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       allowedStatusTargets = null,
       canOpenCustomers = false,
       canOpenCustomerHistory = false,
+      canViewBatterySerials = false,
       canEditPermanent = false,
       canEditDrafts = false,
       draftFields = null,
@@ -4455,34 +4456,43 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     view.headerDraft = null;
     view.canOpenCustomers = canOpenCustomers;
     view.canOpenCustomerHistory = Boolean(canOpenCustomerHistory || canOpenCustomers);
+    view.canViewBatterySerials = Boolean(canViewBatterySerials || canEditPermanent);
     view.searchQuery = { goods: "", work: "" };
     view.statusText = "";
     view.retryVisible = false;
     view.selectedBatteryProductId = "";
-    view.batteryBanner = createBatterySerialsBanner({
-      mode: "sale",
-      documentType,
-      documentId: card.documentId,
-      readOnly: !canEditPermanent,
-      allowSaveWithoutSerials: true,
-      showOnlySelected: true,
-      onSelectProduct: (pid) => {
-        view.selectedBatteryProductId = pid || "";
-        if (current === view && pid) {
-          const matchTr = details.querySelector(`tr[data-order-product-id="${CSS.escape(pid)}"]`);
-          matchTr?.scrollIntoView?.({ block: "nearest" });
-        }
-      },
-      onChange: () => {
-        view.editor?.notifyBatteryChanged?.();
-      },
-    });
-    if (data.batterySerials) {
+    view.batteryBanner = view.canViewBatterySerials
+      ? createBatterySerialsBanner({
+        mode: "sale",
+        documentType,
+        documentId: card.documentId,
+        readOnly: !canEditPermanent,
+        allowSaveWithoutSerials: true,
+        showOnlySelected: true,
+        onSelectProduct: (pid) => {
+          view.selectedBatteryProductId = pid || "";
+          if (current === view && pid) {
+            const matchTr = details.querySelector(`tr[data-order-product-id="${CSS.escape(pid)}"]`);
+            matchTr?.scrollIntoView?.({ block: "nearest" });
+          }
+        },
+        onChange: () => {
+          view.editor?.notifyBatteryChanged?.();
+        },
+      })
+      : null;
+    if (view.batteryBanner && data.batterySerials) {
       const initialIds = (data.goods ?? []).map((r) => r.productId).filter(Boolean);
       view.batteryBanner.applyContext(data.batterySerials, { resetDirty: true, checkedIds: initialIds });
     }
     const syncViewBatteryBanner = () => {
-      if (!view.batteryBanner) return;
+      if (!view.batteryBanner) {
+        if (current === view) {
+          batteryHost.replaceChildren();
+          batteryHost.hidden = true;
+        }
+        return;
+      }
       const effectiveGoods = view.editor?.getEffectiveGoodsForBatteries?.() ?? (view.data?.goods ?? []);
       void view.batteryBanner.syncItems(effectiveGoods, { fetchMissing: true });
       if (current === view) {
@@ -4727,6 +4737,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         canEditHeader: refresh.canEditHeader === true,
         canOpenCustomers: refresh.canOpenCustomers === true,
         canOpenCustomerHistory: refresh.canOpenCustomerHistory === true,
+        canViewBatterySerials: refresh.canViewBatterySerials === true,
         canEditPermanent: refresh.canEditPermanent === true,
         canEditDrafts: refresh.canEditDrafts === true,
         draftFields: refresh.draftFields ?? null,
@@ -4836,6 +4847,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         canEditHeader: payload.canEditHeader === true,
         canOpenCustomers: payload.canOpenCustomers === true,
         canOpenCustomerHistory: payload.canOpenCustomerHistory === true,
+        canViewBatterySerials: payload.canViewBatterySerials === true,
         canEditPermanent: payload.canEditPermanent === true,
         canEditDrafts: payload.canEditDrafts === true,
         draftFields: payload.draftFields ?? null,

@@ -206,7 +206,7 @@ function requiredPermission(url: URL, method = "GET"): UserPermission | "admin" 
   if (pathname === "/api/inventory/documents") return "admin";
   if (pathname.startsWith("/api/sales/")) return "sales";
   if (pathname.startsWith("/api/document-locks")) return null;
-  if (pathname === "/api/tasks" || pathname.startsWith("/api/tasks/")) return null;
+  if (pathname === "/api/tasks" || pathname.startsWith("/api/tasks/")) return "tasks";
   if (pathname === "/api/batteries" || pathname.startsWith("/api/batteries/")) return null;
   if (pathname === "/api/customers/vehicle-parts-init"
     || pathname === "/api/customers/vehicle-parts-sales"
@@ -631,8 +631,8 @@ export function createAggregatorServer({
           return current.isAdmin
             || current.permissions.includes("nomenclature")
             || current.permissions.includes("sales")
-            || current.permissions.includes("repairs")
-            || current.permissions.includes("purchasing");
+            || current.permissions.includes("purchasing")
+            || (current.permissions.includes("repairs") && current.repairSettings?.orderRestrictions?.canEditOrders === true);
         },
         () => reportError({ operation: "batteries", category: "internal" }));
       return;

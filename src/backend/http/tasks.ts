@@ -42,6 +42,10 @@ export async function serveTasks(
     serveJson(response, 401, { message: "Требуется авторизация." });
     return true;
   }
+  if (!user.isAdmin && !user.permissions.includes("tasks")) {
+    serveJson(response, 403, { message: "Нет доступа к разделу «Задачи»." });
+    return true;
+  }
 
   const method = (request.method ?? "GET").toUpperCase();
 

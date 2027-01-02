@@ -5,20 +5,20 @@ import { applicabilityFileMaxBytes, decodeApplicabilityFile, parseApplicabilityF
 import { createApplicabilityMakeMatcher } from "./applicability-make-aliases.js";
 import { setupTabCloseMenu } from "./tab-close-menu.js";
 import { setupSearchHistory } from "./search-history-ui.js";
-import { bootstrapRepairs } from "./repairs-ui.js?v=partial-import-18";
+import { bootstrapRepairs } from "./repairs-ui.js?v=partial-import-19";
 import { bootstrapNomenclature } from "./nomenclature-ui.js?v=row-sel-2";
 import { bootstrapSupplierOrders } from "./supplier-orders-ui.js?v=partial-import-8";
 import { bootstrapPersonnel } from "./personnel-ui.js?v=company-1";
 import { bootstrapEmployees } from "./employees-ui.js?v=company-6";
 import { bootstrapDailyReports, getDailyReportsAccess } from "./daily-reports-ui.js?v=daily-reports-8";
-import { bootstrapTasks } from "./tasks-ui.js?v=tasks-2";
+import { bootstrapTasks } from "./tasks-ui.js?v=tasks-3";
 import { bootstrapSalary } from "./salary-ui.js?v=company-payout-12";
 import { bootstrapMoney } from "./money-ui.js?v=money-4";
 import { bootstrapSales } from "./sales-certificates-ui.js?v=certs-2";
 import { bootstrapCustomers } from "./customers-ui.js?v=customers-12";
 import { bootstrapVehicleParts } from "./vehicle-parts-ui.js";
 import { bootstrapLabelPrinting } from "./label-printing-ui.js?v=label-print-12";
-import { bootstrapDesktopWorkspace } from "./desktop-workspace.js?v=dw-tasks-3";
+import { bootstrapDesktopWorkspace } from "./desktop-workspace.js?v=dw-tasks-4";
 import { moveApplicabilityGroupRelative, moveApplicabilityTabIntoGroup, moveApplicabilityTabOutOfGroup, moveApplicabilityTabRelative, nextApplicabilityGroupNumber, normalizeApplicabilityGroupName, restoreApplicabilityGroups } from "./applicability-tab-groups.js";
 
 const markupFunction = document.querySelector("#markup-function");
@@ -336,7 +336,6 @@ const setActiveFunction = (name, options = {}) => {
   const user = window.aggregatorAuthState?.user;
   const permissionFor = { markup: "markup", applicability: "applicability", repairs: "repairs", nomenclature: "nomenclature", purchasing: "purchasing", receipts: "purchasing", inventory: "admin", "label-printing": ["nomenclature", "purchasing"], brands: "admin", sales: "sales", rmk: "sales", batteries: "nomenclature", cart: "markup", history: "markup", customers: "customers", "vehicle-parts": ["customers", "repairs", "nomenclature"], money: "money", employees: "personnel", "daily-reports": "daily-reports", tasks: "tasks", salary: "personnel", personnel: "personnel" };
   const hasFnPerm = (key) => {
-    if (key === "tasks") return Boolean(user);
     if (key === "daily-reports") return getDailyReportsAccess(user).canView;
     const req = permissionFor[key];
     if (!req) return false;

@@ -2441,9 +2441,13 @@ export function bootstrapTasks(sectionEl, callbacks = {}) {
     }
   }
 
+  function canAccessTasks(user) {
+    return Boolean(user && (user.isAdmin || (Array.isArray(user.permissions) && user.permissions.includes("tasks"))));
+  }
+
   function connectSse() {
     disconnectSse();
-    if (!getCurrentUser() || typeof EventSource === "undefined") return;
+    if (!canAccessTasks(getCurrentUser()) || typeof EventSource === "undefined") return;
     const es = new EventSource("/api/tasks/stream");
     state.sse = es;
 
@@ -2483,9 +2487,17 @@ export function bootstrapTasks(sectionEl, callbacks = {}) {
   }
 
   async function initForUser(user) {
-    if (!user?.id) {
+    if (!user?.id || !canAccessTasks(user)) {
       disconnectSse();
       state.initializedForUserId = null;
+      state.items = [];
+      state.popoverItems = [];
+      state.dueQueue = [];
+      if (dueDialog.open) dueDialog.close();
+      if (editorDialog.open) editorDialog.close();
+      if (detailDialog.open) detailDialog.close();
+      if (notDoneDialog.open) notDoneDialog.close();
+      closePopover();
       if (topbarBtn) topbarBtn.hidden = true;
       return;
     }
@@ -2530,6 +2542,7 @@ export function bootstrapTasks(sectionEl, callbacks = {}) {
   });
 
   window.__aggregatorTasksBridge = {
+    canAccess: () => canAccessTasks(getCurrentUser()),
     getSummary: () => state.summary,
     openCreate: () => void openEditorDialog(null),
     openSection: () => openFunction("tasks"),

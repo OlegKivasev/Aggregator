@@ -202,13 +202,55 @@ test("HTTP /api/tasks/* enforces RBAC, snooze lock, required comment, and unifie
     assert.equal((await fetch(`${base}/api/tasks`)).status, 401);
 
     const adminCookie = await login("Администратор", adminPassword);
+    const empPosRes = await fetch(`${base}/api/users/positions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie, Origin: base },
+      body: JSON.stringify({ name: "Менеджер", permissions: ["repairs", "tasks"], hideArticle: false, hideBrand: false }),
+    });
+    assert.equal(empPosRes.status, 201);
+    const empPos = (await empPosRes.json()).position;
+
+    const mechPosRes = await fetch(`${base}/api/users/positions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie, Origin: base },
+      body: JSON.stringify({ name: "Автомеханик", permissions: ["repairs"], hideArticle: false, hideBrand: false }),
+    });
+    assert.equal(mechPosRes.status, 201);
+    const mechPos = (await mechPosRes.json()).position;
+
     const empRes = await fetch(`${base}/api/users`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: adminCookie, Origin: base },
-      body: JSON.stringify({ fio: "Механик Смирнов", password: employeePassword, permissions: ["repairs"] }),
+      body: JSON.stringify({ fio: "Механик Смирнов", password: employeePassword, positionId: empPos.id }),
     });
     const empUser = (await empRes.json()).user;
     const empCookie = await login("Механик Смирнов", employeePassword);
+
+    const noTasksRes = await fetch(`${base}/api/users`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie, Origin: base },
+      body: JSON.stringify({ fio: "Автомеханик Без Задач", password: employeePassword, positionId: mechPos.id }),
+    });
+    assert.equal(noTasksRes.status, 201);
+    const noTasksUser = (await noTasksRes.json()).user;
+    const noTasksCookie = await login("Автомеханик Без Задач", employeePassword);
+
+    // Auto-mechanic without "tasks" permission gets 403 on all /api/tasks/* AND /api/batteries/* endpoints
+    for (const p of ["/api/tasks", "/api/tasks/summary", "/api/tasks/due", "/api/tasks/stream"]) {
+      assert.equal((await fetch(`${base}${p}`, { headers: { Cookie: noTasksCookie } })).status, 403, `Expected 403 on ${p} for mechanic without tasks`);
+    }
+    assert.equal((await fetch(`${base}/api/batteries/document-context`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: noTasksCookie, Origin: base },
+      body: JSON.stringify({ documentType: "workOrder", documentId: "11111111-1111-4111-8111-111111111111", productIds: [] }),
+    })).status, 403, "Auto-mechanic without sales/nomenclature/canEditOrders must get 403 on /api/batteries/*");
+
+    // Assignees catalog must EXCLUDE auto-mechanics & positions without "tasks" permission
+    const assigneesBody = await (await fetch(`${base}/api/tasks/assignees`, { headers: { Cookie: adminCookie } })).json();
+    assert.equal(assigneesBody.users.some((u) => u.id === noTasksUser.id), false, "Mechanic without tasks must not be in assignees");
+    assert.equal(assigneesBody.positions.some((p) => p.id === mechPos.id), false, "Position without tasks must not be in assignees");
+    assert.equal(assigneesBody.users.some((u) => u.id === empUser.id), true);
+    assert.equal(assigneesBody.positions.some((p) => p.id === empPos.id), true);
 
     // Employee forbidden from assigning to others
     assert.equal((await fetch(`${base}/api/tasks`, {
@@ -301,13 +343,13 @@ test("HTTP /api/tasks/* enforces RBAC, snooze lock, required comment, and unifie
     const emp2Res = await fetch(`${base}/api/users`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: adminCookie, Origin: base },
-      body: JSON.stringify({ fio: "Второй Сотрудник", password: "emp2-password-123", permissions: ["repairs"] }),
+      body: JSON.stringify({ fio: "Второй Сотрудник", password: "emp2-password-123", positionId: empPos.id }),
     });
     assert.equal(emp2Res.status, 201);
     const emp3Res = await fetch(`${base}/api/users`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: adminCookie, Origin: base },
-      body: JSON.stringify({ fio: "Третий Сотрудник", password: "emp3-password-123", permissions: ["repairs"] }),
+      body: JSON.stringify({ fio: "Третий Сотрудник", password: "emp3-password-123", positionId: empPos.id }),
     });
     assert.equal(emp3Res.status, 201);
 

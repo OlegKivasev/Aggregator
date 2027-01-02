@@ -13,7 +13,7 @@ import {
   getDesktopRepairOrders,
   restoreDesktopRepairOrders,
   suspendActiveDesktopRepairOrder,
-} from "./repair-order-view.js?v=partial-import-18";
+} from "./repair-order-view.js?v=partial-import-19";
 import {
   activateDesktopReceipt,
   activateDesktopRelatedDoc,
@@ -3557,7 +3557,7 @@ export function bootstrapDesktopWorkspace({ activateFunction, getCurrentFunction
 
     // Live Unified Tasks & Reminders widget on Home page
     const tasksBridge = window.__aggregatorTasksBridge;
-    if (tasksBridge && window.aggregatorAuthState?.user) {
+    if (tasksBridge && tasksBridge.canAccess?.()) {
       const tSum = tasksBridge.getSummary();
       const tStrip = el("section", "dw-home-tasks");
       const tHead = el("div", "dw-home-tasks__head");

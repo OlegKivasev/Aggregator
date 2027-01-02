@@ -3,7 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { RequestBodyError } from "../http/request-body.ts";
 import { parseRepairStatuses } from "../repairs/repair-card.ts";
 
-export const userPermissions = ["markup", "applicability", "repairs", "nomenclature", "purchasing", "personnel", "sales", "customers", "money"] as const;
+export const userPermissions = ["markup", "applicability", "repairs", "nomenclature", "purchasing", "personnel", "sales", "customers", "money", "tasks"] as const;
 export type UserPermission = typeof userPermissions[number];
 
 export function parsePositionPermissions(value: unknown): UserPermission[] {

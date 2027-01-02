@@ -42,7 +42,19 @@ test("Unified Tasks + Reminders E2E: Single Tasks section with checklist, remind
     await fetch(`${base}/api/users`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: adminCookie, Origin: base },
-      body: JSON.stringify({ fio: "Козлов Дмитрий", password: employeePassword, permissions: ["repairs", "markup"] }),
+      body: JSON.stringify({ fio: "Козлов Дмитрий", password: employeePassword, permissions: ["repairs", "markup", "tasks"] }),
+    });
+    const mechPosRes = await fetch(`${base}/api/users/positions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie, Origin: base },
+      body: JSON.stringify({ name: "Автомеханик", permissions: ["repairs"], hideArticle: false, hideBrand: false }),
+    });
+    assert.equal(mechPosRes.status, 201);
+    const mechPosId = (await mechPosRes.json()).position.id;
+    await fetch(`${base}/api/users`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie, Origin: base },
+      body: JSON.stringify({ fio: "Автомеханик Иванов", password: employeePassword, positionId: mechPosId }),
     });
 
     browser = await chromium.launch({ headless: true });
@@ -220,12 +232,32 @@ test("Unified Tasks + Reminders E2E: Single Tasks section with checklist, remind
       await phonePage.screenshot({ path: join(screenshotDir, "05-phone-unified-390x844.png") });
     }
 
+    // --- 4. Auto-mechanic without "tasks" permission: 0 tasks UI, 0 Home widget, 0 /api/tasks* requests ---
+    const mechCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const mechPage = await mechCtx.newPage();
+    mechPage.on("pageerror", (err) => pageErrors.push(`mech: ${err.message}`));
+    const mechTaskReqs = [];
+    mechPage.on("request", (req) => {
+      if (new URL(req.url()).pathname.startsWith("/api/tasks")) mechTaskReqs.push(req.url());
+    });
+    await mechPage.goto(base, { waitUntil: "domcontentloaded" });
+    await mechPage.fill("#auth-fio", "Автомеханик Иванов");
+    await mechPage.fill("#auth-password", employeePassword);
+    await mechPage.click("#auth-login-button");
+    await mechPage.waitForFunction(() => window.aggregatorAuthState?.ready && window.aggregatorAuthState?.user?.fio === "Автомеханик Иванов");
+    await mechPage.waitForTimeout(300);
+    assert.equal(await mechPage.locator("#tasks-topbar-trigger").isVisible(), false, "Tasks topbar trigger must be hidden without tasks permission");
+    assert.equal(await mechPage.locator('#dw-sections-nav .dw-section-btn[data-dw-section-id="tasks"]').isVisible(), false, "Tasks sidebar section must be hidden without tasks permission");
+    assert.equal(await mechPage.locator(".dw-home-tasks").count(), 0, "Home tasks widget must not render without tasks permission");
+    assert.deepEqual(mechTaskReqs, [], `Mechanic without tasks must make 0 /api/tasks* requests, got: ${JSON.stringify(mechTaskReqs)}`);
+
     assert.deepEqual(pageErrors, [], `Unexpected JS errors: ${pageErrors.join("; ")}`);
 
     await adminCtx.close();
     await empCtx.close();
     await tabletCtx.close();
     await phoneCtx.close();
+    await mechCtx.close();
   } finally {
     if (browser) await browser.close();
     await new Promise((res) => server.close(res));

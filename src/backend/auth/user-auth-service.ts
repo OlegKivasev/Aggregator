@@ -2290,14 +2290,18 @@ export class UserAuthService {
     users: { id: string; fio: string; isAdmin: boolean; positionId: string | null; online: boolean }[];
     positions: { id: string; name: string }[];
   } {
-    const users = this.listUsers(true).map((u) => ({
-      id: u.id,
-      fio: u.fio,
-      isAdmin: u.isAdmin,
-      positionId: u.positionId ?? null,
-      online: Boolean(u.online),
-    }));
-    const positions = this.positions.list().map((p) => ({ id: p.id, name: p.name }));
+    const users = this.listUsers(true)
+      .filter((u) => u.isAdmin || u.permissions.includes("tasks"))
+      .map((u) => ({
+        id: u.id,
+        fio: u.fio,
+        isAdmin: u.isAdmin,
+        positionId: u.positionId ?? null,
+        online: Boolean(u.online),
+      }));
+    const positions = this.positions.list()
+      .filter((p) => Array.isArray(p.permissions) && p.permissions.includes("tasks"))
+      .map((p) => ({ id: p.id, name: p.name }));
     return { users, positions };
   }
 

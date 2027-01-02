@@ -38,6 +38,7 @@ const POSITION_PERMISSION_LABELS = {
   money: "Деньги",
   personnel: "Компания",
   repairs: "Заказ-наряды",
+  tasks: "Задачи",
 };
 
 export function setupUserPositions(messageFor, { onPositionsChanged } = {}) {

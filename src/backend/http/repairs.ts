@@ -59,6 +59,12 @@ const repairAccess = (user?: AuthenticatedUser, statuses = positionRepairStatuse
 });
 
 const canReadProductCards = (user?: AuthenticatedUser) => !user || user.isAdmin || user.permissions.includes("nomenclature");
+const canReadBatterySerials = (user?: AuthenticatedUser) => !user
+  || user.isAdmin
+  || user.permissions.includes("nomenclature")
+  || user.permissions.includes("sales")
+  || user.permissions.includes("purchasing")
+  || user.repairSettings?.orderRestrictions?.canEditOrders === true;
 const canReadCustomers = (user?: AuthenticatedUser) => !user || user.isAdmin || user.permissions.includes("customers");
 const canReadCustomerHistory = (user?: AuthenticatedUser) => !user
   || user.isAdmin
@@ -456,6 +462,10 @@ export async function serveRepairs(
             && canChangeRepairStatus(current)
             && Boolean(statusTargets?.length)
             && !(docLock.locked && docLock.reason === "completed");
+          const canBatterySerials = canReadBatterySerials(current);
+          const safeDetails = canBatterySerials
+            ? projected.details
+            : { ...projected.details, batterySerials: undefined };
           serveJson(response, 200, {
             documentType: result.documentType,
             ...(isArchived ? { isArchived: true } : {}),
@@ -466,7 +476,7 @@ export async function serveRepairs(
             ...(statusLocked ? { statusLocked: true, statusLock: { lockedByFio: statusLock.lockedByFio, lockedAt: statusLock.lockedAt } } : { statusLocked: false }),
             canEditHeader: orderPerms.canEditOrderHeader && effectiveCanEditPermanent,
             card: result.card,
-            details: projected.details,
+            details: safeDetails,
             drafts: projected.drafts,
             ...(hasHiddenGoodsColumns(goodsColumns) ? { goodsColumns } : {}),
             canEditPermanent: effectiveCanEditPermanent,
@@ -478,6 +488,7 @@ export async function serveRepairs(
             canOpenCustomers: canReadCustomers(current),
             canOpenCustomerHistory: canReadCustomerHistory(current),
             canOpenProductCards: canReadProductCards(current),
+            canViewBatterySerials: canBatterySerials,
           });
         }
       } finally { response.removeListener("close", stop); }
@@ -1403,13 +1414,21 @@ export async function serveRepairs(
             const scoped = refresh.details && isGoodsPerformerOnlyView(current, refreshOwner)
               ? filterRepairDetailsForGoodsPerformer(refresh.details, normalizeRepairOwner(current!.fio), refreshOwner ?? "")
               : null;
-            serveJson(response, 200, { refresh: refresh.details
-              ? { ...refresh, details: repairDetailsForUser(scoped ? scoped.details : refresh.details, current?.repairVisibility, goodsColumns),
+            const canBatterySerials = canReadBatterySerials(current);
+            const rawProjectedDetails = refresh.details
+              ? repairDetailsForUser(scoped ? scoped.details : refresh.details, current?.repairVisibility, goodsColumns)
+              : null;
+            const safeRefreshDetails = rawProjectedDetails
+              ? (canBatterySerials ? rawProjectedDetails : { ...rawProjectedDetails, batterySerials: undefined })
+              : null;
+            serveJson(response, 200, { refresh: safeRefreshDetails
+              ? { ...refresh, details: safeRefreshDetails,
                 ...(scoped ? { ownGoodsScope: scoped.ownGoodsScope } : {}),
                 ...(hasHiddenGoodsColumns(goodsColumns) ? { goodsColumns } : {}),
                 canOpenProductCards: canReadProductCards(current),
                 canOpenCustomers: canReadCustomers(current),
                 canOpenCustomerHistory: canReadCustomerHistory(current),
+                canViewBatterySerials: canBatterySerials,
                 ...(current && orderPerms.canEditOrderHeader && effectiveCanEditPermanent ? { canEditHeader: true } : {}),
                 canEditPermanent: effectiveCanEditPermanent,
                 canEditDrafts: effectiveCanEditDrafts,
