@@ -715,12 +715,13 @@ test("Покупатели (список, карточка, договоры, т
     await mechPage.getByRole("button", { name: /Открыть заказ-наряд НФНФ-003001/ }).waitFor();
     assert.equal(await mechPage.locator("#customers-function-tab").isVisible(), false);
 
-    // Open active repair order -> verify customer & contract are plain text with 0 clickable history links
+    // Open active repair order -> verify customer & contract are plain text with 0 clickable history links AND keySlot is hidden by default
     await mechPage.getByRole("button", { name: /Открыть заказ-наряд НФНФ-003001/ }).click();
     const mechOrder = mechPage.locator("dialog.repair-order[open]");
     await mechOrder.getByText("ООО «Автопарк»").waitFor();
     await mechOrder.getByText("ГАЗель NEXT | В456ОР163").waitFor();
     assert.equal(await mechOrder.locator(".repair-order-fact-link").count(), 0, "Customer/contract links must be disabled by default for employees");
+    assert.equal(await mechOrder.getByText("Ячейка для ключей").count(), 0, "Key slot must be hidden by default for employees");
     await mechOrder.locator(".repair-order-close").click();
 
     // Direct API call to archive history must return 403 immediately with 0 1C calls
@@ -738,6 +739,7 @@ test("Покупатели (список, карточка, договоры, т
     await mechPage.locator("#repairs-function .dg-row", { hasText: "3001" }).first().dblclick();
     await mechPage.locator(".dg-ro-header").waitFor({ state: "visible", timeout: 10000 });
     assert.equal(await mechPage.locator('.dg-ro-header button[title*="историю"]').count(), 0, "PC header must hide customer/contract history buttons by default");
+    assert.equal(await mechPage.locator(".dg-ro-header").getByText("Ячейка ключей").count(), 0, "PC header must hide keySlot by default for employees");
 
     // 4b. Admin enables canViewCustomerHistory in position settings via UI/API -> mechanic CAN open inline history with masked articles & brands!
     const enableHistRes = await fetch(`${origin}/api/users/positions`, {

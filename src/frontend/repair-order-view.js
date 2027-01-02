@@ -1,13 +1,13 @@
 import { stateButton, openRelatedDocsForDocument, openCustomerReturnFromOrder } from "./documents.js";
 import { startCashReceiptFromOrder, startBankReceiptFromOrder } from "./payment-documents-ui.js?v=pay-9";
 import { openRepairHeader, projectedHeader } from "./repair-header.js?v=dg-ro-2";
-import { buildPcOrderHeader } from "./repair-order-pc-header.js?v=dg-ro-8";
+import { buildPcOrderHeader } from "./repair-order-pc-header.js?v=dg-ro-9";
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
 import { applyStockIndication, stockColumnHeader, stockQuantity } from "./stock-details.js?v=split-stock-1";
 import { isProductCardHidScanArmed, productCardButton, openProductCard } from "./product-card.js?v=pcard-redesign-3";
 import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-2";
 import { productRowActions } from "./product-row-actions.js";
-import { createCopyValueButton, createRepairHistoryDialog } from "./customer-history-view.js?v=customers-6";
+import { createCopyValueButton, createRepairHistoryDialog } from "./customer-history-view.js?v=customers-7";
 import { createOrderEditorController, resetPerformersCache, committedRowKey } from "./repair-order-editor.js?v=dg-ro-22";
 import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-3";
 import { openBarcodeScanner, cancelBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-2";
@@ -1379,7 +1379,8 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
   };
   for (const button of paymentButtons) button.addEventListener("click", () => previewPayment?.(button.dataset.payment, { fromUser: true }));
 
-  const renderFacts = (card, data, requestId, canOpenCustomers, canOpenCustomerHistory) => {
+  const renderFacts = (card, data, requestId, canOpenCustomers, canOpenCustomerHistory, headerFields = null) => {
+    const showField = (key) => headerFields?.[key] !== false;
     const customerLabel = data.customer || card.counterpartyName || card.vehicleName || missing;
     const customerId = data.customerId || card.counterpartyId || "";
     const contractId = data.contractId || (data.contract ? card.contractId || "" : "");
@@ -1444,32 +1445,34 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         : header ? "Нет" : missing;
       const cash = data.cashPayment ? "Да" : "Нет";
       facts(summary, [
-        ["Покупатель", customerValue],
-        ["Договор", contractValue || header?.contractName || missing],
-        ["Телефон", card.contactPhone || missing],
-        ["Организация", header?.organization || missing],
-        ["Ответственный", card.responsibleFio || missing],
-        ["Вид заказа", header?.kind || missing],
-        ["VIN", vin],
-        ["Пробег", data.mileage == null ? missing : number.format(data.mileage) + " км"],
-        ["Ячейка для ключей", data.keySlot == null ? missing : number.format(data.keySlot)],
-        ["Старт", formatAddedAt(header?.startedAt) || missing],
-        ["Финиш", formatAddedAt(header?.finishedAt) || missing],
-        ["Оплата", formatAddedAt(header?.paidAt) || missing],
-        ["Оплата наличными", cash],
-        ["Сертификаты", certificates],
-        ["Оплачено", data.paidAmount == null ? missing : money.format(data.paidAmount)],
+        ...(showField("customer") ? [["Покупатель", customerValue]] : []),
+        ...(showField("contract") ? [["Договор", contractValue || header?.contractName || missing]] : []),
+        ...(showField("phone") ? [["Телефон", card.contactPhone || missing]] : []),
+        ...(showField("organization") ? [["Организация", header?.organization || missing]] : []),
+        ...(showField("responsible") ? [["Ответственный", card.responsibleFio || missing]] : []),
+        ...(showField("organization") ? [["Вид заказа", header?.kind || missing]] : []),
+        ...(showField("vin") ? [["VIN", vin]] : []),
+        ...(showField("mileage") ? [["Пробег", data.mileage == null ? missing : number.format(data.mileage) + " км"]] : []),
+        ...(showField("keySlot") ? [["Ячейка для ключей", data.keySlot == null ? missing : number.format(data.keySlot)]] : []),
+        ...(showField("payment") ? [
+          ["Старт", formatAddedAt(header?.startedAt) || missing],
+          ["Финиш", formatAddedAt(header?.finishedAt) || missing],
+          ["Оплата", formatAddedAt(header?.paidAt) || missing],
+          ["Оплата наличными", cash],
+          ["Сертификаты", certificates],
+          ["Оплачено", data.paidAmount == null ? missing : money.format(data.paidAmount)],
+        ] : []),
       ]);
       return;
     }
     facts(summary, [
-      ["Покупатель", customerValue],
-      ...(data.contract ? [["Договор", contractValue]] : []),
-      ...(data.mileage ? [["Пробег", `${number.format(data.mileage)} км`]] : []),
-      ...(data.vin ? [["VIN", createCopyValueButton(data.vin, { label: "VIN", fallbackContainer: dialog })]] : []),
-      ...(card.contactPhone ? [["Телефон контрагента", card.contactPhone]] : []),
-      ...(data.keySlot ? [["Ячейка для ключей", number.format(data.keySlot)]] : []),
-      ["Ответственный", card.responsibleFio || missing],
+      ...(showField("customer") ? [["Покупатель", customerValue]] : []),
+      ...(showField("contract") && data.contract ? [["Договор", contractValue]] : []),
+      ...(showField("mileage") && data.mileage ? [["Пробег", `${number.format(data.mileage)} км`]] : []),
+      ...(showField("vin") && data.vin ? [["VIN", createCopyValueButton(data.vin, { label: "VIN", fallbackContainer: dialog })]] : []),
+      ...(showField("phone") && card.contactPhone ? [["Телефон контрагента", card.contactPhone]] : []),
+      ...(showField("keySlot") && data.keySlot ? [["Ячейка для ключей", number.format(data.keySlot)]] : []),
+      ...(showField("responsible") ? [["Ответственный", card.responsibleFio || missing]] : []),
     ]);
   };
 
@@ -1894,7 +1897,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     pcBanner.hidden = true;
     pcHeaderHost.hidden = true;
     summary.hidden = false;
-    renderFacts(card, data, view.requestId, view.canOpenCustomers, view.canOpenCustomerHistory);
+    renderFacts(card, data, view.requestId, view.canOpenCustomers, view.canOpenCustomerHistory, view.headerFields);
     renderStatusBar(view, view.card, view.documentType === "workOrder" && view.canChangeStatus);
   };
 
@@ -4422,6 +4425,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       canEditDrafts = false,
       draftFields = null,
       goodsColumns = null,
+      headerFields = null,
       ownGoodsScope = null,
       hasOneCUser = false,
       orderPermissions = null,
@@ -4435,6 +4439,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     view.card = card;
     view.data = data;
     view.goodsColumns = goodsColumns && typeof goodsColumns === "object" ? goodsColumns : null;
+    view.headerFields = headerFields && typeof headerFields === "object" ? headerFields : null;
     view.ownGoodsScope = ownGoodsScope && typeof ownGoodsScope === "object" ? ownGoodsScope : null;
     view.orderPermissions = orderPermissions && typeof orderPermissions === "object" ? orderPermissions : null;
     view.orderEditLockReason = typeof orderEditLockReason === "string" ? orderEditLockReason : "";
@@ -4742,6 +4747,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         canEditDrafts: refresh.canEditDrafts === true,
         draftFields: refresh.draftFields ?? null,
         goodsColumns: refresh.goodsColumns ?? null,
+        headerFields: refresh.headerFields ?? null,
         ownGoodsScope: refresh.ownGoodsScope ?? null,
         hasOneCUser: refresh.hasOneCUser === true,
         orderPermissions: refresh.orderPermissions ?? null,
@@ -4852,6 +4858,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         canEditDrafts: payload.canEditDrafts === true,
         draftFields: payload.draftFields ?? null,
         goodsColumns: payload.goodsColumns ?? null,
+        headerFields: payload.headerFields ?? null,
         ownGoodsScope: payload.ownGoodsScope ?? null,
         hasOneCUser: payload.hasOneCUser === true,
         orderPermissions: payload.orderPermissions ?? null,

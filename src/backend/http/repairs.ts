@@ -18,11 +18,15 @@ import {
 } from "../repairs/order-edit-contract.ts";
 import type { AuthenticatedUser } from "../auth/user-auth-service.ts";
 import {
+  ADMIN_REPAIR_HEADER_FIELDS,
   DEFAULT_REPAIR_DRAFT_FIELDS,
   DEFAULT_REPAIR_GOODS_COLUMNS,
+  DEFAULT_REPAIR_HEADER_FIELDS,
   hasHiddenGoodsColumns,
+  hasHiddenHeaderFields,
   type RepairDraftFieldSettings,
   type RepairGoodsColumnSettings,
+  type RepairHeaderFieldSettings,
 } from "../auth/user-position-store.ts";
 import {
   evaluateOrderDocumentLock,
@@ -109,6 +113,10 @@ const canViewRepairsArchive = (user?: AuthenticatedUser) => !user || user.isAdmi
 const resolveGoodsColumns = (user?: AuthenticatedUser): RepairGoodsColumnSettings => {
   if (!user || user.isAdmin) return DEFAULT_REPAIR_GOODS_COLUMNS;
   return user.repairSettings?.goodsColumns ?? DEFAULT_REPAIR_GOODS_COLUMNS;
+};
+const resolveHeaderFields = (user?: AuthenticatedUser): RepairHeaderFieldSettings => {
+  if (!user || user.isAdmin) return ADMIN_REPAIR_HEADER_FIELDS;
+  return user.repairSettings?.headerFields ?? DEFAULT_REPAIR_HEADER_FIELDS;
 };
 const resolveDraftFields = (user?: AuthenticatedUser): RepairDraftFieldSettings | undefined => {
   if (!canEditOrderDrafts(user)) return undefined;
@@ -439,6 +447,7 @@ export async function serveRepairs(
             throw new RepairRefreshError(403, "Нет доступа к выбранному заказ-наряду.");
           }
           const goodsColumns = resolveGoodsColumns(current);
+          const headerFields = resolveHeaderFields(current);
           const goodsOnlyMode = result.documentType === "workOrder" && isGoodsPerformerOnlyView(current, cardOwner);
           const ownerKey = goodsOnlyMode ? normalizeRepairOwner(current!.fio) : "";
           const scoped = goodsOnlyMode
@@ -463,9 +472,11 @@ export async function serveRepairs(
             && Boolean(statusTargets?.length)
             && !(docLock.locked && docLock.reason === "completed");
           const canBatterySerials = canReadBatterySerials(current);
-          const safeDetails = canBatterySerials
-            ? projected.details
-            : { ...projected.details, batterySerials: undefined };
+          const safeDetails = {
+            ...projected.details,
+            ...(!canBatterySerials ? { batterySerials: undefined } : {}),
+            ...(headerFields.keySlot === false && !effectiveCanEditPermanent ? { keySlot: undefined } : {}),
+          };
           serveJson(response, 200, {
             documentType: result.documentType,
             ...(isArchived ? { isArchived: true } : {}),
@@ -479,6 +490,7 @@ export async function serveRepairs(
             details: safeDetails,
             drafts: projected.drafts,
             ...(hasHiddenGoodsColumns(goodsColumns) ? { goodsColumns } : {}),
+            ...(hasHiddenHeaderFields(headerFields) ? { headerFields } : {}),
             canEditPermanent: effectiveCanEditPermanent,
             canEditDrafts: effectiveCanEditDrafts,
             orderPermissions: toPublicOrderPermissions(orderPerms),
@@ -926,6 +938,7 @@ export async function serveRepairs(
             throw new RepairRefreshError(403, "Нет доступа к выбранному заказу из архива.");
           }
           const goodsColumns = resolveGoodsColumns(current);
+          const headerFields = resolveHeaderFields(current);
           const statusTargets = responseStatusTargets(current, repository);
           const orderPerms = resolveUserOrderPermissions(current);
           const docLock = evaluateOrderDocumentLock(orderPerms, result.document.status, true);
@@ -935,6 +948,7 @@ export async function serveRepairs(
           serveJson(response, 200, {
             ...customerDocumentForUser(result, current?.repairVisibility, goodsColumns),
             ...(hasHiddenGoodsColumns(goodsColumns) ? { goodsColumns } : {}),
+            ...(hasHiddenHeaderFields(headerFields) ? { headerFields } : {}),
             canChangeStatus: !statusBlockedForUser && canChangeRepairStatus(current) && Boolean(statusTargets?.length) && !(docLock.locked && docLock.reason === "completed"),
             ...(statusTargets ? { allowedStatusTargets: statusTargets } : {}),
             ...(statusLocked ? { statusLocked: true, statusLock: { lockedByFio: statusLock.lockedByFio, lockedAt: statusLock.lockedAt } } : { statusLocked: false }),
@@ -1069,9 +1083,11 @@ export async function serveRepairs(
           serveJson(response, 404, { message: "Документ не найден в 1С." });
         } else {
           const goodsColumns = resolveGoodsColumns(current);
+          const headerFields = resolveHeaderFields(current);
           serveJson(response, 200, {
             ...customerDocumentForUser(result, current?.repairVisibility, goodsColumns),
             ...(hasHiddenGoodsColumns(goodsColumns) ? { goodsColumns } : {}),
+            ...(hasHiddenHeaderFields(headerFields) ? { headerFields } : {}),
             canOpenProductCards: canReadProductCards(current),
           });
         }
@@ -1181,10 +1197,12 @@ export async function serveRepairs(
           serveJson(response, 404, { message: "Документ не найден." });
         } else {
           const goodsColumns = resolveGoodsColumns(current);
+          const headerFields = resolveHeaderFields(current);
           response.setHeader("Server-Timing", `repairs-history;dur=${(performance.now() - started).toFixed(1)};desc="document"`);
           serveJson(response, 200, {
             ...customerDocumentForUser(result, current?.repairVisibility, goodsColumns),
             ...(hasHiddenGoodsColumns(goodsColumns) ? { goodsColumns } : {}),
+            ...(hasHiddenHeaderFields(headerFields) ? { headerFields } : {}),
             canOpenProductCards: canReadProductCards(current),
           });
         }
@@ -1397,6 +1415,7 @@ export async function serveRepairs(
             const current = currentOrderUser();
             const refreshStatusTargets = responseStatusTargets(current, repository);
             const goodsColumns = resolveGoodsColumns(current);
+            const headerFields = resolveHeaderFields(current);
             const refreshOwner = refresh.repairs?.[0]?.responsibleFio;
             const refreshStatusText = refresh.repairs?.[0]?.status ?? "";
             const orderPerms = resolveUserOrderPermissions(current);
@@ -1419,12 +1438,17 @@ export async function serveRepairs(
               ? repairDetailsForUser(scoped ? scoped.details : refresh.details, current?.repairVisibility, goodsColumns)
               : null;
             const safeRefreshDetails = rawProjectedDetails
-              ? (canBatterySerials ? rawProjectedDetails : { ...rawProjectedDetails, batterySerials: undefined })
+              ? {
+                ...rawProjectedDetails,
+                ...(!canBatterySerials ? { batterySerials: undefined } : {}),
+                ...(headerFields.keySlot === false && !effectiveCanEditPermanent ? { keySlot: undefined } : {}),
+              }
               : null;
             serveJson(response, 200, { refresh: safeRefreshDetails
               ? { ...refresh, details: safeRefreshDetails,
                 ...(scoped ? { ownGoodsScope: scoped.ownGoodsScope } : {}),
                 ...(hasHiddenGoodsColumns(goodsColumns) ? { goodsColumns } : {}),
+                ...(hasHiddenHeaderFields(headerFields) ? { headerFields } : {}),
                 canOpenProductCards: canReadProductCards(current),
                 canOpenCustomers: canReadCustomers(current),
                 canOpenCustomerHistory: canReadCustomerHistory(current),

@@ -23,7 +23,7 @@ import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=spli
 import { applyStockIndication, stockQuantity } from "./stock-details.js?v=split-stock-1";
 import { catalogueUrl, openProductCard, productCardButton } from "./product-card.js?v=pcard-redesign-3";
 import { canQuickEditNomenclature, openQuickEditProductDialog } from "./nomenclature-quick-edit-dialog.js";
-import { createCustomerDocumentDialog } from "./customer-history-view.js?v=customers-6";
+import { createCustomerDocumentDialog } from "./customer-history-view.js?v=customers-7";
 
 const COL_PREFS_KEY = "autoservice.vehiclePartsCols.v1";
 const PAGE_SIZE = 100;

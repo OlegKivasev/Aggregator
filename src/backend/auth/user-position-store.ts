@@ -77,6 +77,51 @@ export function hasHiddenGoodsColumns(columns?: RepairGoodsColumnSettings): bool
     .some((key) => columns[key] === false);
 }
 
+export interface RepairHeaderFieldSettings {
+  customer: boolean;
+  contract: boolean;
+  phone: boolean;
+  vin: boolean;
+  mileage: boolean;
+  keySlot: boolean;
+  responsible: boolean;
+  organization: boolean;
+  payment: boolean;
+  extraDetails: boolean;
+}
+
+export const ADMIN_REPAIR_HEADER_FIELDS: RepairHeaderFieldSettings = {
+  customer: true,
+  contract: true,
+  phone: true,
+  vin: true,
+  mileage: true,
+  keySlot: true,
+  responsible: true,
+  organization: true,
+  payment: true,
+  extraDetails: true,
+};
+
+export const DEFAULT_REPAIR_HEADER_FIELDS: RepairHeaderFieldSettings = {
+  customer: true,
+  contract: true,
+  phone: true,
+  vin: true,
+  mileage: true,
+  keySlot: false,
+  responsible: true,
+  organization: true,
+  payment: true,
+  extraDetails: true,
+};
+
+export function hasHiddenHeaderFields(fields?: RepairHeaderFieldSettings): boolean {
+  if (!fields) return false;
+  return (Object.keys(ADMIN_REPAIR_HEADER_FIELDS) as (keyof RepairHeaderFieldSettings)[])
+    .some((key) => fields[key] === false);
+}
+
 export interface RepairOrderRestrictionsSettings {
   canEditOrders: boolean;
   canCreatePayments: boolean;
@@ -120,6 +165,7 @@ export interface RepairPositionSettings {
   allowedStatusTargets?: string[];
   draftFields?: RepairDraftFieldSettings;
   goodsColumns?: RepairGoodsColumnSettings;
+  headerFields?: RepairHeaderFieldSettings;
   orderRestrictions?: RepairOrderRestrictionsSettings;
 }
 
@@ -259,6 +305,30 @@ function parseGoodsColumns(value: unknown): RepairGoodsColumnSettings {
   };
 }
 
+function parseHeaderFields(value: unknown): RepairHeaderFieldSettings {
+  const raw = positionPayload(value);
+  const readBool = (key: keyof RepairHeaderFieldSettings): boolean => {
+    const entry = raw[key];
+    if (entry === undefined) return DEFAULT_REPAIR_HEADER_FIELDS[key];
+    if (typeof entry !== "boolean") {
+      throw new RequestBodyError(400, "Укажите корректную видимость полей шапки заказ-наряда.");
+    }
+    return entry;
+  };
+  return {
+    customer: readBool("customer"),
+    contract: readBool("contract"),
+    phone: readBool("phone"),
+    vin: readBool("vin"),
+    mileage: readBool("mileage"),
+    keySlot: readBool("keySlot"),
+    responsible: readBool("responsible"),
+    organization: readBool("organization"),
+    payment: readBool("payment"),
+    extraDetails: readBool("extraDetails"),
+  };
+}
+
 function parseOrderRestrictions(value: unknown): RepairOrderRestrictionsSettings {
   const raw = positionPayload(value);
   const readBool = (key: Exclude<keyof RepairOrderRestrictionsSettings, "lockedStatuses">): boolean => {
@@ -305,6 +375,7 @@ function parseRepairSettings(value: unknown): RepairPositionSettings {
     allowedStatusTargets,
     draftFields,
     goodsColumns,
+    headerFields,
     orderRestrictions,
   } = positionPayload(value);
   if (typeof showStatus !== "boolean" || typeof showAssignee !== "boolean") {
@@ -318,6 +389,7 @@ function parseRepairSettings(value: unknown): RepairPositionSettings {
   }
   const parsedDraftFields = draftFields !== undefined ? parseDraftFields(draftFields) : undefined;
   const parsedGoodsColumns = goodsColumns !== undefined ? parseGoodsColumns(goodsColumns) : undefined;
+  const parsedHeaderFields = headerFields !== undefined ? parseHeaderFields(headerFields) : undefined;
   const parsedOrderRestrictions = orderRestrictions !== undefined ? parseOrderRestrictions(orderRestrictions) : undefined;
   try {
     return {
@@ -329,6 +401,7 @@ function parseRepairSettings(value: unknown): RepairPositionSettings {
       ...(allowedStatusTargets !== undefined ? { allowedStatusTargets: parseRepairStatuses(allowedStatusTargets) } : {}),
       ...(parsedDraftFields !== undefined ? { draftFields: parsedDraftFields } : {}),
       ...(parsedGoodsColumns !== undefined ? { goodsColumns: parsedGoodsColumns } : {}),
+      ...(parsedHeaderFields !== undefined ? { headerFields: parsedHeaderFields } : {}),
       ...(parsedOrderRestrictions !== undefined ? { orderRestrictions: parsedOrderRestrictions } : {}),
     };
   } catch {

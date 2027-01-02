@@ -115,6 +115,9 @@ test("user settings edit accounts, preserve passwords, and hide navigation for a
     assert.equal(await positions.locator("#user-position-allowed-statuses-box").isVisible(), false, "Allowed statuses box hidden when status change disabled");
     assert.equal(await positions.locator("#user-position-draft-fields-box").isVisible(), false, "Draft fields box hidden when drafts disabled");
     assert.equal(await positions.locator('input[name="canViewCustomerHistory"]').isChecked(), false, "Customer history must be unchecked by default");
+    assert.equal(await positions.locator('input[name="headerFieldKeySlot"]').isChecked(), false, "Key slot header field must be unchecked by default");
+    assert.equal(await positions.locator('input[name="headerFieldVin"]').isChecked(), true, "VIN header field is checked by default");
+    assert.equal(await positions.locator('input[name="headerFieldMileage"]').isChecked(), true, "Mileage header field is checked by default");
     await positions.getByRole("checkbox", { name: "Скрывать артикул" }).check();
     await positions.getByRole("checkbox", { name: "Скрывать бренд" }).check();
     await positions.getByRole("button", { name: "Сохранить" }).click();

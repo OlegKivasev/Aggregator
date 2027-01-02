@@ -1,7 +1,7 @@
 import { createOrder } from "./documents.js";
 import { splitRepairVehicleName } from "./repair-vehicle-presentation.js";
 import { filterRepairCards, partitionRepairCards, repairClientFilters } from "./repair-search.js?v=repairs-split-1";
-import { createRepairOrderView } from "./repair-order-view.js?v=partial-import-19";
+import { createRepairOrderView } from "./repair-order-view.js?v=partial-import-20";
 import { createRepairsPcJournal } from "./repairs-pc-ui.js?v=dg-rep-12";
 import {
   createCustomerDocumentDialog,
@@ -9,7 +9,7 @@ import {
   formatDocumentFullTitle,
   formatShortDocDate,
   formatShortDocNumber,
-} from "./customer-history-view.js?v=customers-6";
+} from "./customer-history-view.js?v=customers-7";
 
 const orderMetaColumns = [
   ["status", "Статус заказа", "repairs-status-column", "showStatus"],

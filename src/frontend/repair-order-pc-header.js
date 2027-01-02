@@ -716,38 +716,48 @@ export function buildPcOrderHeader({
   }
   const statusSel = statusCtrl.el;
 
-  const clientGroup = createDocHeaderGroup({
-    title: "Клиент и договор",
-    className: "dg-ro-group--client",
-    fields: [
-      makeField("Покупатель", buyerPicker, "dg-field--span2"),
-      makeField("Договор", contractPicker),
-      makeField("Телефон", phoneCtrl.row),
-    ],
-  });
+  const headerFields = view?.headerFields && typeof view.headerFields === "object" ? view.headerFields : null;
+  const showHeaderField = (key) => headerFields?.[key] !== false;
 
-  const vehicleGroup = createDocHeaderGroup({
-    title: "Автомобиль",
-    className: "dg-ro-group--vehicle",
-    fields: [
-      makeField("VIN", vinCtrl.row, "dg-field--span2"),
-      makeField("Пробег, км", mileageWrap, "dg-ro-field--sm"),
-      makeField("Ячейка ключей", keySlotInp, "dg-ro-field--sm"),
-    ],
-  });
+  const clientFields = [
+    showHeaderField("customer") ? makeField("Покупатель", buyerPicker, "dg-field--span2") : null,
+    showHeaderField("contract") ? makeField("Договор", contractPicker) : null,
+    showHeaderField("phone") ? makeField("Телефон", phoneCtrl.row) : null,
+  ].filter(Boolean);
+  const clientGroup = clientFields.length
+    ? createDocHeaderGroup({
+      title: "Клиент и договор",
+      className: "dg-ro-group--client",
+      fields: clientFields,
+    })
+    : null;
 
+  const vehicleFields = [
+    showHeaderField("vin") ? makeField("VIN", vinCtrl.row, "dg-field--span2") : null,
+    showHeaderField("mileage") ? makeField("Пробег, км", mileageWrap, "dg-ro-field--sm") : null,
+    showHeaderField("keySlot") ? makeField("Ячейка ключей", keySlotInp, "dg-ro-field--sm") : null,
+  ].filter(Boolean);
+  const vehicleGroup = vehicleFields.length
+    ? createDocHeaderGroup({
+      title: "Автомобиль",
+      className: "dg-ro-group--vehicle",
+      fields: vehicleFields,
+    })
+    : null;
+
+  const docFields = [
+    makeField("Состояние", statusSel),
+    showHeaderField("responsible") ? makeField("Ответственный", respPicker) : null,
+    makeField("Номер", numInp, "dg-ro-field--sm"),
+    makeField("Дата", dateInp),
+  ].filter(Boolean);
   const docGroup = createDocHeaderGroup({
     title: "Документ и статус",
     className: "dg-ro-group--doc",
-    fields: [
-      makeField("Состояние", statusSel),
-      makeField("Ответственный", respPicker),
-      makeField("Номер", numInp, "dg-ro-field--sm"),
-      makeField("Дата", dateInp),
-    ],
+    fields: docFields,
   });
 
-  groupsWrap.append(clientGroup.el, vehicleGroup.el, docGroup.el);
+  groupsWrap.append(...[clientGroup?.el, vehicleGroup?.el, docGroup.el].filter(Boolean));
 
   // --- Extra bar: Collapsible "Доп. реквизиты" + VAT Mode Dropdown ---
   const extraBar = node("div", undefined, "dg-doc-extra-bar");
@@ -757,10 +767,10 @@ export function buildPcOrderHeader({
     view.pcExtraOpen = extraDetails.open;
   });
   const summaryParts = [
-    header.organization || "",
-    header.warehouse || "",
-    header.kind || "",
-    header.certificateCount ? `Серт.: ${header.certificateCount}` : "",
+    showHeaderField("organization") ? (header.organization || "") : "",
+    showHeaderField("organization") ? (header.warehouse || "") : "",
+    showHeaderField("organization") ? (header.kind || "") : "",
+    showHeaderField("payment") && header.certificateCount ? `Серт.: ${header.certificateCount}` : "",
     header.comment ? `«${header.comment.slice(0, 36)}${header.comment.length > 36 ? "…" : ""}»` : "",
   ].filter(Boolean);
   const summaryEl = node("summary", undefined, "dg-doc-extra__summary");
@@ -822,33 +832,41 @@ export function buildPcOrderHeader({
   commentInp.readOnly = !canEdit;
   if (canEdit) commentInp.addEventListener("change", () => patchField("comment", commentInp.value.trim()));
 
-  const orgGroup = createDocHeaderGroup({
-    title: "Учёт и склад",
-    fields: [
-      makeField("Организация", orgPicker, "dg-field--span2"),
-      makeField("Склад", whPicker),
-      makeField("Вид заказа", kindPicker),
-    ],
-  });
-  const timingGroup = createDocHeaderGroup({
-    title: "Сроки и оплата",
-    fields: [
-      makeField("Старт", makeDt("startedAt", header.startedAt, canEdit)),
-      makeField("Финиш", makeDt("finishedAt", header.finishedAt, canEditAdminOnly)),
-      makeField("Оплата (дата)", makeDt("paidAt", header.paidAt, canEditAdminOnly), "dg-field--span2"),
-    ],
-  });
+  const orgGroup = showHeaderField("organization")
+    ? createDocHeaderGroup({
+      title: "Учёт и склад",
+      fields: [
+        makeField("Организация", orgPicker, "dg-field--span2"),
+        makeField("Склад", whPicker),
+        makeField("Вид заказа", kindPicker),
+      ],
+    })
+    : null;
+  const timingGroup = showHeaderField("payment")
+    ? createDocHeaderGroup({
+      title: "Сроки и оплата",
+      fields: [
+        makeField("Старт", makeDt("startedAt", header.startedAt, canEdit)),
+        makeField("Финиш", makeDt("finishedAt", header.finishedAt, canEditAdminOnly)),
+        makeField("Оплата (дата)", makeDt("paidAt", header.paidAt, canEditAdminOnly), "dg-field--span2"),
+      ],
+    })
+    : null;
+  const workshopFields = [
+    makeField("ФИО механика", mechInp),
+    makeField("Телефон механика", mechPhoneInp),
+    showHeaderField("payment") ? makeField("Сертификаты", certWrap) : null,
+    makeField("Комментарий", commentInp),
+  ].filter(Boolean);
   const workshopGroup = createDocHeaderGroup({
     title: "Механик и примечание",
-    fields: [
-      makeField("ФИО механика", mechInp),
-      makeField("Телефон механика", mechPhoneInp),
-      makeField("Сертификаты", certWrap),
-      makeField("Комментарий", commentInp),
-    ],
+    fields: workshopFields,
   });
-  extraGroups.append(orgGroup.el, timingGroup.el, workshopGroup.el);
+  extraGroups.append(...[orgGroup?.el, timingGroup?.el, workshopGroup.el].filter(Boolean));
   extraDetails.append(summaryEl, extraGroups);
+  if (!showHeaderField("extraDetails")) {
+    extraDetails.hidden = true;
+  }
 
   // Unified VAT Mode Dropdown (default: без НДС)
   const vatCtrl = createVatModeDropdown({

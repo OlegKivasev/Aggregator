@@ -127,6 +127,27 @@ export function setupUserPositions(messageFor, { onPositionsChanged } = {}) {
   const goodsColumnsNote = form.querySelector("#user-position-goods-columns-note");
   const goodsColumnsAll = form.querySelector("#user-position-goods-columns-all");
   const goodsColumnsNone = form.querySelector("#user-position-goods-columns-none");
+  const headerFieldDefs = [
+    ["customer", "headerFieldCustomer", "Покупатель", true],
+    ["contract", "headerFieldContract", "Договор", true],
+    ["phone", "headerFieldPhone", "Телефон", true],
+    ["vin", "headerFieldVin", "VIN", true],
+    ["mileage", "headerFieldMileage", "Пробег", true],
+    ["keySlot", "headerFieldKeySlot", "Ячейка для ключей", false],
+    ["responsible", "headerFieldResponsible", "Ответственный", true],
+    ["organization", "headerFieldOrganization", "Организация / Склад / Вид", true],
+    ["payment", "headerFieldPayment", "Оплата и сертификаты", true],
+    ["extraDetails", "headerFieldExtraDetails", "Доп. реквизиты", true],
+  ];
+  const headerFieldInputs = headerFieldDefs.map(([key, inputName, label, defaultValue]) => ({
+    key,
+    label,
+    defaultValue,
+    input: form.elements.namedItem(inputName),
+  }));
+  const headerFieldsNote = form.querySelector("#user-position-header-fields-note");
+  const headerFieldsAll = form.querySelector("#user-position-header-fields-all");
+  const headerFieldsNone = form.querySelector("#user-position-header-fields-none");
   const showStatus = form.elements.namedItem("showStatus");
   const showAssignee = form.elements.namedItem("showAssignee");
   const statusChoices = form.querySelector("#user-position-statuses");
@@ -458,6 +479,58 @@ export function setupUserPositions(messageFor, { onPositionsChanged } = {}) {
     return `Скрыто столбцов: ${hiddenLabels.length}`;
   }
 
+  function normalizeHeaderFields(raw) {
+    const result = {};
+    for (const { key, defaultValue } of headerFieldInputs) {
+      result[key] = raw && typeof raw === "object" && typeof raw[key] === "boolean" ? raw[key] : defaultValue;
+    }
+    return result;
+  }
+
+  function applyHeaderFieldsForm(raw) {
+    const normalized = normalizeHeaderFields(raw);
+    for (const { key, input } of headerFieldInputs) {
+      if (input) input.checked = normalized[key];
+    }
+    syncHeaderFieldsControls();
+  }
+
+  function readHeaderFieldsForm() {
+    const result = {};
+    for (const { key, input } of headerFieldInputs) {
+      result[key] = Boolean(input?.checked);
+    }
+    return result;
+  }
+
+  function syncHeaderFieldsControls() {
+    if (headerFieldsAll) headerFieldsAll.disabled = saving;
+    if (headerFieldsNone) headerFieldsNone.disabled = saving;
+    for (const { input } of headerFieldInputs) {
+      if (input) input.disabled = saving;
+    }
+    if (!headerFieldsNote) return;
+    const hiddenLabels = headerFieldInputs.filter(({ input }) => input && !input.checked).map(({ label }) => label);
+    if (!hiddenLabels.length) {
+      headerFieldsNote.textContent = "Видны все поля шапки заказ-наряда (номер, дата и состояние отображаются всегда).";
+    } else if (hiddenLabels.length <= 4) {
+      headerFieldsNote.textContent = `Скрыты поля шапки: ${hiddenLabels.join(", ")}. Номер, дата и состояние отображаются всегда.`;
+    } else {
+      headerFieldsNote.textContent = `Скрыто полей шапки: ${hiddenLabels.length} из ${headerFieldInputs.length}. Номер, дата и состояние отображаются всегда.`;
+    }
+  }
+
+  function formatHeaderFieldsSummary(raw) {
+    if (!raw || typeof raw !== "object") return "";
+    const hiddenLabels = headerFieldDefs
+      .filter(([key]) => raw[key] === false)
+      .map(([, , label]) => label);
+    if (!hiddenLabels.length) return "";
+    if (hiddenLabels.length === 1 && raw.keySlot === false) return "";
+    if (hiddenLabels.length <= 3) return `Шапка (скрыто: ${hiddenLabels.join(", ")})`;
+    return `Шапка (скрыто полей: ${hiddenLabels.length})`;
+  }
+
   function normalizeOrderRestrictions(raw) {
     const src = raw && typeof raw === "object" ? raw : {};
     return {
@@ -656,6 +729,7 @@ export function setupUserPositions(messageFor, { onPositionsChanged } = {}) {
       return;
     }
     const hiddenGoodsCols = goodsColumnInputs.some(({ input }) => input && !input.checked);
+    const customHeaderFields = headerFieldInputs.some(({ input, defaultValue }) => input && input.checked !== defaultValue);
     const count = [
       showAllOpenRepairs.checked,
       Boolean(canViewArchive?.checked),
@@ -667,6 +741,7 @@ export function setupUserPositions(messageFor, { onPositionsChanged } = {}) {
       hideArticle.checked,
       hideBrand.checked,
       hiddenGoodsCols,
+      customHeaderFields,
       selectedStatuses.size > 0,
     ].filter(Boolean).length;
     repairsBadge.textContent = count > 0 ? `${count} настр.` : "Просмотр";
@@ -848,6 +923,7 @@ export function setupUserPositions(messageFor, { onPositionsChanged } = {}) {
     canAddOrderDrafts.checked = item?.canAddOrderDrafts ?? false;
     applyDraftFieldsForm(item?.repairSettings?.draftFields ?? defaultDraftFields);
     applyGoodsColumnsForm(item?.repairSettings?.goodsColumns);
+    applyHeaderFieldsForm(item?.repairSettings?.headerFields);
     applyOrderRestrictionsForm(item?.repairSettings?.orderRestrictions ?? defaultOrderRestrictions);
     showStatus.checked = item?.repairSettings?.showStatus ?? showAllOpenRepairs.checked;
     showAssignee.checked = item?.repairSettings?.showAssignee ?? showAllOpenRepairs.checked;
@@ -949,6 +1025,7 @@ export function setupUserPositions(messageFor, { onPositionsChanged } = {}) {
           ? item.repairSettings.allowedStatusTargets.length
           : null;
         const hiddenColsSummary = formatGoodsColumnsSummary(item.repairSettings?.goodsColumns);
+        const hiddenHeaderSummary = formatHeaderFieldsSummary(item.repairSettings?.headerFields);
         const orderRestrictionsSummary = formatOrderRestrictionsSummary(item.repairSettings?.orderRestrictions);
         const repairsText = [
           orderRestrictionsSummary,
@@ -961,6 +1038,7 @@ export function setupUserPositions(messageFor, { onPositionsChanged } = {}) {
           item.repairSettings?.canViewArchive === true && "Архив",
           item.repairSettings?.canViewArchive === false && "Архив скрыт",
           item.repairSettings?.canViewCustomerHistory === true && "История покупателя",
+          hiddenHeaderSummary,
           hiddenColsSummary,
         ].filter(Boolean).join(" · ") || "Все поля видны";
         const repairsLine = document.createElement("span");
@@ -1052,6 +1130,7 @@ export function setupUserPositions(messageFor, { onPositionsChanged } = {}) {
         syncAllowedStatusControls();
         syncDraftFieldControls();
         syncGoodsColumnsControls();
+        syncHeaderFieldsControls();
         syncOrderRestrictionsControls();
         syncDailyReportsControls();
       }
@@ -1296,6 +1375,31 @@ export function setupUserPositions(messageFor, { onPositionsChanged } = {}) {
     syncRepairsBadge();
   });
 
+  for (const { input } of headerFieldInputs) {
+    input?.addEventListener("change", () => {
+      syncHeaderFieldsControls();
+      syncRepairsBadge();
+    });
+  }
+
+  headerFieldsAll?.addEventListener("click", () => {
+    if (saving) return;
+    for (const { input } of headerFieldInputs) {
+      if (input) input.checked = true;
+    }
+    syncHeaderFieldsControls();
+    syncRepairsBadge();
+  });
+
+  headerFieldsNone?.addEventListener("click", () => {
+    if (saving) return;
+    for (const { input } of headerFieldInputs) {
+      if (input) input.checked = false;
+    }
+    syncHeaderFieldsControls();
+    syncRepairsBadge();
+  });
+
   open.addEventListener("click", () => {
     setFeedback();
     dialog.showModal();
@@ -1335,6 +1439,7 @@ export function setupUserPositions(messageFor, { onPositionsChanged } = {}) {
         allowedStatusTargets: canChangeRepairStatus.checked ? [...selectedAllowedStatusTargets] : [],
         draftFields: canAddOrderDrafts.checked ? readDraftFieldsForm() : defaultDraftFields,
         goodsColumns: readGoodsColumnsForm(),
+        headerFields: readHeaderFieldsForm(),
         orderRestrictions: readOrderRestrictionsForm(),
       },
       pricingSettings: readPricingForm(),

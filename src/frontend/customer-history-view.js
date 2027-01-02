@@ -843,25 +843,27 @@ export function createCustomerDocumentDialog({ productPricing, onOpenHistory } =
       return btn;
     };
 
+    const headerFields = payload.headerFields && typeof payload.headerFields === "object" ? payload.headerFields : null;
+    const showHeaderField = (key) => headerFields?.[key] !== false;
     const entries = [];
-    if (doc.customerName) {
+    if (showHeaderField("customer") && doc.customerName) {
       entries.push([
         "Покупатель",
         canJumpHistory ? buildDocHistoryLink(doc.customerName, "customer", "Открыть товары и работы покупателя") : doc.customerName,
       ]);
     }
-    if (doc.contractName) {
+    if (showHeaderField("contract") && doc.contractName) {
       entries.push([
         "Договор",
         canJumpHistory && doc.contractId ? buildDocHistoryLink(doc.contractName, "contract", "Открыть товары и работы по договору") : doc.contractName,
       ]);
     }
-    if (doc.mileage > 0) entries.push(["Пробег", `${numberFmt.format(doc.mileage)} км`]);
-    if (doc.vin) {
+    if (showHeaderField("mileage") && doc.mileage > 0) entries.push(["Пробег", `${numberFmt.format(doc.mileage)} км`]);
+    if (showHeaderField("vin") && doc.vin) {
       entries.push(["VIN", createCopyValueButton(doc.vin, { label: "VIN", fallbackContainer: dialog })]);
     }
-    if (doc.contactPhone) entries.push(["Телефон", doc.contactPhone]);
-    if (doc.responsibleFio) entries.push(["Ответственный", doc.responsibleFio]);
+    if (showHeaderField("phone") && doc.contactPhone) entries.push(["Телефон", doc.contactPhone]);
+    if (showHeaderField("responsible") && doc.responsibleFio) entries.push(["Ответственный", doc.responsibleFio]);
 
     factsEl.replaceChildren(...entries.map(([label, value]) => {
       const box = el("div");
@@ -871,8 +873,9 @@ export function createCustomerDocumentDialog({ productPricing, onOpenHistory } =
       return box;
     }));
 
-    commentEl.textContent = doc.comment ? `Комментарий: ${doc.comment}` : "";
-    commentEl.hidden = !doc.comment;
+    const showComment = showHeaderField("extraDetails") && Boolean(doc.comment);
+    commentEl.textContent = showComment ? `Комментарий: ${doc.comment}` : "";
+    commentEl.hidden = !showComment;
 
     const goodsLen = doc.goods.length;
     const worksLen = doc.works.length;
