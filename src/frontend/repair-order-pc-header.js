@@ -309,13 +309,14 @@ export function buildPcOrderHeader({
   const buyerChanged = Boolean(view.headerDraft?.patch?.customerId);
   const contractChanged = Boolean(view.headerDraft?.patch?.contractId);
 
+  const allowHistory = Boolean((view?.canOpenCustomers || view?.canOpenCustomerHistory) && typeof onOpenHistory === "function");
   const buyerPicker = makePicker("customerId", customerLabel, {
     historyScope: "customer",
-    canHistory: Boolean(customerId && !buyerChanged),
+    canHistory: Boolean(allowHistory && customerId && !buyerChanged),
   });
   const contractPicker = makePicker("contractId", contractLabel, {
     historyScope: "contract",
-    canHistory: Boolean(contractId && data.contract && !contractChanged),
+    canHistory: Boolean(allowHistory && contractId && data.contract && !contractChanged),
   });
   const respPicker = makePicker("responsibleId", card.responsibleFio || "");
 

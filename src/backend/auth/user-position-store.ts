@@ -3,6 +3,21 @@ import type { DatabaseSync } from "node:sqlite";
 import { RequestBodyError } from "../http/request-body.ts";
 import { parseRepairStatuses } from "../repairs/repair-card.ts";
 
+export const userPermissions = ["markup", "applicability", "repairs", "nomenclature", "purchasing", "personnel", "sales", "customers", "money"] as const;
+export type UserPermission = typeof userPermissions[number];
+
+export function parsePositionPermissions(value: unknown): UserPermission[] {
+  if (!Array.isArray(value) || value.some((permission) => typeof permission !== "string" || !userPermissions.includes(permission as UserPermission))) {
+    throw new RequestBodyError(400, "permissions must contain supported access values");
+  }
+  return [...new Set(value as UserPermission[])];
+}
+
+export function storedPositionPermissions(value: unknown): { permissions?: UserPermission[] } {
+  if (typeof value !== "string") return {};
+  return { permissions: parsePositionPermissions(JSON.parse(value)) };
+}
+
 export interface RepairVisibility {
   hideArticle: boolean;
   hideBrand: boolean;
@@ -101,6 +116,7 @@ export interface RepairPositionSettings {
   showStatus: boolean;
   showAssignee: boolean;
   canViewArchive?: boolean;
+  canViewCustomerHistory?: boolean;
   allowedStatusTargets?: string[];
   draftFields?: RepairDraftFieldSettings;
   goodsColumns?: RepairGoodsColumnSettings;
@@ -173,6 +189,7 @@ export const DEFAULT_EMPLOYEE_DAILY_REPORTS_SETTINGS: DailyReportsPositionSettin
 interface UserPosition extends RepairVisibility {
   id: string;
   name: string;
+  permissions?: UserPermission[];
   showAllOpenRepairs?: true;
   canChangeRepairStatus?: true;
   canAddOrderDrafts?: true;
@@ -284,6 +301,7 @@ function parseRepairSettings(value: unknown): RepairPositionSettings {
     showStatus,
     showAssignee,
     canViewArchive,
+    canViewCustomerHistory,
     allowedStatusTargets,
     draftFields,
     goodsColumns,
@@ -295,6 +313,9 @@ function parseRepairSettings(value: unknown): RepairPositionSettings {
   if (canViewArchive !== undefined && typeof canViewArchive !== "boolean") {
     throw new RequestBodyError(400, "Укажите корректный доступ к архиву заказ-нарядов.");
   }
+  if (canViewCustomerHistory !== undefined && typeof canViewCustomerHistory !== "boolean") {
+    throw new RequestBodyError(400, "Укажите корректный доступ к истории покупателя.");
+  }
   const parsedDraftFields = draftFields !== undefined ? parseDraftFields(draftFields) : undefined;
   const parsedGoodsColumns = goodsColumns !== undefined ? parseGoodsColumns(goodsColumns) : undefined;
   const parsedOrderRestrictions = orderRestrictions !== undefined ? parseOrderRestrictions(orderRestrictions) : undefined;
@@ -304,6 +325,7 @@ function parseRepairSettings(value: unknown): RepairPositionSettings {
       showStatus,
       showAssignee,
       ...(canViewArchive !== undefined ? { canViewArchive } : {}),
+      ...(canViewCustomerHistory !== undefined ? { canViewCustomerHistory } : {}),
       ...(allowedStatusTargets !== undefined ? { allowedStatusTargets: parseRepairStatuses(allowedStatusTargets) } : {}),
       ...(parsedDraftFields !== undefined ? { draftFields: parsedDraftFields } : {}),
       ...(parsedGoodsColumns !== undefined ? { goodsColumns: parsedGoodsColumns } : {}),
@@ -420,8 +442,36 @@ export class UserPositionStore {
       if (!columns.some((column) => column.name === "daily_reports_settings")) {
         database.exec("ALTER TABLE aggregator_user_positions ADD COLUMN daily_reports_settings TEXT");
       }
+      const needsPermissionsMigration = !columns.some((column) => column.name === "permissions");
+      if (needsPermissionsMigration) {
+        database.exec("ALTER TABLE aggregator_user_positions ADD COLUMN permissions TEXT");
+      }
       if (!database.prepare("PRAGMA table_info(aggregator_users)").all().some((column) => column.name === "position_id")) {
         database.exec("ALTER TABLE aggregator_users ADD COLUMN position_id TEXT REFERENCES aggregator_user_positions(id)");
+      }
+      if (needsPermissionsMigration) {
+        const positionRows = database.prepare("SELECT id FROM aggregator_user_positions").all();
+        const usersByPosition = database.prepare("SELECT permissions FROM aggregator_users WHERE position_id = ? AND is_admin = 0");
+        const setPosPermissions = database.prepare("UPDATE aggregator_user_positions SET permissions = ? WHERE id = ?");
+        for (const posRow of positionRows) {
+          const posId = posRow.id as string;
+          const union = new Set<UserPermission>();
+          for (const userRow of usersByPosition.all(posId)) {
+            if (typeof userRow.permissions !== "string") continue;
+            try {
+              const parsed = JSON.parse(userRow.permissions);
+              if (Array.isArray(parsed)) {
+                for (const item of parsed) {
+                  if (typeof item === "string" && userPermissions.includes(item as UserPermission)) {
+                    union.add(item as UserPermission);
+                  }
+                }
+              }
+            } catch { /* Ignore malformed legacy permissions JSON during migration. */ }
+          }
+          const ordered = userPermissions.filter((perm) => union.has(perm));
+          setPosPermissions.run(JSON.stringify(ordered), posId);
+        }
       }
       database.exec(`CREATE INDEX IF NOT EXISTS aggregator_users_position_idx ON aggregator_users (position_id);
         COMMIT;`);
@@ -429,8 +479,9 @@ export class UserPositionStore {
   }
 
   list(): UserPosition[] {
-    return this.database.prepare("SELECT id, name, hide_article, hide_brand, all_open_repairs, can_change_repair_status, can_add_order_drafts, repair_settings, pricing_settings, money_settings, daily_reports_settings FROM aggregator_user_positions ORDER BY name_key").all()
+    return this.database.prepare("SELECT id, name, permissions, hide_article, hide_brand, all_open_repairs, can_change_repair_status, can_add_order_drafts, repair_settings, pricing_settings, money_settings, daily_reports_settings FROM aggregator_user_positions ORDER BY name_key").all()
       .map((row) => ({ id: row.id as string, name: row.name as string, hideArticle: row.hide_article === 1, hideBrand: row.hide_brand === 1,
+        ...storedPositionPermissions(row.permissions),
         ...(row.all_open_repairs === 1 ? { showAllOpenRepairs: true } : {}),
         ...(row.can_change_repair_status === 1 ? { canChangeRepairStatus: true } : {}),
         ...(row.can_add_order_drafts === 1 ? { canAddOrderDrafts: true } : {}),
@@ -447,7 +498,7 @@ export class UserPositionStore {
   }
 
   save(value: unknown, create: boolean): UserPosition {
-    const { name: rawName, hideArticle, hideBrand, showAllOpenRepairs, canChangeRepairStatus, canAddOrderDrafts, repairSettings, pricingSettings, moneySettings, dailyReportsSettings, id: rawId } = positionPayload(value);
+    const { name: rawName, permissions: rawPermissions, hideArticle, hideBrand, showAllOpenRepairs, canChangeRepairStatus, canAddOrderDrafts, repairSettings, pricingSettings, moneySettings, dailyReportsSettings, id: rawId } = positionPayload(value);
     const name = typeof rawName === "string" && !/[\u0000-\u001f\u007f-\u009f]/.test(rawName)
       ? rawName.trim().replace(/\s+/g, " ") : "";
     if (!name || name.length > 100) throw new RequestBodyError(400, "Укажите название должности длиной до 100 символов.");
@@ -466,15 +517,16 @@ export class UserPositionStore {
     const id = create ? randomBytes(16).toString("hex") : parsePositionId(rawId);
     const key = name.toLocaleLowerCase("ru-RU");
     const flags = [Number(hideArticle), Number(hideBrand)];
+    const permissions = rawPermissions === undefined ? null : JSON.stringify(parsePositionPermissions(rawPermissions));
     const settings = repairSettings === undefined ? null : JSON.stringify(parseRepairSettings(repairSettings));
     const pricing = pricingSettings === undefined ? null : JSON.stringify(parsePricingSettings(pricingSettings));
     const money = moneySettings === undefined ? null : JSON.stringify(parseMoneySettings(moneySettings));
     const dailyReports = dailyReportsSettings === undefined ? null : JSON.stringify(parseDailyReportsSettings(dailyReportsSettings));
     const result = create
-      ? this.database.prepare(`INSERT INTO aggregator_user_positions (id, name, name_key, hide_article, hide_brand, all_open_repairs, can_change_repair_status, can_add_order_drafts, repair_settings, pricing_settings, money_settings, daily_reports_settings)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(name_key) DO NOTHING RETURNING all_open_repairs, can_change_repair_status, can_add_order_drafts, repair_settings, pricing_settings, money_settings, daily_reports_settings`)
-        .get(id, name, key, ...flags, Number(showAllOpenRepairs === true), Number(canChangeRepairStatus === true), Number(canAddOrderDrafts === true), settings, pricing, money, dailyReports)
-      : this.database.prepare(`UPDATE aggregator_user_positions SET name=?, name_key=?, hide_article=?, hide_brand=?,
+      ? this.database.prepare(`INSERT INTO aggregator_user_positions (id, name, name_key, permissions, hide_article, hide_brand, all_open_repairs, can_change_repair_status, can_add_order_drafts, repair_settings, pricing_settings, money_settings, daily_reports_settings)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(name_key) DO NOTHING RETURNING permissions, all_open_repairs, can_change_repair_status, can_add_order_drafts, repair_settings, pricing_settings, money_settings, daily_reports_settings`)
+        .get(id, name, key, permissions, ...flags, Number(showAllOpenRepairs === true), Number(canChangeRepairStatus === true), Number(canAddOrderDrafts === true), settings, pricing, money, dailyReports)
+      : this.database.prepare(`UPDATE aggregator_user_positions SET name=?, name_key=?, permissions=COALESCE(?, permissions), hide_article=?, hide_brand=?,
           all_open_repairs=COALESCE(?, all_open_repairs), can_change_repair_status=COALESCE(?, can_change_repair_status),
           can_add_order_drafts=COALESCE(?, can_add_order_drafts),
           repair_settings=COALESCE(?, repair_settings),
@@ -482,15 +534,17 @@ export class UserPositionStore {
           money_settings=COALESCE(?, money_settings),
           daily_reports_settings=COALESCE(?, daily_reports_settings)
           WHERE id=? AND NOT EXISTS (SELECT 1 FROM aggregator_user_positions WHERE name_key=? AND id<>?)
-          RETURNING all_open_repairs, can_change_repair_status, can_add_order_drafts, repair_settings, pricing_settings, money_settings, daily_reports_settings`)
-        .get(name, key, ...flags, showAllOpenRepairs === undefined ? null : Number(showAllOpenRepairs),
+          RETURNING permissions, all_open_repairs, can_change_repair_status, can_add_order_drafts, repair_settings, pricing_settings, money_settings, daily_reports_settings`)
+        .get(name, key, permissions, ...flags, showAllOpenRepairs === undefined ? null : Number(showAllOpenRepairs),
           canChangeRepairStatus === undefined ? null : Number(canChangeRepairStatus),
           canAddOrderDrafts === undefined ? null : Number(canAddOrderDrafts), settings, pricing, money, dailyReports, id, key, id);
     if (!result) {
       if (!create) this.requireExisting(id);
       throw new RequestBodyError(409, "Должность с таким названием уже есть.");
     }
-    return { id, name, hideArticle, hideBrand, ...(result.all_open_repairs === 1 ? { showAllOpenRepairs: true } : {}),
+    return { id, name, hideArticle, hideBrand,
+      ...storedPositionPermissions(result.permissions),
+      ...(result.all_open_repairs === 1 ? { showAllOpenRepairs: true } : {}),
       ...(result.can_change_repair_status === 1 ? { canChangeRepairStatus: true } : {}),
       ...(result.can_add_order_drafts === 1 ? { canAddOrderDrafts: true } : {}),
       ...storedRepairSettings(result.repair_settings),

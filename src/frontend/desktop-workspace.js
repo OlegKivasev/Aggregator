@@ -13,7 +13,7 @@ import {
   getDesktopRepairOrders,
   restoreDesktopRepairOrders,
   suspendActiveDesktopRepairOrder,
-} from "./repair-order-view.js?v=partial-import-17";
+} from "./repair-order-view.js?v=partial-import-18";
 import {
   activateDesktopReceipt,
   activateDesktopRelatedDoc,

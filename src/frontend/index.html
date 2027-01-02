@@ -14,7 +14,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/styles.css?v=auth-device-gate-2" />
+    <link rel="stylesheet" href="/styles.css?v=auth-device-gate-3" />
     <link rel="stylesheet" href="/product-card.css?v=pcard-redesign-4" />
     <link rel="stylesheet" href="/order-notifications.css?v=positions-sections-1" />
     <link rel="stylesheet" href="/documents.css?v=dg-93" />
@@ -3076,18 +3076,7 @@
         <label class="field" for="user-fio"><span>ФИО</span><input id="user-fio" type="text" autocomplete="off" maxlength="256" required autofocus></label>
         <label class="field" for="user-password"><span>Пароль</span><span class="password-field"><input id="user-password" type="password" autocomplete="new-password" minlength="3" maxlength="4096" required><button class="password-toggle" type="button" aria-label="Показать пароль" aria-controls="user-password"><span aria-hidden="true">&#128065;</span></button></span></label>
         <label class="field" for="user-position"><span>Должность</span><select id="user-position" data-user-position><option value="">Без должности</option></select></label>
-        <fieldset class="supplier-options__list" id="user-permissions">
-          <legend>Доступные формы</legend>
-          <label><input type="checkbox" value="markup"><span>Проценка</span></label>
-          <label><input type="checkbox" value="applicability"><span>Применимость</span></label>
-          <label><input type="checkbox" value="nomenclature"><span>Номенклатура</span></label>
-          <label><input type="checkbox" value="purchasing"><span>Закупки</span></label>
-          <label><input type="checkbox" value="sales"><span>Продажи / РМК (Касса)</span></label>
-          <label><input type="checkbox" value="customers"><span>Покупатели</span></label>
-          <label><input type="checkbox" value="money"><span>Деньги</span></label>
-          <label><input type="checkbox" value="personnel"><span>Компания</span></label>
-          <label><input type="checkbox" value="repairs"><span>Заказ-наряды</span></label>
-        </fieldset>
+        <div class="user-position-perms-box" id="user-create-position-perms" aria-live="polite"></div>
         <label class="users-ip-access-box__toggle users-auto-rmk-shift-toggle">
           <input id="user-auto-rmk-shift" type="checkbox">
           <span>Автосмена РМК: при входе открывать кассу и спрашивать смену, при выходе и автовыходе закрывать смену</span>
@@ -3290,11 +3279,11 @@
       </header>
       <div id="user-positions-directory" class="user-positions-directory">
         <div class="user-positions-directory__bar">
-          <p class="settings-drawer__hint">Доступ к самим разделам задаётся в карточке сотрудника, а должность управляет функциями внутри каждого раздела.</p>
+          <p class="settings-drawer__hint">Доступ к разделам и права внутри каждого раздела назначаются на должность и автоматически применяются ко всем сотрудникам с этой должностью.</p>
           <button class="btn btn-primary users-settings__create" id="user-positions-add" type="button">Новая должность</button>
         </div>
         <ul id="user-positions-list" class="user-positions-list"></ul>
-        <p id="user-positions-empty" class="settings-drawer__hint user-positions-empty" hidden>Должностей пока нет. Создайте первую должность, чтобы задать права по разделам.</p>
+        <p id="user-positions-empty" class="settings-drawer__hint user-positions-empty" hidden>Должностей пока нет. Создайте первую должность, чтобы задать разделы и права.</p>
       </div>
       <form id="user-positions-form" class="user-positions-form" hidden>
         <div class="user-positions-form__top">
@@ -3302,6 +3291,20 @@
             <span>Название</span>
             <input name="name" type="text" maxlength="100" autocomplete="off" placeholder="Например: Менеджер по подбору" required>
           </label>
+          <fieldset class="user-positions-sections-picker" id="user-position-permissions">
+            <legend>Доступные разделы должности</legend>
+            <div class="user-positions-sections-grid">
+              <label><input type="checkbox" name="positionPerm" value="markup"><span>Проценка</span></label>
+              <label><input type="checkbox" name="positionPerm" value="applicability"><span>Применимость</span></label>
+              <label><input type="checkbox" name="positionPerm" value="nomenclature"><span>Номенклатура</span></label>
+              <label><input type="checkbox" name="positionPerm" value="purchasing"><span>Закупки</span></label>
+              <label><input type="checkbox" name="positionPerm" value="sales"><span>Продажи / РМК (Касса)</span></label>
+              <label><input type="checkbox" name="positionPerm" value="customers"><span>Покупатели</span></label>
+              <label><input type="checkbox" name="positionPerm" value="money"><span>Деньги</span></label>
+              <label><input type="checkbox" name="positionPerm" value="personnel"><span>Компания</span></label>
+              <label><input type="checkbox" name="positionPerm" value="repairs"><span>Заказ-наряды</span></label>
+            </div>
+          </fieldset>
         </div>
         <div class="user-positions-workspace">
           <nav class="user-positions-nav" id="user-positions-nav" role="tablist" aria-label="Разделы должности">
@@ -3325,14 +3328,14 @@
               <span class="user-positions-nav__label">Ежедневные отчёты</span>
               <span class="user-positions-nav__badge" id="user-position-badge-daily-reports">Скрыто</span>
             </button>
-            <p class="user-positions-nav__note" id="user-position-sections-note">Права на открытие разделов выдаются в карточке пользователя. Настройки должности применяются к открытым ему разделам.</p>
-            <button type="button" class="pos-link-btn user-positions-nav__toggle-all" id="user-position-show-all-sections" hidden>Показать все разделы</button>
+            <p class="user-positions-nav__note" id="user-position-sections-note">Отметьте нужные разделы выше — все сотрудники с этой должностью автоматически получат к ним доступ.</p>
+            <button type="button" class="pos-link-btn user-positions-nav__toggle-all" id="user-position-show-all-sections" hidden>Показать все настройки</button>
           </nav>
 
           <div class="user-positions-panels">
             <div class="user-positions-no-sections" id="user-position-no-sections" hidden>
-              <p>У сотрудников с этой должностью не включены вкладки «Проценка», «Заказ-наряды» и «Деньги».</p>
-              <button type="button" class="btn btn-light" id="user-position-no-sections-show-all">Показать все разделы</button>
+              <p>Для выбранных разделов дополнительные настройки не требуются.</p>
+              <button type="button" class="btn btn-light" id="user-position-no-sections-show-all">Показать все настройки</button>
             </div>
             <section class="user-positions-panel" id="user-position-panel-pricing" role="tabpanel" aria-labelledby="user-position-tab-pricing" data-position-panel="pricing">
               <div class="pos-section-head">
@@ -3500,6 +3503,10 @@
                 <div class="pos-toggle">
                   <label class="pos-toggle__label"><input name="canViewArchive" type="checkbox"><span>Показывать архив заказ-нарядов</span></label>
                   <p class="pos-toggle__desc">Открывает вкладку «Архив» и поиск завершённых и отменённых заказов.</p>
+                </div>
+                <div class="pos-toggle">
+                  <label class="pos-toggle__label"><input name="canViewCustomerHistory" type="checkbox"><span>Открывать историю покупателя (товары и работы)</span></label>
+                  <p class="pos-toggle__desc">Позволяет из заказ-наряда и архива переходить в покупателя и договор для просмотра истории его товаров, работ и прошлых документов. По умолчанию отключено.</p>
                 </div>
                 <div class="pos-toggle">
                   <label class="pos-toggle__label"><input name="canChangeRepairStatus" type="checkbox"><span>Менять статус заказ-наряда</span></label>
@@ -4001,7 +4008,7 @@ OEM-артикул: 09117557 | Chevrolet</pre></div>
       </div>
     </aside>
 
-    <script type="module" src="/auth-ui.js?v=tasks-2"></script>
+    <script type="module" src="/auth-ui.js?v=tasks-4"></script>
     <dialog class="personnel-dialog salary-receipt-dialog employee-worksheet-dialog" id="employee-worksheet-dialog" aria-labelledby="employee-worksheet-title">
       <header class="personnel-dialog__header">
         <div class="personnel-dialog__heading">
@@ -4079,8 +4086,8 @@ OEM-артикул: 09117557 | Chevrolet</pre></div>
     </dialog>
 
     <script type="module" src="/theme-ui.js?v=ny-3"></script>
-    <script type="module" src="/app.js?v=partial-import-4"></script>
-    <script type="module" src="/applicability.js?v=tasks-3"></script>
+    <script type="module" src="/app.js?v=partial-import-5"></script>
+    <script type="module" src="/applicability.js?v=tasks-4"></script>
     <script type="module" src="/applicability-proxy-settings.js"></script>
     <script type="module" src="/vk-notifications-settings.js"></script>
     <script type="module" src="/order-notifications-ui.js?v=positions-sections-1"></script>

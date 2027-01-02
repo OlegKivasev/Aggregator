@@ -1,5 +1,5 @@
 import { setupUserListOrder } from "./user-list-order.js";
-import { setupUserPositions } from "./user-positions-ui.js?v=positions-sections-10";
+import { setupUserPositions } from "./user-positions-ui.js?v=positions-sections-12";
 import { reportClientDeviceHintOnce, setupDeviceAccessUi } from "./device-access-ui.js?v=device-gate-2";
 import { getPricingAccess } from "./pricing-access.js";
 
@@ -34,8 +34,19 @@ const userCreateCancelButtons = [...document.querySelectorAll("[data-user-create
 const userFioInput = document.querySelector("#user-fio");
 const userPasswordInput = document.querySelector("#user-password");
 const userPositionInput = document.querySelector("#user-position");
+const userCreatePositionPerms = document.querySelector("#user-create-position-perms");
 const userAutoRmkShiftInput = document.querySelector("#user-auto-rmk-shift");
-const permissionInputs = [...document.querySelectorAll("#user-permissions input[type=checkbox]")];
+const SECTION_PERMISSIONS = [
+  { value: "markup", label: "Проценка" },
+  { value: "applicability", label: "Применимость" },
+  { value: "nomenclature", label: "Номенклатура" },
+  { value: "purchasing", label: "Закупки" },
+  { value: "sales", label: "Продажи / РМК (Касса)" },
+  { value: "customers", label: "Покупатели" },
+  { value: "money", label: "Деньги" },
+  { value: "personnel", label: "Компания" },
+  { value: "repairs", label: "Заказ-наряды" },
+];
 const userTotpDialog = document.querySelector("#user-totp-dialog");
 const userTotpSubtitle = document.querySelector("#user-totp-subtitle");
 const userTotpWarning = document.querySelector("#user-totp-warning");
@@ -67,7 +78,47 @@ const messageFor = async (response, fallback) => {
   }
 };
 
-const positionsUi = setupUserPositions(messageFor);
+const positionsUi = setupUserPositions(messageFor, {
+  onPositionsChanged: () => {
+    updateCreatePositionPreview();
+    if (window.aggregatorAuthState?.user?.isAdmin) {
+      void loadUsers().catch(() => {});
+    }
+  },
+});
+
+const renderPositionPermissionsPreview = (el, { isAdmin = false, positionId = "", legacyPermissions = [] } = {}) => {
+  if (!el) return;
+  if (isAdmin) {
+    el.dataset.tone = "admin";
+    el.textContent = "Администратор — полный доступ ко всем разделам.";
+    return;
+  }
+  if (positionId) {
+    const text = positionsUi.formatPositionPermissionsText(positionId);
+    if (text) {
+      el.dataset.tone = "active";
+      el.textContent = `Разделы должности: ${text}`;
+    } else {
+      el.dataset.tone = "empty";
+      el.textContent = "В выбранной должности разделы ещё не включены — отметьте их в «Должностях».";
+    }
+    return;
+  }
+  if (Array.isArray(legacyPermissions) && legacyPermissions.length > 0) {
+    const labels = legacyPermissions.map((perm) => PERMISSION_LABELS[perm] ?? perm).join(", ");
+    el.dataset.tone = "empty";
+    el.textContent = `Должность не выбрана (старые права: ${labels}). Выберите должность — при сохранении «Без должности» доступ к разделам закроется.`;
+    return;
+  }
+  el.dataset.tone = "empty";
+  el.textContent = "Должность не выбрана — доступ к разделам закрыт. Выберите должность выше (разделы настраиваются в «Должностях»).";
+};
+
+function updateCreatePositionPreview() {
+  renderPositionPermissionsPreview(userCreatePositionPerms, { positionId: userPositionInput?.value ?? "" });
+}
+userPositionInput?.addEventListener("change", updateCreatePositionPreview);
 const deviceAccessUi = setupDeviceAccessUi(messageFor);
 void reportClientDeviceHintOnce();
 
@@ -587,7 +638,7 @@ const renderUsers = (users) => {
       <p class="settings-drawer__hint" data-onec-user-hint>${oneCUserDefaultHint}</p>
       <label class="field"><span>Новый пароль</span><span class="password-field"><input name="password" type="password" autocomplete="new-password" data-bwignore="true" data-1p-ignore="true" data-lpignore="true" minlength="3" maxlength="4096"><button class="password-toggle" type="button" aria-label="Показать пароль" aria-pressed="false"><span aria-hidden="true">&#128065;</span></button></span></label>
       <p class="settings-drawer__hint">Оставьте пароль пустым, чтобы сохранить текущий.</p>
-      <fieldset class="supplier-options__list"><legend>Доступные формы</legend></fieldset>
+      <div class="user-position-perms-box" data-user-position-perms aria-live="polite"></div>
       <div class="users-security-card" data-user-security-card>
         <button type="button" class="users-security-card__header" data-user-security-toggle aria-expanded="false">
           <span class="users-security-card__title">${user.isAdmin ? "Безопасность, 2FA и автовыход" : "Безопасность, доступ по IP, 2FA и автовыход"}</span>
@@ -643,7 +694,17 @@ const renderUsers = (users) => {
     const fioInput = form.elements.namedItem("fio");
     fioInput.value = user.fio;
     const positionInput = form.elements.namedItem("positionId");
+    const positionPermsBox = form.querySelector("[data-user-position-perms]");
     positionsUi.fillSelect(positionInput, user.positionId);
+    const syncPositionPermsBox = () => {
+      renderPositionPermissionsPreview(positionPermsBox, {
+        isAdmin: user.isAdmin,
+        positionId: positionInput.value,
+        legacyPermissions: !positionInput.value && !user.positionId ? user.permissions : [],
+      });
+    };
+    syncPositionPermsBox();
+    positionInput.addEventListener("change", syncPositionPermsBox);
     const oneCUserSelect = form.elements.namedItem("oneCUserId");
     const oneCUserHint = form.querySelector("[data-onec-user-hint]");
     if (oneCUserSelect) {
@@ -744,8 +805,8 @@ const renderUsers = (users) => {
         Array.isArray(cfg?.remotePermissions) ? cfg.remotePermissions : DEFAULT_REMOTE_IP_PERMISSIONS,
       );
       ipRemotePermsBox.replaceChildren();
-      for (const source of permissionInputs) {
-        const permVal = source.value;
+      for (const perm of SECTION_PERMISSIONS) {
+        const permVal = perm.value;
         const lbl = document.createElement("label");
         lbl.className = "users-ip-perm-option";
         const cb = document.createElement("input");
@@ -753,7 +814,7 @@ const renderUsers = (users) => {
         cb.value = permVal;
         cb.checked = remoteSet.has(permVal);
         const txt = document.createElement("span");
-        txt.textContent = PERMISSION_LABELS[permVal] || source.closest("label")?.textContent || permVal;
+        txt.textContent = PERMISSION_LABELS[permVal] || perm.label || permVal;
         lbl.append(cb, txt);
         ipRemotePermsBox.append(lbl);
       }
@@ -803,19 +864,6 @@ const renderUsers = (users) => {
         });
       }
     });
-    const fieldset = form.querySelector("fieldset");
-    for (const source of permissionInputs) {
-      const label = document.createElement("label");
-      const input = document.createElement("input");
-      input.type = "checkbox";
-      input.value = source.value;
-      input.checked = user.isAdmin || user.permissions.includes(source.value);
-      input.disabled = user.isAdmin;
-      const text = document.createElement("span");
-      text.textContent = source.closest("label").textContent;
-      label.append(input, text);
-      fieldset.append(label);
-    }
     const feedback = form.querySelector(".auth-feedback");
     const saveButton = form.querySelector('[type="submit"]');
     const actions = form.querySelector(".auth-actions");
@@ -898,7 +946,6 @@ const renderUsers = (users) => {
           id: user.id, fio: fioInput.value,
           ...(passwordInput.value ? { password: passwordInput.value } : {}),
           positionId: positionInput.value || null,
-          permissions: [...fieldset.querySelectorAll("input:checked")].map((input) => input.value),
           autoLogoutTime: autoLogoutEnabledInput.checked ? (autoLogoutTimeInput.value || "00:00") : null,
           autoRmkShift: Boolean(autoRmkShiftInput?.checked),
           ...(!user.isAdmin && ipEnabledInput ? {
@@ -950,6 +997,7 @@ const renderUsers = (users) => {
         fioInput.value = user.fio;
         permissions.textContent = accessLabel(user);
         positionsUi.updateSummary(positionSummary, user.positionId);
+        syncPositionPermsBox();
         updateOneCSummary();
         syncAutoLogoutControls();
         syncIpRestrictionsControls();
@@ -1199,6 +1247,7 @@ let creatingUser = false;
 userCreateOpen?.addEventListener("click", () => {
   usersFeedback.textContent = "";
   delete usersFeedback.dataset.state;
+  updateCreatePositionPreview();
   userCreateDialog.showModal();
 });
 for (const button of userCreateCancelButtons) {
@@ -1227,12 +1276,11 @@ userCreateForm?.addEventListener("submit", async (event) => {
   userCreateSubmit.disabled = true;
   userCreateCancelButtons.forEach((button) => { button.disabled = true; });
   userCreateFeedback.textContent = "";
-  const permissions = permissionInputs.filter((input) => input.checked).map((input) => input.value);
   try {
     const response = await fetch("/api/users", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ fio: userFioInput.value, password: userPasswordInput.value, permissions,
+      body: JSON.stringify({ fio: userFioInput.value, password: userPasswordInput.value,
         autoRmkShift: Boolean(userAutoRmkShiftInput?.checked),
         ...(userPositionInput.value ? { positionId: userPositionInput.value } : {}) }),
       signal: AbortSignal.timeout(15_000),

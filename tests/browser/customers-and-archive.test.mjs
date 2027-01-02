@@ -692,6 +692,8 @@ test("Покупатели (список, карточка, договоры, т
     }
 
     // 4. Restricted Mechanic (only repairs permission, NO customers tab, hideArticle + hideBrand)
+    // 4a. By default (canViewCustomerHistory NOT enabled): customer & contract MUST NOT be clickable in active repair,
+    //     in PC header, or in archive document, and direct /history HTTP requests MUST fail with 403 (0 1C history calls).
     const mechContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const mechPage = await mechContext.newPage();
     mechPage.on("pageerror", (err) => pageErrors.push(err.message));
@@ -702,15 +704,66 @@ test("Покупатели (список, карточка, договоры, т
       }
       return url.startsWith(origin) ? route.continue() : route.abort();
     });
-    await mechPage.request.post(`${origin}/api/auth/login`, { data: { fio: "Иван Механик", password: "mech-password" } });
-    await mechPage.addInitScript(() => localStorage.setItem("autoservice.desktopWorkspaceEnabled", "0"));
+    const mechLoginRes = await mechPage.request.post(`${origin}/api/auth/login`, { data: { fio: "Иван Механик", password: "mech-password" } });
+    assert.equal(mechLoginRes.status(), 200);
+    await mechPage.addInitScript(() => {
+      if (localStorage.getItem("autoservice.desktopWorkspaceEnabled") === null) {
+        localStorage.setItem("autoservice.desktopWorkspaceEnabled", "0");
+      }
+    });
     await mechPage.goto(origin);
     await mechPage.getByRole("button", { name: /Открыть заказ-наряд НФНФ-003001/ }).waitFor();
     assert.equal(await mechPage.locator("#customers-function-tab").isVisible(), false);
 
-    // Open active repair order -> click clickable Contract link -> opens inline History Dialog with masked articles & brands!
+    // Open active repair order -> verify customer & contract are plain text with 0 clickable history links
     await mechPage.getByRole("button", { name: /Открыть заказ-наряд НФНФ-003001/ }).click();
     const mechOrder = mechPage.locator("dialog.repair-order[open]");
+    await mechOrder.getByText("ООО «Автопарк»").waitFor();
+    await mechOrder.getByText("ГАЗель NEXT | В456ОР163").waitFor();
+    assert.equal(await mechOrder.locator(".repair-order-fact-link").count(), 0, "Customer/contract links must be disabled by default for employees");
+    await mechOrder.locator(".repair-order-close").click();
+
+    // Direct API call to archive history must return 403 immediately with 0 1C calls
+    const historyCallsBeforeDenied = workerCalls.filter((c) => c.view === "history").length;
+    const deniedArchHist = await mechPage.request.get(`${origin}/api/repairs/archive/${archivedWorkOrderId}/history`);
+    assert.equal(deniedArchHist.status(), 403, "Archive customer history endpoint must return 403 when disabled");
+    assert.equal(workerCalls.filter((c) => c.view === "history").length, historyCallsBeforeDenied, "Denied history request must queue 0 1C jobs");
+
+    // Verify PC Desktop Workspace inline header also hides ↗ history buttons by default
+    await mechPage.evaluate(() => localStorage.setItem("autoservice.desktopWorkspaceEnabled", "1"));
+    await mechPage.reload();
+    await mechPage.waitForFunction(() => window.aggregatorAuthState?.ready && document.documentElement.classList.contains("desktop-workspace"));
+    await mechPage.evaluate(() => document.dispatchEvent(new CustomEvent("dw-open-function", { detail: { key: "repairs" } })));
+    await mechPage.locator("#repairs-function .dg-row", { hasText: "3001" }).first().waitFor({ state: "visible", timeout: 10000 });
+    await mechPage.locator("#repairs-function .dg-row", { hasText: "3001" }).first().dblclick();
+    await mechPage.locator(".dg-ro-header").waitFor({ state: "visible", timeout: 10000 });
+    assert.equal(await mechPage.locator('.dg-ro-header button[title*="историю"]').count(), 0, "PC header must hide customer/contract history buttons by default");
+
+    // 4b. Admin enables canViewCustomerHistory in position settings via UI/API -> mechanic CAN open inline history with masked articles & brands!
+    const enableHistRes = await fetch(`${origin}/api/users/positions`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({
+        id: positionId,
+        name: "Механик",
+        hideArticle: true,
+        hideBrand: true,
+        showAllOpenRepairs: true,
+        repairSettings: {
+          statuses: [],
+          showStatus: false,
+          showAssignee: false,
+          canViewArchive: true,
+          canViewCustomerHistory: true,
+        },
+      }),
+    });
+    assert.equal(enableHistRes.status, 200);
+
+    await mechPage.evaluate(() => localStorage.setItem("autoservice.desktopWorkspaceEnabled", "0"));
+    await mechPage.reload();
+    await mechPage.getByRole("button", { name: /Открыть заказ-наряд НФНФ-003001/ }).waitFor();
+    await mechPage.getByRole("button", { name: /Открыть заказ-наряд НФНФ-003001/ }).click();
     await mechOrder.locator('.repair-order-fact-link[data-repair-history-scope="contract"]').click();
     const inlineHistory = mechPage.locator(".customer-history-dialog[open]");
     await inlineHistory.waitFor();
@@ -726,6 +779,7 @@ test("Покупатели (список, карточка, договоры, т
   } finally {
     stopWorker = true;
     if (browser) await browser.close();
+    server.closeAllConnections();
     await new Promise((done) => server.close(done));
     process.env.GARAGE_DB_PATH = previous[0];
     process.env.ONEC_REPAIRS_INTEGRATION_SECRET = previous[1];

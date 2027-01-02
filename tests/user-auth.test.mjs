@@ -566,3 +566,249 @@ test("tracks user online presence and lastSeenAt across login, ping, inactivity,
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("repair customer history is disabled by default for employees without customers permission and configurable per position", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "aggregator-customer-history-perm-"));
+  const previousPath = process.env.GARAGE_DB_PATH;
+  const previousSecret = process.env.ONEC_REPAIRS_INTEGRATION_SECRET;
+  const dbPath = join(directory, "garage.sqlite");
+  process.env.GARAGE_DB_PATH = dbPath;
+  process.env.ONEC_REPAIRS_INTEGRATION_SECRET = "test-secret-0123456789abcdef0123456789";
+  const auth = new UserAuthService(dbPath, "Администратор", "admin-password-123");
+  const server = createAggregatorServer({
+    application: { streamSearch: async () => {}, listSupplierSessions: () => [] },
+    publicDir: resolve("src/frontend"),
+    auth,
+  });
+  await new Promise((resolvePromise, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolvePromise);
+  });
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const adminCookie = await login(baseUrl, "Администратор", "admin-password-123");
+
+    // Invalid non-boolean value must return 400
+    const badPos = await fetch(`${baseUrl}/api/users/positions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({
+        name: "Невалидная",
+        hideArticle: false,
+        hideBrand: false,
+        repairSettings: { statuses: [], showStatus: false, showAssignee: false, canViewCustomerHistory: "yes" },
+      }),
+    });
+    assert.equal(badPos.status, 400);
+
+    // Create default position (canViewCustomerHistory omitted -> disabled by default)
+    const createPos = await fetch(`${baseUrl}/api/users/positions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({
+        name: "Механик без истории",
+        hideArticle: false,
+        hideBrand: false,
+        repairSettings: { statuses: [], showStatus: false, showAssignee: false, canViewArchive: true },
+      }),
+    });
+    assert.equal(createPos.status, 201);
+    const { position } = await createPos.json();
+    assert.equal(position.repairSettings?.canViewCustomerHistory, undefined);
+
+    const createEmp = await fetch(`${baseUrl}/api/users`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({
+        fio: "Петров Механик",
+        password: "emp-password-123",
+        permissions: ["repairs"],
+        positionId: position.id,
+      }),
+    });
+    assert.equal(createEmp.status, 201);
+    const empCookie = await login(baseUrl, "Петров Механик", "emp-password-123");
+
+    // GET /api/repairs must NOT expose canOpenCustomerHistory or canOpenCustomers by default
+    const repairsRes = await fetch(`${baseUrl}/api/repairs`, { headers: { Cookie: empCookie } });
+    assert.equal(repairsRes.status, 200);
+    const repairsBody = await repairsRes.json();
+    assert.equal(Boolean(repairsBody.canOpenCustomers), false);
+    assert.equal(Boolean(repairsBody.canOpenCustomerHistory), false);
+
+    // All 4 customer history routes in repairs MUST reject with 403 immediately (without queuing 1C jobs)
+    const fakeUuid = "11111111-1111-4111-8111-111111111111";
+    const fakeDocUuid = "22222222-2222-4222-8222-222222222222";
+    for (const path of [
+      `/api/repairs/refresh/${fakeUuid}/history`,
+      `/api/repairs/refresh/${fakeUuid}/history/documents/${fakeDocUuid}`,
+      `/api/repairs/archive/${fakeUuid}/history`,
+      `/api/repairs/archive/${fakeUuid}/history/documents/${fakeDocUuid}`,
+    ]) {
+      const denied = await fetch(`${baseUrl}${path}`, { headers: { Cookie: empCookie } });
+      assert.equal(denied.status, 403, `Expected 403 on ${path} when canViewCustomerHistory is disabled`);
+    }
+
+    // Enable canViewCustomerHistory in position settings -> /api/repairs exposes canOpenCustomerHistory: true
+    const patchPos = await fetch(`${baseUrl}/api/users/positions`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({
+        id: position.id,
+        name: "Механик с историей",
+        hideArticle: false,
+        hideBrand: false,
+        repairSettings: { statuses: [], showStatus: false, showAssignee: false, canViewArchive: true, canViewCustomerHistory: true },
+      }),
+    });
+    assert.equal(patchPos.status, 200);
+    const patched = await patchPos.json();
+    assert.equal(patched.position.repairSettings?.canViewCustomerHistory, true);
+
+    const repairsAfterRes = await fetch(`${baseUrl}/api/repairs`, { headers: { Cookie: empCookie } });
+    assert.equal(repairsAfterRes.status, 200);
+    const repairsAfterBody = await repairsAfterRes.json();
+    assert.equal(Boolean(repairsAfterBody.canOpenCustomers), false);
+    assert.equal(repairsAfterBody.canOpenCustomerHistory, true);
+  } finally {
+    server.closeAllConnections();
+    await new Promise((resolvePromise) => server.close(resolvePromise));
+    if (previousPath === undefined) delete process.env.GARAGE_DB_PATH; else process.env.GARAGE_DB_PATH = previousPath;
+    if (previousSecret === undefined) delete process.env.ONEC_REPAIRS_INTEGRATION_SECRET; else process.env.ONEC_REPAIRS_INTEGRATION_SECRET = previousSecret;
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("section permissions are managed on positions, apply immediately to assigned users, and migrate legacy DBs cleanly", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "aggregator-position-perms-"));
+  const previousPath = process.env.GARAGE_DB_PATH;
+  const previousSecret = process.env.ONEC_REPAIRS_INTEGRATION_SECRET;
+  const dbPath = join(directory, "garage.sqlite");
+  process.env.GARAGE_DB_PATH = dbPath;
+  process.env.ONEC_REPAIRS_INTEGRATION_SECRET = "test-secret-0123456789abcdef0123456789";
+  const auth = new UserAuthService(dbPath, "Администратор", "admin-password-123");
+  const server = createAggregatorServer({
+    application: { streamSearch: async () => {}, listSupplierSessions: () => [] },
+    publicDir: resolve("src/frontend"),
+    auth,
+  });
+  await new Promise((resolvePromise, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolvePromise);
+  });
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const adminCookie = await login(baseUrl, "Администратор", "admin-password-123");
+
+    // 1. Create position with explicit sections ["repairs"]
+    const posRes = await fetch(`${baseUrl}/api/users/positions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({
+        name: "Автомеханик",
+        permissions: ["repairs"],
+        hideArticle: false,
+        hideBrand: false,
+      }),
+    });
+    assert.equal(posRes.status, 201);
+    const { position } = await posRes.json();
+    assert.deepEqual(position.permissions, ["repairs"]);
+
+    // 2. Create employee with ONLY positionId (NO permissions field sent!)
+    const empRes = await fetch(`${baseUrl}/api/users`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({
+        fio: "Сидоров Механик",
+        password: "emp-password-123",
+        positionId: position.id,
+      }),
+    });
+    assert.equal(empRes.status, 201);
+    const { user: emp } = await empRes.json();
+    assert.deepEqual(emp.permissions, ["repairs"]);
+
+    const empCookie = await login(baseUrl, "Сидоров Механик", "emp-password-123");
+    assert.equal((await fetch(`${baseUrl}/api/repairs`, { headers: { Cookie: empCookie } })).status, 200);
+    assert.equal((await fetch(`${baseUrl}/api/customers`, { headers: { Cookie: empCookie } })).status, 403);
+
+    // 3. Updating sections on the position IMMEDIATELY updates the employee's session & API access!
+    const patchPos = await fetch(`${baseUrl}/api/users/positions`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({
+        id: position.id,
+        name: "Автомеханик",
+        permissions: ["markup", "applicability"],
+        hideArticle: false,
+        hideBrand: false,
+      }),
+    });
+    assert.equal(patchPos.status, 200);
+    const sessionAfter = await (await fetch(`${baseUrl}/api/auth/session`, { headers: { Cookie: empCookie } })).json();
+    assert.deepEqual(sessionAfter.user.permissions, ["markup", "applicability"]);
+    assert.equal((await fetch(`${baseUrl}/api/repairs`, { headers: { Cookie: empCookie } })).status, 403);
+
+    // 4. Clearing employee's position to null ("Без должности") removes all section access (fail-closed)
+    const clearPos = await fetch(`${baseUrl}/api/users`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({ id: emp.id, fio: emp.fio, positionId: null }),
+    });
+    assert.equal(clearPos.status, 200);
+    const clearedUser = (await clearPos.json()).user;
+    assert.deepEqual(clearedUser.permissions, []);
+    const sessionCleared = await (await fetch(`${baseUrl}/api/auth/session`, { headers: { Cookie: empCookie } })).json();
+    assert.deepEqual(sessionCleared.user.permissions, []);
+
+    // 5. Verify automatic zero-loss migration when opening a legacy SQLite DB without aggregator_user_positions.permissions
+    const { DatabaseSync } = await import("node:sqlite");
+    const legacyDbPath = join(directory, "legacy.sqlite");
+    const rawDb = new DatabaseSync(legacyDbPath);
+    rawDb.exec(`
+      CREATE TABLE aggregator_users (
+        id TEXT PRIMARY KEY NOT NULL,
+        fio TEXT NOT NULL,
+        fio_key TEXT NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL,
+        password_salt TEXT NOT NULL,
+        is_admin INTEGER NOT NULL CHECK (is_admin IN (0, 1)),
+        permissions TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        position_id TEXT
+      ) STRICT;
+      CREATE TABLE aggregator_user_positions (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        name_key TEXT NOT NULL UNIQUE,
+        hide_article INTEGER NOT NULL CHECK (hide_article IN (0, 1)),
+        hide_brand INTEGER NOT NULL CHECK (hide_brand IN (0, 1))
+      ) STRICT;
+    `);
+    const legacyPosId = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    rawDb.prepare("INSERT INTO aggregator_user_positions (id, name, name_key, hide_article, hide_brand) VALUES (?, ?, ?, 0, 0)")
+      .run(legacyPosId, "Мастер", "мастер");
+    rawDb.prepare("INSERT INTO aggregator_users (id, fio, fio_key, password_hash, password_salt, is_admin, permissions, created_at, position_id) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)")
+      .run("u1", "Иван 1", "иван 1", "h", "s", JSON.stringify(["repairs"]), "2026-01-01T00:00:00Z", legacyPosId);
+    rawDb.prepare("INSERT INTO aggregator_users (id, fio, fio_key, password_hash, password_salt, is_admin, permissions, created_at, position_id) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)")
+      .run("u2", "Иван 2", "иван 2", "h", "s", JSON.stringify(["markup", "repairs"]), "2026-01-01T00:00:00Z", legacyPosId);
+    rawDb.close();
+
+    const migratedAuth = new UserAuthService(legacyDbPath, "Администратор", "admin-password-123");
+    try {
+      const migratedDb = new DatabaseSync(legacyDbPath);
+      const migratedRow = migratedDb.prepare("SELECT permissions FROM aggregator_user_positions WHERE id = ?").get(legacyPosId);
+      migratedDb.close();
+      assert.deepEqual(JSON.parse(migratedRow.permissions), ["markup", "repairs"]);
+    } finally {
+      migratedAuth.close();
+    }
+  } finally {
+    server.closeAllConnections();
+    await new Promise((resolvePromise) => server.close(resolvePromise));
+    if (previousPath === undefined) delete process.env.GARAGE_DB_PATH; else process.env.GARAGE_DB_PATH = previousPath;
+    if (previousSecret === undefined) delete process.env.ONEC_REPAIRS_INTEGRATION_SECRET; else process.env.ONEC_REPAIRS_INTEGRATION_SECRET = previousSecret;
+    await rm(directory, { recursive: true, force: true });
+  }
+});

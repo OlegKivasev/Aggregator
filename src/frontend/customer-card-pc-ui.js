@@ -34,7 +34,7 @@ import {
   attachRuPhoneMask,
   showDocPostingOverlay,
 } from "./onec-ui-kit.js?v=dg-kit-31";
-import { formatDocumentFullTitle } from "./customer-history-view.js?v=customers-5";
+import { formatDocumentFullTitle } from "./customer-history-view.js?v=customers-6";
 
 const CONTRACTS_COL_PREFS = "autoservice.customerContractsCols.v1";
 const GOODS_COL_PREFS = "autoservice.customerGoodsCols.v1";

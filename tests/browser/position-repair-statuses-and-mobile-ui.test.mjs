@@ -344,6 +344,7 @@ test("position allowedStatusTargets and tablet/mobile work-order UI Kit colors",
     await posDialog.waitFor({ state: "visible" });
     await posDialog.getByRole("button", { name: "Новая должность" }).click();
     await posDialog.getByRole("textbox", { name: "Название" }).fill("Старший мастер");
+    await posDialog.locator('#user-position-permissions input[value="repairs"]').check();
     await posDialog.getByRole("tab", { name: /Заказ-наряды/ }).click();
 
     const changeCheck = posDialog.locator('input[name="canChangeRepairStatus"]');

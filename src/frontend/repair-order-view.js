@@ -1,13 +1,13 @@
 import { stateButton, openRelatedDocsForDocument, openCustomerReturnFromOrder } from "./documents.js";
 import { startCashReceiptFromOrder, startBankReceiptFromOrder } from "./payment-documents-ui.js?v=pay-9";
 import { openRepairHeader, projectedHeader } from "./repair-header.js?v=dg-ro-2";
-import { buildPcOrderHeader } from "./repair-order-pc-header.js?v=dg-ro-7";
+import { buildPcOrderHeader } from "./repair-order-pc-header.js?v=dg-ro-8";
 import { createIncomingPopover } from "./nomenclature-incoming-popover.js?v=split-stock-1";
 import { applyStockIndication, stockColumnHeader, stockQuantity } from "./stock-details.js?v=split-stock-1";
 import { isProductCardHidScanArmed, productCardButton, openProductCard } from "./product-card.js?v=pcard-redesign-3";
 import { createBatterySerialsBanner } from "./battery-serials-banner.js?v=bat-2";
 import { productRowActions } from "./product-row-actions.js";
-import { createCopyValueButton, createRepairHistoryDialog } from "./customer-history-view.js?v=customers-5";
+import { createCopyValueButton, createRepairHistoryDialog } from "./customer-history-view.js?v=customers-6";
 import { createOrderEditorController, resetPerformersCache, committedRowKey } from "./repair-order-editor.js?v=dg-ro-22";
 import { createHidBarcodeScanner } from "./hid-barcode-scanner.js?v=hid-scan-3";
 import { openBarcodeScanner, cancelBarcodeScanner } from "./barcode-scanner.js?v=edit-scan-2";
@@ -1379,14 +1379,15 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
   };
   for (const button of paymentButtons) button.addEventListener("click", () => previewPayment?.(button.dataset.payment, { fromUser: true }));
 
-  const renderFacts = (card, data, requestId, canOpenCustomers) => {
+  const renderFacts = (card, data, requestId, canOpenCustomers, canOpenCustomerHistory) => {
     const customerLabel = data.customer || card.counterpartyName || card.vehicleName || missing;
     const customerId = data.customerId || card.counterpartyId || "";
     const contractId = data.contractId || (data.contract ? card.contractId || "" : "");
     const hasContract = Boolean(contractId && data.contract);
+    const allowHistory = Boolean(canOpenCustomers || canOpenCustomerHistory);
 
     const openHistory = (scope, trigger) => {
-      if (!customerId) return;
+      if (!customerId || !allowHistory) return;
       if (canOpenCustomers && typeof onOpenCustomerHistory === "function") {
         const isArch = Boolean(current?.isArchive || isArchivedStatus(card.status));
         const target = {
@@ -1426,12 +1427,12 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     };
 
     let customerValue = customerLabel;
-    if (customerId && !current?.headerDraft?.patch.customerId) {
+    if (allowHistory && customerId && !current?.headerDraft?.patch.customerId) {
       customerValue = buildHistoryLink(customerLabel, "customer", "Открыть товары и работы покупателя");
     }
 
     let contractValue = data.contract;
-    if (hasContract && !current?.headerDraft?.patch.contractId) {
+    if (allowHistory && hasContract && !current?.headerDraft?.patch.contractId) {
       contractValue = buildHistoryLink(data.contract, "contract", "Открыть товары и работы по договору");
     }
 
@@ -1834,12 +1835,13 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       activePcHeaderCtrl = null;
       pcHeaderHost.replaceChildren();
       if (view.data) {
+        const allowHistory = Boolean(view.canOpenCustomers || view.canOpenCustomerHistory);
         const openHistoryFromHeader = (scope, trigger) => {
           const customerId = data.customerId || card.counterpartyId || "";
           const contractId = data.contractId || (data.contract ? card.contractId || "" : "");
           const hasContract = Boolean(contractId && data.contract);
           const customerLabel = data.customer || card.counterpartyName || card.vehicleName || "";
-          if (!customerId) return;
+          if (!customerId || !allowHistory) return;
           if (view.canOpenCustomers && typeof onOpenCustomerHistory === "function") {
             const isArch = Boolean(view.isArchive || isArchivedStatus(card.status));
             onOpenCustomerHistory({
@@ -1874,7 +1876,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
           isEditorBusy: () => Boolean(view.editor?.isDirty() || view.editor?.isSaving()),
           onOneCStatusChanged: () => forceClose(),
           onPatch: (draft) => setHeaderDraft(view, draft),
-          onOpenHistory: openHistoryFromHeader,
+          onOpenHistory: allowHistory ? openHistoryFromHeader : null,
           onOpenCertificates: () => openRepairHeader(view, (draft) => setHeaderDraft(view, draft)),
           onVatChange: (vat, vatIncluded) => {
             view.editor?.setTaxSettings({ vat, vatIncluded });
@@ -1892,7 +1894,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     pcBanner.hidden = true;
     pcHeaderHost.hidden = true;
     summary.hidden = false;
-    renderFacts(card, data, view.requestId, view.canOpenCustomers);
+    renderFacts(card, data, view.requestId, view.canOpenCustomers, view.canOpenCustomerHistory);
     renderStatusBar(view, view.card, view.documentType === "workOrder" && view.canChangeStatus);
   };
 
@@ -4414,6 +4416,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
       canChangeStatus = false,
       allowedStatusTargets = null,
       canOpenCustomers = false,
+      canOpenCustomerHistory = false,
       canEditPermanent = false,
       canEditDrafts = false,
       draftFields = null,
@@ -4451,6 +4454,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
     view.hasOneCUser = hasOneCUser;
     view.headerDraft = null;
     view.canOpenCustomers = canOpenCustomers;
+    view.canOpenCustomerHistory = Boolean(canOpenCustomerHistory || canOpenCustomers);
     view.searchQuery = { goods: "", work: "" };
     view.statusText = "";
     view.retryVisible = false;
@@ -4722,6 +4726,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         statusSource: refresh.statusSource,
         canEditHeader: refresh.canEditHeader === true,
         canOpenCustomers: refresh.canOpenCustomers === true,
+        canOpenCustomerHistory: refresh.canOpenCustomerHistory === true,
         canEditPermanent: refresh.canEditPermanent === true,
         canEditDrafts: refresh.canEditDrafts === true,
         draftFields: refresh.draftFields ?? null,
@@ -4830,6 +4835,7 @@ export function createRepairOrderView(productPricing, { onStatusChange, onOpenCu
         statusSource: payload.statusSource,
         canEditHeader: payload.canEditHeader === true,
         canOpenCustomers: payload.canOpenCustomers === true,
+        canOpenCustomerHistory: payload.canOpenCustomerHistory === true,
         canEditPermanent: payload.canEditPermanent === true,
         canEditDrafts: payload.canEditDrafts === true,
         draftFields: payload.draftFields ?? null,

@@ -5,7 +5,7 @@ import { applicabilityFileMaxBytes, decodeApplicabilityFile, parseApplicabilityF
 import { createApplicabilityMakeMatcher } from "./applicability-make-aliases.js";
 import { setupTabCloseMenu } from "./tab-close-menu.js";
 import { setupSearchHistory } from "./search-history-ui.js";
-import { bootstrapRepairs } from "./repairs-ui.js?v=partial-import-17";
+import { bootstrapRepairs } from "./repairs-ui.js?v=partial-import-18";
 import { bootstrapNomenclature } from "./nomenclature-ui.js?v=row-sel-2";
 import { bootstrapSupplierOrders } from "./supplier-orders-ui.js?v=partial-import-8";
 import { bootstrapPersonnel } from "./personnel-ui.js?v=company-1";
@@ -18,7 +18,7 @@ import { bootstrapSales } from "./sales-certificates-ui.js?v=certs-2";
 import { bootstrapCustomers } from "./customers-ui.js?v=customers-12";
 import { bootstrapVehicleParts } from "./vehicle-parts-ui.js";
 import { bootstrapLabelPrinting } from "./label-printing-ui.js?v=label-print-12";
-import { bootstrapDesktopWorkspace } from "./desktop-workspace.js?v=dw-tasks-2";
+import { bootstrapDesktopWorkspace } from "./desktop-workspace.js?v=dw-tasks-3";
 import { moveApplicabilityGroupRelative, moveApplicabilityTabIntoGroup, moveApplicabilityTabOutOfGroup, moveApplicabilityTabRelative, nextApplicabilityGroupNumber, normalizeApplicabilityGroupName, restoreApplicabilityGroups } from "./applicability-tab-groups.js";
 
 const markupFunction = document.querySelector("#markup-function");

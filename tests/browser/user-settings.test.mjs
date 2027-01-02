@@ -108,10 +108,13 @@ test("user settings edit accounts, preserve passwords, and hide navigation for a
     await positions.getByRole("button", { name: "Новая должность" }).click();
     assert.equal(await positions.evaluate((element) => element.scrollWidth <= element.clientWidth), true);
     await positions.getByRole("textbox", { name: "Название" }).fill("Механик");
+    await positions.locator('#user-position-permissions input[value="repairs"]').check();
     await positions.getByRole("tab", { name: /Заказ-наряды/ }).click();
+    assert.equal(await positions.locator('input[name="canViewCustomerHistory"]').isChecked(), false, "Customer history must be unchecked by default");
     await positions.getByRole("checkbox", { name: "Скрывать артикул" }).check();
     await positions.getByRole("checkbox", { name: "Скрывать бренд" }).check();
     await positions.getByRole("button", { name: "Сохранить" }).click();
+    await positions.getByText(/Разделы: Заказ-наряды/).waitFor();
     await positions.getByText(/Артикул скрыт · Бренд скрыт/).waitFor();
     await positions.getByRole("button", { name: "Изменить должность Механик" }).click();
     await positions.getByRole("textbox", { name: "Название" }).fill("Мастер цеха");
@@ -132,6 +135,12 @@ test("user settings edit accounts, preserve passwords, and hide navigation for a
     assert.equal(await showStatus.isChecked(), false);
     assert.equal(await showAssignee.isChecked(), true);
     assert.equal(await draftStatus.isChecked(), true);
+    if (process.env.USER_SETTINGS_SCREENSHOT_DIR) {
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      await page.screenshot({ path: join(process.env.USER_SETTINGS_SCREENSHOT_DIR, "positions-editor-desktop.png"), fullPage: true });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.screenshot({ path: join(process.env.USER_SETTINGS_SCREENSHOT_DIR, "positions-editor-mobile.png"), fullPage: true });
+    }
     await positions.getByRole("button", { name: "Закрыть должности" }).click();
     const createRequests = [];
     page.on("request", (request) => {
@@ -139,10 +148,10 @@ test("user settings edit accounts, preserve passwords, and hide navigation for a
     });
     await createOpen.click();
     assert.equal(await createDialog.isVisible(), true);
+    assert.equal(await create.locator("#user-permissions").count(), 0, "Create user dialog must not have per-user section checkboxes");
     assert.equal(await create.locator("#user-fio").evaluate((element) => element === document.activeElement), true);
     await create.locator("#user-fio").fill("Отменённый пользователь");
     await create.locator("#user-password").fill("cancelled-test-password");
-    await create.locator('input[value="markup"]').check();
     await create.getByRole("button", { name: "Отмена", exact: true }).click();
     await createDialog.waitFor({ state: "hidden" });
     assert.equal(createRequests.length, 0);
@@ -179,8 +188,8 @@ test("user settings edit accounts, preserve passwords, and hide navigation for a
     assert.equal(await create.locator("#user-password").getAttribute("type"), "text");
     await create.locator(".password-toggle").click();
     assert.equal(await create.locator("#user-password").getAttribute("type"), "password");
-    await create.locator('input[value="repairs"]').check();
     await create.locator("#user-position").selectOption({ label: "Мастер цеха" });
+    assert.match(await create.locator("#user-create-position-perms").textContent(), /Разделы должности: Заказ-наряды/);
     if (process.env.USER_SETTINGS_SCREENSHOT_DIR) {
       await page.screenshot({ path: join(process.env.USER_SETTINGS_SCREENSHOT_DIR, "user-create-desktop.png"), fullPage: true });
     }
@@ -199,6 +208,8 @@ test("user settings edit accounts, preserve passwords, and hide navigation for a
     assert.equal(await employee.getAttribute("open"), null);
     assert.equal(await employee.locator("form").isVisible(), false);
     await employee.locator("summary").click();
+    assert.equal(await employee.locator("fieldset.supplier-options__list").count(), 0, "User edit card must not have per-user section checkboxes");
+    assert.match(await employee.locator("[data-user-position-perms]").textContent(), /Разделы должности: Заказ-наряды/);
     const fioField = employee.locator('[name="fio"]');
     const positionField = employee.locator('[name="positionId"]');
     assert.equal(await positionField.locator("option:checked").textContent(), "Мастер цеха");
@@ -215,8 +226,6 @@ test("user settings edit accounts, preserve passwords, and hide navigation for a
     await fioField.focus();
     assert.equal(await passwordField.getAttribute("type"), "password");
     await fioField.fill("Петров Пётр Петрович");
-    await employee.locator('input[value="applicability"]').check();
-    await employee.locator('input[value="repairs"]').uncheck();
     const savedEmployee = userRow("Петров");
     await employee.locator('[type="submit"]').click();
     await savedEmployee.getByText("Изменения сохранены.", { exact: true }).waitFor();
@@ -235,9 +244,19 @@ test("user settings edit accounts, preserve passwords, and hide navigation for a
     await savedEmployee.getByText("User with this FIO already exists", { exact: true }).waitFor();
     assert.equal(await savedEmployee.locator('[name="fio"]').inputValue(), "Администратор");
     await savedEmployee.locator('[name="fio"]').fill("Петров Пётр Петрович");
-    await savedEmployee.locator('input[value="markup"]').check();
     await savedEmployee.locator('[type="submit"]').click();
     await savedEmployee.getByText("Изменения сохранены.", { exact: true }).waitFor();
+
+    // Update position sections to ["markup", "applicability"] -> employee card immediately reflects new sections!
+    await page.locator("#user-positions-open").click();
+    await positions.getByRole("button", { name: "Изменить должность Мастер цеха" }).click();
+    await positions.locator('#user-position-permissions input[value="repairs"]').uncheck();
+    await positions.locator('#user-position-permissions input[value="markup"]').check();
+    await positions.locator('#user-position-permissions input[value="applicability"]').check();
+    await positions.getByRole("button", { name: "Сохранить" }).click();
+    await positions.getByText(/Разделы: Проценка, Применимость/).waitFor();
+    await positions.getByRole("button", { name: "Закрыть должности" }).click();
+    await savedEmployee.locator("summary").getByText(/Проценка, Применимость/).waitFor();
     if (process.env.USER_SETTINGS_SCREENSHOT_DIR) {
       await page.screenshot({ path: join(process.env.USER_SETTINGS_SCREENSHOT_DIR, "user-settings-desktop.png"), fullPage: true });
     }
@@ -255,12 +274,15 @@ test("user settings edit accounts, preserve passwords, and hide navigation for a
     assert.equal(await page.locator(".function-tabs").isVisible(), true);
     assert.equal(await page.locator("#applicability-function-tab").isVisible(), true);
 
-    // Each sole permission must win over an inaccessible saved section, including empty repairs.
+    // Each sole permission on the position must win over an inaccessible saved section, including empty repairs.
     for (const [permission, section] of [["markup", "markup"], ["applicability", "applicability"], ["repairs", "repairs"], ["nomenclature", "nomenclature"]]) {
       await login("Администратор", "test-admin-password");
       const users = await (await context.request.get(`${origin}/api/users`)).json();
       const user = users.users.find((user) => user.fio === "Петров Пётр Петрович");
-      const update = await context.request.patch(`${origin}/api/users`, { data: { id: user.id, fio: user.fio, permissions: [permission] } });
+      const pos = users.positions.find((p) => p.id === user.positionId);
+      const update = await context.request.patch(`${origin}/api/users/positions`, {
+        data: { id: pos.id, name: pos.name, permissions: [permission], hideArticle: pos.hideArticle, hideBrand: pos.hideBrand },
+      });
       assert.equal(update.status(), 200);
       await login(user.fio, "replacement-test-password");
       await page.evaluate((value) => localStorage.setItem("autoservice.activeFunction", value), section === "markup" ? "applicability" : "markup");

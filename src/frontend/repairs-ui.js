@@ -1,7 +1,7 @@
 import { createOrder } from "./documents.js";
 import { splitRepairVehicleName } from "./repair-vehicle-presentation.js";
 import { filterRepairCards, partitionRepairCards, repairClientFilters } from "./repair-search.js?v=repairs-split-1";
-import { createRepairOrderView } from "./repair-order-view.js?v=partial-import-17";
+import { createRepairOrderView } from "./repair-order-view.js?v=partial-import-18";
 import { createRepairsPcJournal } from "./repairs-pc-ui.js?v=dg-rep-12";
 import {
   createCustomerDocumentDialog,
@@ -9,7 +9,7 @@ import {
   formatDocumentFullTitle,
   formatShortDocDate,
   formatShortDocNumber,
-} from "./customer-history-view.js?v=customers-5";
+} from "./customer-history-view.js?v=customers-6";
 
 const orderMetaColumns = [
   ["status", "Статус заказа", "repairs-status-column", "showStatus"],
@@ -668,6 +668,7 @@ export function bootstrapRepairs({ onActiveEmpty, productPricing, onOpenCustomer
   const archiveDocDialog = createCustomerDocumentDialog({
     productPricing,
     onOpenHistory(target, closeDoc) {
+      if (!target.canOpenCustomers && !target.canOpenCustomerHistory) return;
       if (target.canOpenCustomers && typeof onOpenCustomerHistory === "function") {
         closeDoc();
         onOpenCustomerHistory({

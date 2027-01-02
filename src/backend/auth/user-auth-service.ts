@@ -26,16 +26,19 @@ import {
   FULL_MONEY_SETTINGS,
   FULL_PRICING_SETTINGS,
   parsePositionId,
+  parsePositionPermissions,
   storedDailyReportsSettings,
   storedMoneySettings,
   storedPricingSettings,
   storedRepairSettings,
+  userPermissions,
   UserPositionStore,
   type DailyReportsPositionSettings,
   type MoneyPositionSettings,
   type PricingPositionSettings,
   type RepairPositionSettings,
   type RepairVisibility,
+  type UserPermission,
 } from "./user-position-store.ts";
 import {
   expandIpv6Groups,
@@ -59,8 +62,7 @@ function scryptAsync(password: string, salt: Buffer, keylen: number): Promise<Bu
   });
 }
 
-export const userPermissions = ["markup", "applicability", "repairs", "nomenclature", "purchasing", "personnel", "sales", "customers", "money"] as const;
-export type UserPermission = typeof userPermissions[number];
+export { userPermissions, type UserPermission };
 export const defaultRemoteIpPermissions: readonly UserPermission[] = ["markup", "nomenclature"];
 
 export type AuthEventType =
@@ -197,7 +199,7 @@ export function resolvePricingAccess(user: AuthenticatedUser | null | undefined)
 export interface UserInput {
   fio: string;
   password?: string;
-  permissions: UserPermission[];
+  permissions?: UserPermission[];
   positionId?: string | null;
   oneCUser?: { id: string; name: string } | null;
   autoLogoutTime?: string | null;
@@ -349,10 +351,7 @@ function fioKey(value: string): string {
 }
 
 function parsePermissions(value: unknown): UserPermission[] {
-  if (!Array.isArray(value) || value.some((permission) => typeof permission !== "string" || !userPermissions.includes(permission as UserPermission))) {
-    throw new RequestBodyError(400, "permissions must contain supported access values");
-  }
-  return [...new Set(value as UserPermission[])];
+  return parsePositionPermissions(value);
 }
 
 function validateFio(value: unknown): string {
@@ -532,11 +531,23 @@ function storedUser(row: Record<string, unknown>): StoredUser {
     : null;
   const autoRmkShift = row.auto_rmk_shift === 1;
   const ipRestrictions = parseStoredIpRestrictions(row.ip_restrictions, userPermissions, defaultRemoteIpPermissions);
+  const isAdmin = row.is_admin === 1;
+  const userStoredPermissions = parsePermissions(permissions);
+  let effectivePermissions: UserPermission[];
+  if (isAdmin) {
+    effectivePermissions = [...userPermissions];
+  } else if (typeof row.position_id === "string" && typeof row.position_permissions === "string") {
+    let posPerms: unknown;
+    try { posPerms = JSON.parse(row.position_permissions); } catch { throw new Error("Invalid stored position permissions"); }
+    effectivePermissions = parsePermissions(posPerms);
+  } else {
+    effectivePermissions = userStoredPermissions;
+  }
   return {
     id: row.id,
     fio: row.fio,
-    isAdmin: row.is_admin === 1,
-    permissions: parsePermissions(permissions),
+    isAdmin,
+    permissions: effectivePermissions,
     ...(typeof row.position_id === "string" ? {
       positionId: row.position_id,
       repairVisibility: { hideArticle: row.hide_article === 1, hideBrand: row.hide_brand === 1 },
@@ -798,7 +809,7 @@ export class UserAuthService {
       u.totp_secret, u.totp_secret_hash, u.totp_enabled, u.totp_pending_secret, u.totp_pending_expires_at, u.totp_pending_attempts,
       u.totp_last_step, u.totp_failed_attempts, u.totp_locked_until, u.totp_last_failed_at,
       u.auto_logout_time, u.last_auto_logout_at, u.auto_rmk_shift, u.ip_restrictions,
-      p.hide_article, p.hide_brand, p.all_open_repairs, p.can_change_repair_status, p.can_add_order_drafts, p.repair_settings, p.pricing_settings, p.money_settings, p.daily_reports_settings
+      p.permissions AS position_permissions, p.hide_article, p.hide_brand, p.all_open_repairs, p.can_change_repair_status, p.can_add_order_drafts, p.repair_settings, p.pricing_settings, p.money_settings, p.daily_reports_settings
       FROM aggregator_users u LEFT JOIN aggregator_user_positions p ON p.id = u.position_id`;
     this.findByIdStatement = this.database.prepare(`${selectUser} WHERE u.id = ?`);
     this.findByFioStatement = this.database.prepare(`${selectUser} WHERE u.fio_key = ?`);
@@ -2062,7 +2073,8 @@ export class UserAuthService {
       throw new RequestBodyError(400, "autoRmkShift must be a boolean");
     }
     return {
-      fio: validateFio(value.fio), password: validatePassword(value.password, passwordRequired), permissions: parsePermissions(value.permissions),
+      fio: validateFio(value.fio), password: validatePassword(value.password, passwordRequired),
+      ...(value.permissions !== undefined ? { permissions: parsePermissions(value.permissions) } : {}),
       positionId: value.positionId == null ? value.positionId : parsePositionId(value.positionId),
       oneCUser: parseOneCUser(value.oneCUser),
       autoLogoutTime: parseAutoLogoutTime(value.autoLogoutTime),
@@ -2344,7 +2356,7 @@ export class UserAuthService {
     const autoRmkShift = input.autoRmkShift === true ? 1 : 0;
     const ipRestrictionsJson = input.ipRestrictions ? JSON.stringify(input.ipRestrictions) : null;
     this.database.prepare("INSERT INTO aggregator_users (id, fio, fio_key, password_hash, password_salt, is_admin, permissions, created_at, position_id, onec_user_id, onec_user_name, auto_logout_time, last_auto_logout_at, auto_rmk_shift, ip_restrictions) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(id, input.fio, fioKey(input.fio), hash, salt, JSON.stringify(input.permissions), new Date(now).toISOString(), input.positionId ?? null, input.oneCUser?.id ?? null, input.oneCUser?.name ?? null, autoLogoutTime, lastAutoLogoutAt, autoRmkShift, ipRestrictionsJson);
+      .run(id, input.fio, fioKey(input.fio), hash, salt, JSON.stringify(input.permissions ?? []), new Date(now).toISOString(), input.positionId ?? null, input.oneCUser?.id ?? null, input.oneCUser?.name ?? null, autoLogoutTime, lastAutoLogoutAt, autoRmkShift, ipRestrictionsJson);
     if (autoLogoutTime) {
       this.autoLogoutSchedules.set(id, { fio: input.fio, time: autoLogoutTime, lastCutoffMs: lastAutoLogoutAt });
     }
@@ -2373,6 +2385,11 @@ export class UserAuthService {
     const ipRestrictionsChanged = ipRestrictionsProvided && prevIpJson !== nextIpJson;
     const autoRmkShiftProvided = input.autoRmkShift !== undefined;
     const nextAutoRmkShift = autoRmkShiftProvided ? Number(Boolean(input.autoRmkShift)) : Number(Boolean(existing.autoRmkShift));
+    const nextStoredPermissions = input.permissions !== undefined
+      ? JSON.stringify(input.permissions)
+      : input.positionId !== undefined
+        ? "[]"
+        : JSON.stringify(existing.permissions);
     this.database.prepare(`UPDATE aggregator_users SET fio = ?, fio_key = ?, password_hash = ?, password_salt = ?, permissions = ?,
       position_id = CASE WHEN ? THEN ? ELSE position_id END,
       onec_user_id = CASE WHEN ? THEN ? ELSE onec_user_id END,
@@ -2381,7 +2398,7 @@ export class UserAuthService {
       last_auto_logout_at = CASE WHEN ? THEN ? ELSE last_auto_logout_at END,
       auto_rmk_shift = CASE WHEN ? THEN ? ELSE auto_rmk_shift END,
       ip_restrictions = CASE WHEN ? THEN ? ELSE ip_restrictions END WHERE id = ?`)
-      .run(input.fio, fioKey(input.fio), credentials.hash, credentials.salt, JSON.stringify(input.permissions),
+      .run(input.fio, fioKey(input.fio), credentials.hash, credentials.salt, nextStoredPermissions,
         Number(input.positionId !== undefined), input.positionId ?? null,
         Number(input.oneCUser !== undefined), input.oneCUser?.id ?? null,
         Number(input.oneCUser !== undefined), input.oneCUser?.name ?? null,

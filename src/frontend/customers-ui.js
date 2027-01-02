@@ -4,7 +4,7 @@ import {
   createCustomerHistoryPanel,
   formatDocumentFullTitle,
   formatShortDocDate,
-} from "./customer-history-view.js?v=customers-5";
+} from "./customer-history-view.js?v=customers-6";
 import { attachPcListKeyboardNav, dgConfirmDialog, showDocLoadingOverlay } from "./onec-ui-kit.js?v=dg-kit-34";
 import { createCustomersPcList } from "./customers-pc-ui.js?v=dg-cust-3";
 import { createCustomerCardPcView } from "./customer-card-pc-ui.js?v=dg-cust-card-9";

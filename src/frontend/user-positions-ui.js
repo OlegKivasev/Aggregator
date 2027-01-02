@@ -28,7 +28,19 @@ const defaultOrderRestrictions = Object.freeze({
   enforceCustomerRestrictions: true,
 });
 
-export function setupUserPositions(messageFor) {
+const POSITION_PERMISSION_LABELS = {
+  markup: "Проценка",
+  applicability: "Применимость",
+  nomenclature: "Номенклатура",
+  purchasing: "Закупки",
+  sales: "Продажи / РМК (Касса)",
+  customers: "Покупатели",
+  money: "Деньги",
+  personnel: "Компания",
+  repairs: "Заказ-наряды",
+};
+
+export function setupUserPositions(messageFor, { onPositionsChanged } = {}) {
   const dialog = document.querySelector("#user-positions-dialog");
   const open = document.querySelector("#user-positions-open");
   const close = dialog.querySelector("#user-positions-close");
@@ -61,6 +73,7 @@ export function setupUserPositions(messageFor) {
   const orderHint = form.querySelector("#user-position-order-hint");
 
   const name = form.elements.namedItem("name");
+  const positionPermInputs = [...form.querySelectorAll('#user-position-permissions input[type="checkbox"]')];
   const pricingCanUseCart = form.elements.namedItem("pricingCanUseCart");
   const pricingCanOrder = form.elements.namedItem("pricingCanOrder");
   const pricingCanViewOrderHistory = form.elements.namedItem("pricingCanViewOrderHistory");
@@ -79,6 +92,7 @@ export function setupUserPositions(messageFor) {
   const hideBrand = form.elements.namedItem("hideBrand");
   const showAllOpenRepairs = form.elements.namedItem("showAllOpenRepairs");
   const canViewArchive = form.elements.namedItem("canViewArchive");
+  const canViewCustomerHistory = form.elements.namedItem("canViewCustomerHistory");
   const canChangeRepairStatus = form.elements.namedItem("canChangeRepairStatus");
   const canAddOrderDrafts = form.elements.namedItem("canAddOrderDrafts");
   const draftFieldsBox = form.querySelector("#user-position-draft-fields-box");
@@ -634,6 +648,7 @@ export function setupUserPositions(messageFor) {
     const count = [
       showAllOpenRepairs.checked,
       Boolean(canViewArchive?.checked),
+      Boolean(canViewCustomerHistory?.checked),
       canChangeRepairStatus.checked,
       canAddOrderDrafts.checked,
       showStatus.checked,
@@ -692,27 +707,53 @@ export function setupUserPositions(messageFor) {
     syncAllowedStatusControls();
   }
 
-  const defaultSectionsNote = "Права на открытие разделов выдаются в карточке пользователя. Настройки должности применяются к открытым ему разделам.";
+  function readPositionPermissions() {
+    return positionPermInputs.filter((input) => input.checked).map((input) => input.value);
+  }
 
-  function getPositionSectionScope(positionId) {
-    if (!positionId) {
-      return { assignedCount: 0, restricted: false, visibleSections: new Set(["pricing", "repairs", "money", "dailyReports"]) };
+  function applyPositionPermissions(list) {
+    const allowed = new Set(Array.isArray(list) ? list : []);
+    for (const input of positionPermInputs) {
+      input.checked = allowed.has(input.value);
     }
-    const assigned = users.filter((u) => !u.isAdmin && u.positionId === positionId);
-    if (!assigned.length) {
-      return { assignedCount: 0, restricted: false, visibleSections: new Set(["pricing", "repairs", "money", "dailyReports"]) };
+  }
+
+  function resolveStoredPositionPermissions(item) {
+    if (!item) return [];
+    if (Array.isArray(item.permissions)) return item.permissions;
+    const assigned = users.filter((u) => !u.isAdmin && u.positionId === item.id);
+    const union = new Set();
+    for (const u of assigned) {
+      if (Array.isArray(u.permissions)) {
+        for (const perm of u.permissions) union.add(perm);
+      }
     }
+    return Object.keys(POSITION_PERMISSION_LABELS).filter((perm) => union.has(perm));
+  }
+
+  function getPositionById(positionId) {
+    return positions.find((item) => item.id === positionId) ?? null;
+  }
+
+  function formatPositionPermissionsText(positionId) {
+    const pos = getPositionById(positionId);
+    if (!pos) return "";
+    const perms = resolveStoredPositionPermissions(pos);
+    const labels = perms.map((perm) => POSITION_PERMISSION_LABELS[perm] ?? perm);
+    if (pos.dailyReportsSettings?.canView && !labels.includes("Ежедневные отчёты")) {
+      labels.push("Ежедневные отчёты");
+    }
+    return labels.join(", ");
+  }
+
+  const defaultSectionsNote = "Отметьте нужные разделы выше — все сотрудники с этой должностью автоматически получат к ним доступ.";
+
+  function getEnabledSettingsTabs(selectedPerms) {
     const visibleSections = new Set(["dailyReports"]);
-    if (assigned.some((u) => Array.isArray(u.permissions) && u.permissions.includes("markup"))) {
-      visibleSections.add("pricing");
-    }
-    if (assigned.some((u) => Array.isArray(u.permissions) && u.permissions.includes("repairs"))) {
-      visibleSections.add("repairs");
-    }
-    if (assigned.some((u) => Array.isArray(u.permissions) && u.permissions.includes("money"))) {
-      visibleSections.add("money");
-    }
-    return { assignedCount: assigned.length, restricted: true, visibleSections };
+    if (selectedPerms.has("markup")) visibleSections.add("pricing");
+    if (selectedPerms.has("repairs")) visibleSections.add("repairs");
+    if (selectedPerms.has("money")) visibleSections.add("money");
+    return visibleSections;
   }
 
   function selectSection(sectionId, focusTab = false) {
@@ -729,11 +770,12 @@ export function setupUserPositions(messageFor) {
   }
 
   function syncVisibleSections() {
-    const scope = getPositionSectionScope(editing?.id);
-    const hasHiddenSections = scope.restricted && scope.visibleSections.size < sectionTabs.length;
-    const shown = (showAllSections || !scope.restricted)
+    const selectedPerms = new Set(readPositionPermissions());
+    const enabledTabs = getEnabledSettingsTabs(selectedPerms);
+    const hasHiddenSections = enabledTabs.size < sectionTabs.length;
+    const shown = showAllSections
       ? new Set(sectionTabs.map((t) => t.dataset.positionSection))
-      : scope.visibleSections;
+      : enabledTabs;
 
     for (const tab of sectionTabs) {
       tab.hidden = !shown.has(tab.dataset.positionSection);
@@ -741,17 +783,15 @@ export function setupUserPositions(messageFor) {
 
     if (showAllSectionsBtn) {
       showAllSectionsBtn.hidden = !hasHiddenSections;
-      showAllSectionsBtn.textContent = showAllSections ? "Только вкладки сотрудников" : "Показать все разделы";
+      showAllSectionsBtn.textContent = showAllSections ? "Только выбранные разделы" : "Показать все настройки";
     }
     if (sectionsNote) {
       if (!hasHiddenSections) {
         sectionsNote.textContent = defaultSectionsNote;
-      } else if (!showAllSections && shown.size === 0) {
-        sectionsNote.textContent = `У сотрудников с этой должностью (${scope.assignedCount} чел.) не включены «Проценка», «Заказ-наряды» и «Деньги».`;
       } else if (!showAllSections) {
-        sectionsNote.textContent = `Показаны разделы, включённые у сотрудников с этой должностью (${scope.assignedCount} чел.).`;
+        sectionsNote.textContent = "Показаны настройки для выбранных выше разделов. Отметьте раздел выше, чтобы открыть его для должности.";
       } else {
-        sectionsNote.textContent = `Показаны все разделы. У сотрудников этой должности (${scope.assignedCount} чел.) часть вкладок отключена.`;
+        sectionsNote.textContent = "Показаны все настройки. Сотрудникам откроются только разделы, отмеченные выше.";
       }
     }
 
@@ -787,6 +827,7 @@ export function setupUserPositions(messageFor) {
     directory.hidden = true;
     form.hidden = false;
     name.value = item?.name ?? "";
+    applyPositionPermissions(item ? resolveStoredPositionPermissions(item) : []);
     applyPricingForm(item?.pricingSettings ?? DEFAULT_PRICING_SETTINGS);
     applyMoneyForm(item?.moneySettings);
     applyDailyReportsForm(item?.dailyReportsSettings);
@@ -795,6 +836,9 @@ export function setupUserPositions(messageFor) {
     showAllOpenRepairs.checked = item?.showAllOpenRepairs ?? false;
     if (canViewArchive) {
       canViewArchive.checked = item ? item.repairSettings?.canViewArchive !== false : false;
+    }
+    if (canViewCustomerHistory) {
+      canViewCustomerHistory.checked = item?.repairSettings?.canViewCustomerHistory === true;
     }
     canChangeRepairStatus.checked = item?.canChangeRepairStatus ?? false;
     canAddOrderDrafts.checked = item?.canAddOrderDrafts ?? false;
@@ -874,13 +918,20 @@ export function setupUserPositions(messageFor) {
 
       const sections = document.createElement("div");
       sections.className = "user-positions-list__sections";
-      const scope = getPositionSectionScope(item.id);
-      const showPricingChip = !scope.restricted || scope.visibleSections.has("pricing");
-      const showRepairsChip = !scope.restricted || scope.visibleSections.has("repairs");
-      const showMoneyChip = !scope.restricted
-        ? Boolean(item.moneySettings?.canUnpost || item.moneySettings?.canDeletionMark)
-        : scope.visibleSections.has("money");
+      const posPerms = resolveStoredPositionPermissions(item);
+      const permSet = new Set(posPerms);
+      const showPricingChip = permSet.has("markup");
+      const showRepairsChip = permSet.has("repairs");
+      const showMoneyChip = permSet.has("money");
       const showDailyReportsChip = Boolean(item.dailyReportsSettings?.canView);
+
+      const permsLine = document.createElement("span");
+      permsLine.className = `user-positions-chip user-positions-chip--sections${posPerms.length ? "" : " is-empty"}`;
+      const permsLabels = posPerms.map((p) => POSITION_PERMISSION_LABELS[p] ?? p);
+      permsLine.textContent = permsLabels.length
+        ? `Разделы: ${permsLabels.join(", ")}`
+        : "Разделы: не выбраны";
+      sections.append(permsLine);
 
       if (showPricingChip) {
         const pricingNormalized = normalizePricingSettings(item.pricingSettings);
@@ -906,6 +957,7 @@ export function setupUserPositions(messageFor) {
           item.hideBrand && "Бренд скрыт",
           item.repairSettings?.canViewArchive === true && "Архив",
           item.repairSettings?.canViewArchive === false && "Архив скрыт",
+          item.repairSettings?.canViewCustomerHistory === true && "История покупателя",
           hiddenColsSummary,
         ].filter(Boolean).join(" · ") || "Все поля видны";
         const repairsLine = document.createElement("span");
@@ -928,11 +980,8 @@ export function setupUserPositions(messageFor) {
         sections.append(drLine);
       }
 
-      if (!showPricingChip && !showRepairsChip && !showMoneyChip && !showDailyReportsChip) {
-        const noneLine = document.createElement("span");
-        noneLine.className = "user-positions-chip user-positions-chip--repairs panel__meta";
-        noneLine.textContent = "У сотрудников не включены «Проценка», «Заказ-наряды» и «Деньги»";
-        sections.append(noneLine);
+      if (!showPricingChip && !showRepairsChip && !showMoneyChip && !showDailyReportsChip && posPerms.length === 0) {
+        permsLine.textContent = "Разделы не выбраны (нет доступа)";
       }
 
       info.append(title, sections);
@@ -981,12 +1030,14 @@ export function setupUserPositions(messageFor) {
         setPositions(positions.filter((item) => item.id !== payload.id));
         showDirectory();
         setFeedback("Должность удалена.", true);
+        onPositionsChanged?.(positions);
       } else {
         const { position } = await response.json();
         if (typeof position?.id !== "string") throw new Error("Сервер не подтвердил сохранение должности.");
         setPositions([...positions.filter((item) => item.id !== position.id), position]);
         showDirectory(position.id);
         setFeedback("Должность сохранена.", true);
+        onPositionsChanged?.(positions);
       }
     } catch (error) {
       setFeedback(error instanceof Error ? error.message : "Не удалось сохранить должность.");
@@ -1002,6 +1053,17 @@ export function setupUserPositions(messageFor) {
         syncDailyReportsControls();
       }
     }
+  }
+
+  for (const input of positionPermInputs) {
+    input.addEventListener("change", () => {
+      const permToTab = { markup: "pricing", repairs: "repairs", money: "money" };
+      const targetTab = permToTab[input.value];
+      if (input.checked && targetTab) {
+        activeSection = targetTab;
+      }
+      syncVisibleSections();
+    });
   }
 
   for (const tab of sectionTabs) {
@@ -1179,7 +1241,7 @@ export function setupUserPositions(messageFor) {
     syncRepairsBadge();
   });
 
-  for (const input of [showAllOpenRepairs, canViewArchive, showStatus, showAssignee, hideArticle, hideBrand]) {
+  for (const input of [showAllOpenRepairs, canViewArchive, canViewCustomerHistory, showStatus, showAssignee, hideArticle, hideBrand]) {
     input?.addEventListener("change", syncRepairsBadge);
   }
 
@@ -1240,6 +1302,7 @@ export function setupUserPositions(messageFor) {
     void savePosition(editing ? "PATCH" : "POST", {
       id: editing?.id,
       name: name.value,
+      permissions: readPositionPermissions(),
       hideArticle: hideArticle.checked,
       hideBrand: hideBrand.checked,
       showAllOpenRepairs: showAllOpenRepairs.checked,
@@ -1250,6 +1313,7 @@ export function setupUserPositions(messageFor) {
         showStatus: showStatus.checked,
         showAssignee: showAssignee.checked,
         canViewArchive: Boolean(canViewArchive?.checked),
+        canViewCustomerHistory: Boolean(canViewCustomerHistory?.checked),
         allowedStatusTargets: canChangeRepairStatus.checked ? [...selectedAllowedStatusTargets] : [],
         draftFields: canAddOrderDrafts.checked ? readDraftFieldsForm() : defaultDraftFields,
         goodsColumns: readGoodsColumnsForm(),
@@ -1261,5 +1325,5 @@ export function setupUserPositions(messageFor) {
     });
   });
 
-  return { setPositions, setUsers, fillSelect, updateSummary };
+  return { setPositions, setUsers, fillSelect, updateSummary, getPositionById, formatPositionPermissionsText };
 }

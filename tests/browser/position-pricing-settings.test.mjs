@@ -109,7 +109,7 @@ test("sectioned position settings configure pricing modes (search-only, full wit
     };
     const ready = async () => {
       await page.waitForFunction(() => window.aggregatorAuthState?.ready);
-      await page.waitForLoadState("networkidle");
+      await page.waitForTimeout(150);
     };
 
     // 1. Admin configures positions via redesigned sectioned UI
@@ -124,6 +124,9 @@ test("sectioned position settings configure pricing modes (search-only, full wit
     const posDialog = page.locator("#user-positions-dialog");
     await posDialog.waitFor({ state: "visible" });
     await posDialog.getByRole("button", { name: "Новая должность" }).click();
+    await posDialog.locator('#user-position-permissions input[value="markup"]').check();
+    await posDialog.locator('#user-position-permissions input[value="repairs"]').check();
+    await posDialog.getByRole("tab", { name: /Проценка/ }).click();
 
     // Check desktop sectioned layout: nav + panels side by side, no overflow
     const desktopMetrics = await posDialog.evaluate((el) => {
@@ -197,6 +200,7 @@ test("sectioned position settings configure pricing modes (search-only, full wit
     await page.setViewportSize({ width: 1440, height: 900 });
 
     // Save Position 1: Подборщик без заказа
+    await posDialog.locator('#user-position-permissions input[value="repairs"]').uncheck();
     await presetNoOrder.click();
     await posDialog.getByRole("textbox", { name: "Название" }).fill("Подборщик без заказа");
     await posDialog.getByRole("button", { name: "Сохранить" }).click();
@@ -204,6 +208,7 @@ test("sectioned position settings configure pricing modes (search-only, full wit
 
     // Save Position 2: Закупщик с заказом
     await posDialog.getByRole("button", { name: "Новая должность" }).click();
+    await posDialog.locator('#user-position-permissions input[value="markup"]').check();
     await posDialog.getByRole("textbox", { name: "Название" }).fill("Закупщик с заказом");
     await presetWithOrder.click();
     await posDialog.getByRole("button", { name: "Сохранить" }).click();
@@ -211,6 +216,7 @@ test("sectioned position settings configure pricing modes (search-only, full wit
 
     // Save Position 3: Только поиск
     await posDialog.getByRole("button", { name: "Новая должность" }).click();
+    await posDialog.locator('#user-position-permissions input[value="markup"]').check();
     await posDialog.getByRole("textbox", { name: "Название" }).fill("Только поиск");
     await presetSearchOnly.click();
     assert.equal(await cartCheck.isChecked(), false);

@@ -817,7 +817,8 @@ export function createCustomerDocumentDialog({ productPricing, onOpenHistory } =
     if (doc.cancelled) statusPill.dataset.tone = "attention";
     else statusPill.dataset.tone = "default";
 
-    const canJumpHistory = typeof onOpenHistory === "function" && Boolean(doc.customerId) && view.allowHistoryJump;
+    const canOpenHistory = payload.canOpenCustomers === true || payload.canOpenCustomerHistory === true;
+    const canJumpHistory = canOpenHistory && typeof onOpenHistory === "function" && Boolean(doc.customerId) && view.allowHistoryJump;
     const buildDocHistoryLink = (label, scope, tooltip) => {
       const btn = el("button", undefined, "repair-order-fact-link");
       btn.type = "button";
@@ -833,6 +834,7 @@ export function createCustomerDocumentDialog({ productPricing, onOpenHistory } =
           contractId: doc.contractId || "",
           contractName: doc.contractName || "",
           canOpenCustomers: payload.canOpenCustomers === true,
+          canOpenCustomerHistory: payload.canOpenCustomerHistory === true,
           documentId: doc.documentId,
           documentNumber: doc.number,
           documentType: doc.documentType,

@@ -60,6 +60,10 @@ const repairAccess = (user?: AuthenticatedUser, statuses = positionRepairStatuse
 
 const canReadProductCards = (user?: AuthenticatedUser) => !user || user.isAdmin || user.permissions.includes("nomenclature");
 const canReadCustomers = (user?: AuthenticatedUser) => !user || user.isAdmin || user.permissions.includes("customers");
+const canReadCustomerHistory = (user?: AuthenticatedUser) => !user
+  || user.isAdmin
+  || user.permissions.includes("customers")
+  || user.repairSettings?.canViewCustomerHistory === true;
 const canChangeRepairStatus = (user?: AuthenticatedUser) => Boolean(
   user?.oneCUser && (user.isAdmin || (user.readOnly !== true && user.canChangeRepairStatus === true)),
 );
@@ -388,6 +392,7 @@ export async function serveRepairs(
           ...(resolveDraftFields(current) ? { draftFields: resolveDraftFields(current) } : {}),
           hasOneCUser: !current || Boolean(current.oneCUser),
           canOpenCustomers: canReadCustomers(current),
+          canOpenCustomerHistory: canReadCustomerHistory(current),
           canOpenProductCards: canReadProductCards(current),
         });
       } finally { response.removeListener("close", stop); }
@@ -471,6 +476,7 @@ export async function serveRepairs(
             ...(resolveDraftFields(current) ? { draftFields: resolveDraftFields(current) } : {}),
             hasOneCUser: !current || Boolean(current.oneCUser),
             canOpenCustomers: canReadCustomers(current),
+            canOpenCustomerHistory: canReadCustomerHistory(current),
             canOpenProductCards: canReadProductCards(current),
           });
         }
@@ -874,6 +880,7 @@ export async function serveRepairs(
           items: visibleArchiveItems,
           totalCount: isRestrictedRepairUser(current) ? visibleArchiveItems.length : result.totalCount,
           canOpenCustomers: canReadCustomers(current),
+          canOpenCustomerHistory: canReadCustomerHistory(current),
           canOpenProductCards: canReadProductCards(current),
         });
       } finally { response.removeListener("close", stop); }
@@ -923,6 +930,7 @@ export async function serveRepairs(
             orderPermissions: toPublicOrderPermissions(orderPerms),
             ...(docLock.locked && docLock.message ? { orderEditLockReason: docLock.message } : {}),
             canOpenCustomers: canReadCustomers(current),
+            canOpenCustomerHistory: canReadCustomerHistory(current),
             canOpenProductCards: canReadProductCards(current),
           });
         }
@@ -931,6 +939,9 @@ export async function serveRepairs(
       const preArchiveHistUser = currentRepairsPermissionUser();
       if (!canViewRepairsArchive(preArchiveHistUser)) {
         throw new RepairRefreshError(403, "Ваша должность не позволяет просматривать архив заказ-нарядов.");
+      }
+      if (!canReadCustomerHistory(preArchiveHistUser)) {
+        throw new RepairRefreshError(403, "Ваша должность не позволяет просматривать историю покупателя и его товары.");
       }
       const archiveDocumentId = parseUuid(archiveHistoryRoute[1]);
       const allowed = new Set(["scope", "query", "goodsOffset", "worksOffset", "limit"]);
@@ -981,6 +992,9 @@ export async function serveRepairs(
         if (!canViewRepairsArchive(current)) {
           throw new RepairRefreshError(403, "Ваша должность не позволяет просматривать архив заказ-нарядов.");
         }
+        if (!canReadCustomerHistory(current)) {
+          throw new RepairRefreshError(403, "Ваша должность не позволяет просматривать историю покупателя и его товары.");
+        }
         if (result.view !== "history") throw new NomenclatureError(503, "stock_failed", "Не удалось загрузить историю покупателя.");
         response.setHeader("Server-Timing", `repairs-archive;dur=${(performance.now() - started).toFixed(1)};desc="history"`);
         if (!result.found) {
@@ -1003,6 +1017,9 @@ export async function serveRepairs(
       const preArchiveHistDocUser = currentRepairsPermissionUser();
       if (!canViewRepairsArchive(preArchiveHistDocUser)) {
         throw new RepairRefreshError(403, "Ваша должность не позволяет просматривать архив заказ-нарядов.");
+      }
+      if (!canReadCustomerHistory(preArchiveHistDocUser)) {
+        throw new RepairRefreshError(403, "Ваша должность не позволяет просматривать историю покупателя и его товары.");
       }
       const archiveDocumentId = parseUuid(archiveHistoryDocRoute[1]);
       const targetDocId = parseUuid(archiveHistoryDocRoute[2]);
@@ -1032,6 +1049,9 @@ export async function serveRepairs(
         if (!canViewRepairsArchive(current)) {
           throw new RepairRefreshError(403, "Ваша должность не позволяет просматривать архив заказ-нарядов.");
         }
+        if (!canReadCustomerHistory(current)) {
+          throw new RepairRefreshError(403, "Ваша должность не позволяет просматривать историю покупателя и его товары.");
+        }
         if (result.view !== "document") throw new NomenclatureError(503, "stock_failed", "Не удалось загрузить документ.");
         response.setHeader("Server-Timing", `repairs-archive;dur=${(performance.now() - started).toFixed(1)};desc="historyDoc"`);
         if (!result.found) {
@@ -1046,6 +1066,10 @@ export async function serveRepairs(
         }
       } finally { response.removeListener("close", stop); }
     } else if (refreshHistoryRoute) {
+      const preHistoryUser = currentRepairsPermissionUser();
+      if (!canReadCustomerHistory(preHistoryUser)) {
+        throw new RepairRefreshError(403, "Ваша должность не позволяет просматривать историю покупателя и его товары.");
+      }
       const refreshId = refreshHistoryRoute[1];
       const refresh = repository.refreshes.get(refreshId, ownerId, access);
       const orderDetails = refresh.details;
@@ -1082,6 +1106,9 @@ export async function serveRepairs(
         }, abort.signal);
         if (response.destroyed) return true;
         const current = userForVisibleOrder(refresh.repairs![0].documentId);
+        if (!canReadCustomerHistory(current)) {
+          throw new RepairRefreshError(403, "Ваша должность не позволяет просматривать историю покупателя и его товары.");
+        }
         if (result.view !== "history") throw new NomenclatureError(503, "stock_failed", "Не удалось загрузить историю покупателя.");
         response.setHeader("Server-Timing", `repairs-history;dur=${(performance.now() - started).toFixed(1)}`);
         if (!result.found) {
@@ -1101,6 +1128,10 @@ export async function serveRepairs(
         }
       } finally { response.removeListener("close", stop); }
     } else if (refreshHistoryDocRoute) {
+      const preHistoryDocUser = currentRepairsPermissionUser();
+      if (!canReadCustomerHistory(preHistoryDocUser)) {
+        throw new RepairRefreshError(403, "Ваша должность не позволяет просматривать историю покупателя и его товары.");
+      }
       const refreshId = refreshHistoryDocRoute[1];
       const targetDocId = parseUuid(refreshHistoryDocRoute[2]);
       const refresh = repository.refreshes.get(refreshId, ownerId, access);
@@ -1131,6 +1162,9 @@ export async function serveRepairs(
         }, abort.signal);
         if (response.destroyed) return true;
         const current = userForVisibleOrder(refresh.repairs![0].documentId);
+        if (!canReadCustomerHistory(current)) {
+          throw new RepairRefreshError(403, "Ваша должность не позволяет просматривать историю покупателя и его товары.");
+        }
         if (result.view !== "document") throw new NomenclatureError(503, "stock_failed", "Не удалось загрузить документ.");
         if (!result.found || !result.document || result.document.customerId !== orderDetails.customerId) {
           serveJson(response, 404, { message: "Документ не найден." });
@@ -1375,6 +1409,7 @@ export async function serveRepairs(
                 ...(hasHiddenGoodsColumns(goodsColumns) ? { goodsColumns } : {}),
                 canOpenProductCards: canReadProductCards(current),
                 canOpenCustomers: canReadCustomers(current),
+                canOpenCustomerHistory: canReadCustomerHistory(current),
                 ...(current && orderPerms.canEditOrderHeader && effectiveCanEditPermanent ? { canEditHeader: true } : {}),
                 canEditPermanent: effectiveCanEditPermanent,
                 canEditDrafts: effectiveCanEditDrafts,
@@ -1434,6 +1469,7 @@ export async function serveRepairs(
         ...(user ? { orderPermissions: toPublicOrderPermissions(listOrderPerms) } : {}),
         ...(!user || user.oneCUser ? { hasOneCUser: true } : {}),
         ...(canReadCustomers(user) ? { canOpenCustomers: true } : {}),
+        ...(canReadCustomerHistory(user) ? { canOpenCustomerHistory: true } : {}),
         ...(!canViewRepairsArchive(user) ? { canViewArchive: false } : {}),
         ...(repairView ? { repairView } : {}) });
     }

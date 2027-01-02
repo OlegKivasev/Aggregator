@@ -9631,6 +9631,18 @@ body.pricing-no-garage #garage-sidebar {
   overflow-wrap: anywhere;
 }
 
+.user-positions-chip--sections {
+  color: #135c46;
+  background: #e6f6f0;
+  border: 1px solid #c3e8da;
+}
+
+.user-positions-chip--sections.is-empty {
+  color: #7a4c1d;
+  background: #fff6e8;
+  border-color: #f0d7b1;
+}
+
 .user-positions-chip--pricing.is-can-order {
   color: #13613e;
   background: #e6f6ee;
@@ -9665,6 +9677,9 @@ body.pricing-no-garage #garage-sidebar {
 }
 
 .user-positions-form__top {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
   padding: 14px 24px;
   border-bottom: 1px solid var(--pos-border-soft);
   background: var(--pos-surface);
@@ -9674,6 +9689,69 @@ body.pricing-no-garage #garage-sidebar {
 .user-positions-form__name {
   max-width: 440px;
   margin: 0;
+}
+
+.user-positions-sections-picker {
+  margin: 0;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--pos-border);
+  border-radius: 10px;
+  background: var(--pos-canvas);
+}
+
+.user-positions-sections-picker legend {
+  padding: 0 6px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--pos-ink);
+}
+
+.user-positions-sections-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  gap: 6px 12px;
+}
+
+.user-positions-sections-grid label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 28px;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--pos-ink);
+  cursor: pointer;
+}
+
+.user-positions-sections-grid input[type="checkbox"] {
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+  accent-color: var(--pos-accent);
+  margin: 0;
+}
+
+.user-position-perms-box {
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--dg-border, #d8e1ea);
+  background: #f6f9fb;
+  color: #364554;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.user-position-perms-box[data-tone="active"],
+.user-position-perms-box[data-tone="admin"] {
+  border-color: #c3e8da;
+  background: #eef9f4;
+  color: #14533c;
+}
+
+.user-position-perms-box[data-tone="empty"] {
+  border-color: #ead7b7;
+  background: #fff9ef;
+  color: #7c4d19;
 }
 
 .user-positions-workspace {
@@ -10168,6 +10246,11 @@ body.pricing-no-garage #garage-sidebar {
 
   .user-positions-form__top {
     padding: 12px 16px;
+  }
+
+  .user-positions-sections-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 8px;
   }
 
   .user-positions-workspace {
